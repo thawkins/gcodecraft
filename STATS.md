@@ -1,6 +1,6 @@
 # Project statistics
 
-Current release: `0.0.1-alpha.3`.
+Current release: `0.0.1-alpha.4`.
 
 The latest recorded full-suite baseline is documented in [BUILDSTATS.md](BUILDSTATS.md):
 

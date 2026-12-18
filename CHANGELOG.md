@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.1-alpha.4] - 2026-12-18
+
 ### Added
 
 - Added GitHub Actions for cross-platform checks, dependency auditing, and tagged
