@@ -1,5 +1,7 @@
 # Project statistics
 
+Current release: `0.0.1-alpha.3`.
+
 The latest recorded full-suite baseline is documented in [BUILDSTATS.md](BUILDSTATS.md):
 
 - 198 tests passed, with 0 failures and 0 skips.

@@ -1,5 +1,7 @@
 # GcodeCraft
 
+Current release: `0.0.1-alpha.3`.
+
 GcodeCraft is a simpler desktop slicer for FDM 3D printers, written in Rust with
 [egui/eframe](https://github.com/emilk/egui). It turns STL, OBJ and 3MF models into
 G-code, shows a layer-by-layer preview, and sends the job to a printer over the network

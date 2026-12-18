@@ -1,5 +1,7 @@
 # GcodeCraft specification
 
+Current release: `0.0.1-alpha.3`.
+
 GcodeCraft is a Rust desktop slicer for FDM printing. Its core workflow is:
 
 1. Import STL, OBJ, or 3MF models.

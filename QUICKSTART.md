@@ -1,5 +1,7 @@
 # Quickstart
 
+Current release: `0.0.1-alpha.3`.
+
 ## Run the application
 
 ```bash

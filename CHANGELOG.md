@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.1-alpha.3] - 2026-12-18
+
+### Security
+
+- Updated `serde_json` to 1.0.157 and `url` to 2.5.9, resolving the reported RustSec vulnerabilities.
+
+## [0.0.1-alpha.2] - 2026-12-18
+
 ### Fixed
 
 - Native window closing now confirms unsaved project changes before exiting.
