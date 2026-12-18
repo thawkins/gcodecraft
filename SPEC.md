@@ -14,6 +14,9 @@ Projects use the `.gcodecraft` JSON format. A project stores model meshes, plate
 printer and filament settings, process settings, layer events, and the selected
 printer device without passwords.
 
+Pushing a `v<version>` tag matching `Cargo.toml` builds Linux x86_64, macOS arm64,
+and Windows x86_64 archives and publishes them as a GitHub Release.
+
 The UI must preserve work: New, Open, and native window close request confirmation
 when a project has unsaved changes. Model rendering and picking should reuse cached
 transformed geometry so large meshes remain interactive.

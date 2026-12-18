@@ -135,12 +135,13 @@ cargo fmt --check
 cargo clippy --all-targets
 ```
 
-GitHub Actions (`.github/workflows/ci.yml` at the repository root) runs the same checks
-on Linux, Windows and macOS for every push to `main` and every pull request: clippy with
-warnings as errors, the tests and a release build. The release build then slices the
-`XYZ.stl` cube from the command line and checks the G-code, then opens the window and
-keeps a screenshot (on Windows through Mesa's software OpenGL, since GitHub's Windows
-machines have no OpenGL 2; on Linux on a virtual display).
+GitHub Actions (`.github/workflows/ci.yml` at the repository root) runs formatting,
+clippy with warnings as errors, the tests and a release build on every push to `main`
+and every pull request, with checks and tests running on Linux, Windows and macOS.
+
+Releases are built automatically when a tag matching the Cargo version is pushed, for
+example `git tag v0.0.1-alpha.3 && git push origin v0.0.1-alpha.3`. The release workflow
+publishes Linux x86_64, macOS arm64 and Windows x86_64 archives to GitHub Releases.
 
 Further documentation:
 - [MECHANICS.md](MECHANICS.md): how slicing

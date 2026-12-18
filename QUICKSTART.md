@@ -31,3 +31,14 @@ cargo clippy --all-targets
 ```
 
 The supported test runner is `cargo nextest`; it isolates tests in separate processes.
+
+## GitHub Releases
+
+Push a tag matching the version in `Cargo.toml` to build and publish release archives:
+
+```bash
+git tag v0.0.1-alpha.3
+git push origin v0.0.1-alpha.3
+```
+
+GitHub Actions publishes Linux x86_64, macOS arm64, and Windows x86_64 archives.

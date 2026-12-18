@@ -8,5 +8,6 @@ The latest recorded full-suite baseline is documented in [BUILDSTATS.md](BUILDST
 - Overall line coverage was 62.3% in the recorded coverage run.
 - The project is a single Rust binary crate using egui/eframe.
 
-The current UI review changes were verified with `cargo check`, formatting checks, and
-21 focused model and 3D-view tests.
+The release workflow changes were verified with formatting, YAML, workflow-lint,
+Clippy, release-build, CLI, and nextest checks. The local sandbox prevented 11
+loopback printer tests from binding sockets; the remaining 409 tests passed.
