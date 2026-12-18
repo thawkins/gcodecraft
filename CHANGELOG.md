@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.1-alpha.5] - 2026-12-18
+
+### Added
+
+- GitHub release builds now include Debian, RPM, and Windows MSI packages alongside
+  the platform archives.
+
 ## [0.0.1-alpha.4] - 2026-12-18
 
 ### Added

@@ -48,10 +48,29 @@ jobs:
           mkdir "$archive"
           cp target/x86_64-unknown-linux-gnu/release/gcodecraft "$archive/"
           tar -czf "$archive.tar.gz" "$archive"
+      - name: Install packaging tools
+        run: |
+          cargo install cargo-deb --locked
+          cargo install cargo-generate-rpm --locked
+      - name: Build Debian package
+        run: cargo deb --target x86_64-unknown-linux-gnu --no-build --output "gcodecraft-${{ github.ref_name }}-linux-x86_64.deb"
+      - name: Build RPM package
+        env:
+          VERSION: ${{ github.ref_name }}
+        run: |
+          rpm_version="${VERSION#v}"
+          rpm_version="$(printf '%s' "$rpm_version" | sed 's/-/~/g')"
+          cargo generate-rpm \
+            --target x86_64-unknown-linux-gnu \
+            --set-metadata "version = \"$rpm_version\"" \
+            --output "gcodecraft-${VERSION}-linux-x86_64.rpm"
       - uses: actions/upload-artifact@v7
         with:
           name: gcodecraft-${{ github.ref_name }}-linux-x86_64
-          path: '*.tar.gz'
+          path: |
+            *.tar.gz
+            *.deb
+            *.rpm
           if-no-files-found: error
 
   build-macos:
@@ -101,10 +120,22 @@ jobs:
           New-Item -ItemType Directory -Force -Path $archive | Out-Null
           Copy-Item "target\x86_64-pc-windows-msvc\release\gcodecraft.exe" "$archive\"
           Compress-Archive -Path $archive -DestinationPath "$archive.zip"
+      - name: Install WiX packaging tool
+        run: cargo install cargo-wix --locked
+      - name: Stage binary for WiX
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path target\release | Out-Null
+          Copy-Item "target\x86_64-pc-windows-msvc\release\gcodecraft.exe" "target\release\gcodecraft.exe" -Force
+      - name: Build MSI package
+        shell: pwsh
+        run: cargo wix --no-build --package gcodecraft --target x86_64-pc-windows-msvc --output "gcodecraft-${{ github.ref_name }}-windows-x86_64.msi"
       - uses: actions/upload-artifact@v7
         with:
           name: gcodecraft-${{ github.ref_name }}-windows-x86_64
-          path: '*.zip'
+          path: |
+            *.zip
+            *.msi
           if-no-files-found: error
 
   release:

@@ -1,8 +1,31 @@
 [package]
 name = "gcodecraft"
-version = "0.0.1-alpha.4"
+version = "0.0.1-alpha.5"
 edition = "2021"
 description = "A simpler desktop slicer for 3D printers"
+license = "MIT"
+
+[package.metadata.deb]
+maintainer = "Tim Hawkins <tim.thawkins@gmail.com>"
+copyright = "2026, Tim Hawkins"
+depends = "$auto"
+section = "graphics"
+priority = "optional"
+assets = [
+    ["target/release/gcodecraft", "usr/bin/", "755"],
+    ["README.md", "usr/share/doc/gcodecraft/README.md", "644"],
+    ["CHANGELOG.md", "usr/share/doc/gcodecraft/CHANGELOG.md", "644"],
+]
+
+[package.metadata.generate-rpm]
+assets = [
+    { source = "target/release/gcodecraft", dest = "/usr/bin/gcodecraft", mode = "755" },
+    { source = "README.md", dest = "/usr/share/doc/gcodecraft/README.md", mode = "644" },
+    { source = "CHANGELOG.md", dest = "/usr/share/doc/gcodecraft/CHANGELOG.md", mode = "644" },
+]
+
+[package.metadata.wix]
+upgrade-guid = "6E3BA7A2-4B04-4E2F-9C21-8F3C7D5A1B96"
 
 [dependencies]
 eframe = { version = "0.36", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
