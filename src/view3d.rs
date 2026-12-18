@@ -220,6 +220,115 @@ pub struct DrawObject<'a> {
     pub color: Color32,
 }
 
+/// Cached projection and shading data for the unchanged plate geometry.
+#[derive(Default)]
+pub struct ObjectDrawCache {
+    key: Option<DrawCacheKey>,
+    faces: Vec<ProjectedFace>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct DrawCacheKey {
+    camera: [u32; 8],
+    rect: [u32; 4],
+}
+
+struct ProjectedFace {
+    object: usize,
+    depth: f32,
+    points: [Pos2; 3],
+    shade: f32,
+}
+
+impl ObjectDrawCache {
+    /// Drops cached geometry after an object's triangles or transforms change.
+    pub fn clear(&mut self) {
+        self.key = None;
+    }
+
+    fn key(cam: &Camera, rect: Rect) -> DrawCacheKey {
+        DrawCacheKey {
+            camera: [
+                cam.yaw.to_bits(),
+                cam.pitch.to_bits(),
+                cam.distance.to_bits(),
+                cam.target.x.to_bits(),
+                cam.target.y.to_bits(),
+                cam.target.z.to_bits(),
+                Camera::focal(rect).to_bits(),
+                rect.center().x.to_bits(),
+            ],
+            rect: [
+                rect.min.x.to_bits(),
+                rect.min.y.to_bits(),
+                rect.max.x.to_bits(),
+                rect.max.y.to_bits(),
+            ],
+        }
+    }
+
+    fn rebuild(&mut self, cam: &Camera, rect: Rect, objects: &[DrawObject<'_>]) {
+        let view = View::new(cam, rect);
+        let light = cam.light_dir();
+        let eye = view.eye;
+        self.faces.clear();
+        for (object, obj) in objects.iter().enumerate() {
+            for t in obj.triangles {
+                let n = (t[1] - t[0]).cross(t[2] - t[0]).normalized();
+                if n.dot(t[0] - eye) > 0.0 {
+                    continue;
+                }
+                let (Some(a), Some(b), Some(c)) =
+                    (view.project(t[0]), view.project(t[1]), view.project(t[2]))
+                else {
+                    continue;
+                };
+                self.faces.push(ProjectedFace {
+                    object,
+                    depth: (a.1 + b.1 + c.1) / 3.0,
+                    points: [a.0, b.0, c.0],
+                    shade: 0.35 + 0.65 * n.dot(light).max(0.0),
+                });
+            }
+        }
+        self.faces.sort_by(|a, b| b.depth.total_cmp(&a.depth));
+    }
+}
+
+/// Draws model geometry using cached projection data until the camera or geometry changes.
+pub fn draw_objects_cached(
+    painter: &egui::Painter,
+    cam: &Camera,
+    rect: Rect,
+    objects: &[DrawObject<'_>],
+    cache: &mut ObjectDrawCache,
+) {
+    let key = ObjectDrawCache::key(cam, rect);
+    if cache.key != Some(key) {
+        cache.rebuild(cam, rect, objects);
+        cache.key = Some(key);
+    }
+    let mut mesh = egui::Mesh::default();
+    for face in &cache.faces {
+        let color = objects[face.object].color;
+        let col = Color32::from_rgba_premultiplied(
+            (color.r() as f32 * face.shade) as u8,
+            (color.g() as f32 * face.shade) as u8,
+            (color.b() as f32 * face.shade) as u8,
+            color.a(),
+        );
+        let base = mesh.vertices.len() as u32;
+        for v in face.points {
+            mesh.colored_vertex(v, col);
+        }
+        mesh.add_triangle(base, base + 1, base + 2);
+        if mesh.vertices.len() > 60_000 {
+            painter.add(Shape::mesh(std::mem::take(&mut mesh)));
+        }
+    }
+    painter.add(Shape::mesh(mesh));
+}
+
 /// Flat-shaded triangles of all objects, sorted back to front.
 pub fn draw_objects(painter: &egui::Painter, cam: &Camera, rect: Rect, objects: &[DrawObject]) {
     let light = cam.light_dir();

@@ -426,9 +426,22 @@ impl PlacedObject {
 
     /// The nearest triangle hit by the ray from `origin` along `dir` (plate coordinates)
     /// and how far along the ray it is (in units of `dir`); `None` when it misses.
+    #[cfg(test)]
     pub fn face_hit(&self, origin: Vec3, dir: Vec3) -> Option<(usize, f32)> {
+        Self::face_hit_triangles(&self.world_triangles(), origin, dir)
+    }
+
+    /// The nearest triangle hit by a ray through already transformed triangles.
+    ///
+    /// This avoids rebuilding an object's world triangles when the caller already has
+    /// them cached for drawing or picking.
+    pub fn face_hit_triangles(
+        triangles: &[Triangle],
+        origin: Vec3,
+        dir: Vec3,
+    ) -> Option<(usize, f32)> {
         let mut nearest: Option<(f32, usize)> = None;
-        for (i, t) in self.world_triangles().iter().enumerate() {
+        for (i, t) in triangles.iter().enumerate() {
             // Moller-Trumbore ray/triangle test.
             let (e1, e2) = (t[1] - t[0], t[2] - t[0]);
             let p = dir.cross(e2);
@@ -457,22 +470,10 @@ impl PlacedObject {
 
     /// The triangles in the same flat face as triangle `i`: facing the same way (within
     /// about 1 degree) and in the same plane (within 0.05 mm), `i` included.
+    #[cfg(test)]
     pub fn coplanar_with(&self, i: usize) -> Vec<usize> {
-        let Some(n) = self.face_normal(i) else {
-            return Vec::new();
-        };
-        let plane = n.dot(self.scaled(&self.mesh.triangles[i])[0]);
-        let cos_1_degree = 1.0f32.to_radians().cos();
-        (0..self.mesh.triangles.len())
-            .filter(|&j| {
-                self.face_normal(j).is_some_and(|m| {
-                    m.dot(n) >= cos_1_degree
-                        && (n.dot(self.scaled(&self.mesh.triangles[j])[0]) - plane).abs() < 0.05
-                })
-            })
-            .collect()
+        coplanar_triangles(&self.world_triangles(), i)
     }
-
     pub fn world_bounds(&self) -> Bounds {
         Bounds::of(self.world_triangles().iter().flatten().copied())
     }
@@ -557,6 +558,28 @@ impl PlacedObject {
             })
             .collect()
     }
+}
+
+/// The triangles in the same flat face as triangle `i` in already transformed geometry.
+pub fn coplanar_triangles(triangles: &[Triangle], i: usize) -> Vec<usize> {
+    let Some(n) = triangle_normal(triangles.get(i)) else {
+        return Vec::new();
+    };
+    let plane = n.dot(triangles[i][0]);
+    let cos_1_degree = 1.0f32.to_radians().cos();
+    (0..triangles.len())
+        .filter(|&j| {
+            triangle_normal(triangles.get(j)).is_some_and(|m| {
+                m.dot(n) >= cos_1_degree && (n.dot(triangles[j][0]) - plane).abs() < 0.05
+            })
+        })
+        .collect()
+}
+
+fn triangle_normal(triangle: Option<&Triangle>) -> Option<Vec3> {
+    let t = triangle?;
+    let c = (t[1] - t[0]).cross(t[2] - t[0]);
+    (c.length() > 1e-9).then(|| c.normalized())
 }
 
 /// The rotation angles after turning `degrees` about a world axis (0 = X, 1 = Y, 2 = Z).

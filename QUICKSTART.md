@@ -1,0 +1,31 @@
+# Quickstart
+
+## Run the application
+
+```bash
+cargo run --release
+```
+
+Open models directly:
+
+```bash
+cargo run --release -- model.stl other.3mf
+```
+
+## Slice from the command line
+
+```bash
+cargo run --release -- --slice model.stl --output model.gcode
+```
+
+Use `gcodecraft --help` for printer, quality, filament, support, and preview options.
+
+## Development checks
+
+```bash
+cargo fmt --check
+cargo nextest run
+cargo clippy --all-targets
+```
+
+The supported test runner is `cargo nextest`; it isolates tests in separate processes.

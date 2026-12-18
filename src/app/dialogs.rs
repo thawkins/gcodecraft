@@ -65,9 +65,12 @@ impl GcodeCraftApp {
             Some(Picked::Models(paths)) => self.load_paths(&paths),
             Some(Picked::OpenProject(path)) => self.open_project(&path),
             Some(Picked::SaveProject { path, then }) => {
+                let closing = self.close_requested;
                 self.save_to(&crate::project::with_project_extension(path));
                 if let Some(action) = then.filter(|_| !self.has_unsaved_changes()) {
                     self.run(action);
+                } else if closing && !self.has_unsaved_changes() {
+                    self.finish_close();
                 }
             }
             Some(Picked::Export { path, bytes, notes }) => self.write_export(&path, &bytes, &notes),

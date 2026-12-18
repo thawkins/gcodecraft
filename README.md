@@ -17,7 +17,8 @@ printer or slicer maker.
 - Move, scale and rotate with on-screen handles; arrange, duplicate, lay flat, turn 90°.
 - Several plates in one project, each sliced and printed on its own.
 - Projects (`.gcodecraft`) save the plates, every setting and the printer in use. Passwords
-  are never saved. The File menu lists the 5 most recent projects.
+  are never saved. Unsaved changes are confirmed before replacing or closing a project.
+  The File menu lists the 5 most recent projects.
 
 **Slicing**
 - Fine / Standard / Draft quality presets, plus layer height, walls, top and bottom

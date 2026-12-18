@@ -1,0 +1,21 @@
+# GcodeCraft specification
+
+GcodeCraft is a Rust desktop slicer for FDM printing. Its core workflow is:
+
+1. Import STL, OBJ, or 3MF models.
+2. Arrange and transform models on one or more build plates.
+3. Configure printer, filament, and process settings.
+4. Slice asynchronously and inspect the layer preview.
+5. Export G-code, BGCode, or X3G, or send the job to a connected printer.
+
+Projects use the `.gcodecraft` JSON format. A project stores model meshes, plates,
+printer and filament settings, process settings, layer events, and the selected
+printer device without passwords.
+
+The UI must preserve work: New, Open, and native window close request confirmation
+when a project has unsaved changes. Model rendering and picking should reuse cached
+transformed geometry so large meshes remain interactive.
+
+Detailed slicing behavior is documented in [MECHANICS.md](MECHANICS.md), supported
+features in [FEATURES.md](FEATURES.md), and printer connections in
+[PRINTER_LINK.md](PRINTER_LINK.md).

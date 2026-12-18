@@ -155,6 +155,7 @@ pub struct GcodeCraftApp {
     /// The objects of the plate being worked on.
     objects: Vec<PlacedObject>,
     plate: Vec<Vec<Triangle>>,
+    object_draw_cache: view3d::ObjectDrawCache,
     /// Every plate of the project (`plates_ui`); the one being worked on is
     /// `active_plate`, whose entry here is empty (its objects are in `objects`).
     plates: Vec<plates_ui::StoredPlate>,
@@ -194,6 +195,8 @@ pub struct GcodeCraftApp {
     settled_fp: String,
     /// New / Open waiting for an answer about unsaved changes.
     pending_project: Option<project_ui::ProjectAction>,
+    /// The native window close is waiting for the unsaved-changes answer.
+    close_requested: bool,
     egui_ctx: egui::Context,
     /// The file dialog that is open, if any: its answer arrives here (`dialogs`).
     file_dialog: Option<Receiver<Option<dialogs::Picked>>>,
@@ -306,6 +309,7 @@ impl GcodeCraftApp {
             plates: vec![Default::default()],
             active_plate: 0,
             plate: Vec::new(),
+            object_draw_cache: Default::default(),
             selected: None,
             mode: Mode::Prepare,
             drag: Drag::None,
@@ -332,6 +336,7 @@ impl GcodeCraftApp {
             settled: PlateState::default(),
             settled_fp: String::new(),
             pending_project: None,
+            close_requested: false,
             egui_ctx: ctx.clone(),
             file_dialog: None,
             presets: Default::default(),
@@ -354,6 +359,7 @@ impl GcodeCraftApp {
 
     fn refresh_plate(&mut self) {
         self.plate = self.objects.iter().map(|o| o.world_triangles()).collect();
+        self.object_draw_cache.clear();
     }
 
     /// Object `i`'s box on the plate (from its placed triangles).
@@ -364,6 +370,7 @@ impl GcodeCraftApp {
     fn refresh_object(&mut self, i: usize) {
         if let Some(o) = self.objects.get(i) {
             self.plate[i] = o.world_triangles();
+            self.object_draw_cache.clear();
         }
     }
 
@@ -727,10 +734,11 @@ impl GcodeCraftApp {
     /// colour changes and pauses, which change the print file but need no new slice.
     pub(super) fn project_fingerprint(&self) -> String {
         format!(
-            "{}|{:?}|{}",
+            "{}|{:?}|{}|{:?}",
             self.fingerprint(),
             self.layer_events,
-            self.other_plates_fingerprint()
+            self.other_plates_fingerprint(),
+            self.device.current_device()
         )
     }
 
@@ -1330,19 +1338,30 @@ impl GcodeCraftApp {
                 &look,
             );
         } else {
-            let draw: Vec<DrawObject> = (0..self.objects.len())
-                .map(|i| DrawObject {
-                    triangles: &self.plate[i],
-                    color: if !self.fits_on_plate(i) {
+            let colors: Vec<Color32> = (0..self.objects.len())
+                .map(|i| {
+                    if !self.fits_on_plate(i) {
                         theme::OBJECT_OUTSIDE
                     } else if self.selected == Some(i) {
                         theme::OBJECT_SELECTED
                     } else {
                         theme::OBJECT
-                    },
+                    }
                 })
                 .collect();
-            view3d::draw_objects(&painter, &self.camera, rect, &draw);
+            let draw: Vec<DrawObject> = (0..self.objects.len())
+                .map(|i| DrawObject {
+                    triangles: &self.plate[i],
+                    color: colors[i],
+                })
+                .collect();
+            view3d::draw_objects_cached(
+                &painter,
+                &self.camera,
+                rect,
+                &draw,
+                &mut self.object_draw_cache,
+            );
             // Modifier volumes, see-through over their parts (so one inside shows).
             let volumes: Vec<(Vec<Triangle>, Color32)> = self
                 .objects
@@ -1643,12 +1662,15 @@ impl GcodeCraftApp {
     fn face_under(&self, rect: egui::Rect, at: egui::Pos2) -> Option<(usize, Vec<usize>)> {
         let (eye, dir) = self.camera.ray(at, rect);
         let (oi, tri, _) = self
-            .objects
+            .plate
             .iter()
             .enumerate()
-            .filter_map(|(oi, o)| o.face_hit(eye, dir).map(|(tri, along)| (oi, tri, along)))
+            .filter_map(|(oi, triangles)| {
+                crate::model::PlacedObject::face_hit_triangles(triangles, eye, dir)
+                    .map(|(tri, along)| (oi, tri, along))
+            })
             .min_by(|a, b| a.2.total_cmp(&b.2))?;
-        Some((oi, self.objects[oi].coplanar_with(tri)))
+        Some((oi, crate::model::coplanar_triangles(&self.plate[oi], tri)))
     }
 
     /// Lays part `oi` flat on the face made of triangles `tris`, and selects it.
@@ -2137,6 +2159,24 @@ impl GcodeCraftApp {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
     }
+
+    fn handle_close_request(&mut self, ctx: &egui::Context) {
+        if self.screenshot.is_some()
+            || !ctx.input(|i| i.viewport().close_requested())
+            || !self.has_unsaved_changes()
+            || !self.any_plate_has_objects()
+        {
+            return;
+        }
+        self.close_requested = true;
+        ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+    }
+
+    fn finish_close(&mut self) {
+        self.close_requested = false;
+        self.egui_ctx
+            .send_viewport_cmd(egui::ViewportCommand::Close);
+    }
 }
 
 impl eframe::App for GcodeCraftApp {
@@ -2151,6 +2191,7 @@ impl eframe::App for GcodeCraftApp {
         self.handle_keys_and_drops(&ctx);
         // Printer dialogs ("Print again?", confirmations) show on every page.
         self.device.overlay(&ctx);
+        self.handle_close_request(&ctx);
         self.discard_dialog(&ctx);
 
         let bar_frame = egui::Frame::new()

@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Native window closing now confirms unsaved project changes before exiting.
+- Printer device changes now participate in the project's unsaved-change fingerprint.
+
+### Performance
+
+- Cached projected and shaded model faces between unchanged frames.
+- Reused transformed plate triangles for Face-tool hover picking.
+
 ## [0.0.1-alpha.1] - 2026-12-15
 
 First public version, published as GcodeCraft. Version numbering restarts here; the

@@ -323,9 +323,10 @@ impl GcodeCraftApp {
 
     /// "Save changes?" before New or Open replaces a plate that hasn't been saved.
     pub(super) fn discard_dialog(&mut self, ctx: &egui::Context) {
-        let Some(action) = self.pending_project.clone() else {
+        if self.pending_project.is_none() && !self.close_requested {
             return;
-        };
+        }
+        let action = self.pending_project.clone();
         let mut answer: Option<u8> = None;
         egui::Modal::new(egui::Id::new("unsaved_changes"))
             .frame(crate::widgets::dialog_frame(ctx))
@@ -360,18 +361,29 @@ impl GcodeCraftApp {
                     Some(path) => {
                         self.save_to(&path);
                         if !self.has_unsaved_changes() {
-                            self.run(action);
+                            if let Some(action) = action {
+                                self.run(action);
+                            } else {
+                                self.finish_close();
+                            }
                         }
                     }
                     // Never saved: the action waits for the Save As dialog.
-                    None => self.save_project_as_then(Some(action)),
+                    None => self.save_project_as_then(action),
                 }
             }
             Some(1) => {
                 self.pending_project = None;
-                self.run(action);
+                if let Some(action) = action {
+                    self.run(action);
+                } else {
+                    self.finish_close();
+                }
             }
-            Some(_) => self.pending_project = None,
+            Some(_) => {
+                self.pending_project = None;
+                self.close_requested = false;
+            }
             None => {}
         }
     }
