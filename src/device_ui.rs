@@ -1171,27 +1171,37 @@ impl DevicePage {
         let mut toggle = false;
         let mut close = false;
         window.show(ctx, |ui| {
+            let mut buttons = egui::Rect::NOTHING;
             let bar = ui.horizontal(|ui| {
                 ui.label(RichText::new("Camera").size(15.0).strong());
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if window_button(ui, WindowIcon::Close)
-                        .on_hover_text("Close")
-                        .clicked()
-                    {
+                    let r = window_button(ui, egui::Id::new("camera_close"), WindowIcon::Close)
+                        .on_hover_text("Close");
+                    if r.clicked() {
                         close = true;
                     }
+                    buttons = buttons.union(r.rect);
                     let (icon, hint) = if max {
                         (WindowIcon::Restore, "Restore the camera window (Esc)")
                     } else {
                         (WindowIcon::Maximise, "Maximise: fill the app's window")
                     };
-                    if window_button(ui, icon).on_hover_text(hint).clicked() {
+                    let r = window_button(ui, egui::Id::new("camera_maximise"), icon)
+                        .on_hover_text(hint);
+                    if r.clicked() {
                         toggle = true;
                     }
+                    buttons = buttons.union(r.rect);
                 });
             });
+            // The title bar's click area stops where the buttons begin: registered over the
+            // whole bar it would sit on top of them and take their clicks.
+            let mut title_rect = bar.response.rect;
+            if buttons.is_positive() {
+                title_rect.max.x = buttons.min.x;
+            }
             let title = ui.interact(
-                bar.response.rect,
+                title_rect,
                 egui::Id::new("camera_title_bar"),
                 Sense::click(),
             );
@@ -1988,8 +1998,9 @@ enum WindowIcon {
 /// A small square title-bar button with a drawn icon (drawn, so it never depends on a font
 /// having the symbol): one square to maximise, two overlapping squares to restore, a
 /// cross to close.
-fn window_button(ui: &mut Ui, icon: WindowIcon) -> egui::Response {
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(26.0, 22.0), Sense::click());
+fn window_button(ui: &mut Ui, id: egui::Id, icon: WindowIcon) -> egui::Response {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(26.0, 22.0), Sense::hover());
+    let response = ui.interact(rect, id, Sense::click());
     let visuals = ui.style().interact(&response);
     if response.hovered() {
         let fill = match icon {
@@ -2515,6 +2526,157 @@ mod tests {
             page.poll_locating(ctx);
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
+    }
+
+    /// Clicks a point the way the pointer does: move there, press, then release.
+    fn click_at(
+        page: &mut DevicePage,
+        frame: &dyn Fn(&mut DevicePage, Vec<egui::Event>),
+        pos: egui::Pos2,
+    ) {
+        let button = |pressed: bool| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(page, vec![egui::Event::PointerMoved(pos)]);
+        frame(page, vec![button(true)]);
+        frame(page, vec![button(false)]);
+    }
+
+    /// The title bar's buttons must still get their clicks: the bar's own click area used
+    /// to cover them, so Close and Maximise did nothing.
+    #[test]
+    fn enlarged_camera_title_bar_buttons_take_their_clicks() {
+        let ctx = egui::Context::default();
+        let picture = ctx.load_texture(
+            "test-camera",
+            egui::ColorImage::new([4, 3], vec![Color32::GRAY; 12]),
+            egui::TextureOptions::LINEAR,
+        );
+        let mut page = DevicePage {
+            camera_texture: Some(picture),
+            camera_big: true,
+            camera_max: true,
+            ..DevicePage::default()
+        };
+        let frame = |page: &mut DevicePage, events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1200.0, 800.0),
+                )),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| page.camera_window(ui.ctx()));
+            out.textures_delta.clear();
+        };
+        let button = |name: &str| {
+            ctx.read_response(egui::Id::new(name))
+                .unwrap_or_else(|| panic!("no {name} button in the title bar"))
+                .rect
+        };
+        // One frame to settle the window that is on screen after a change, then read where
+        // its buttons are and click that spot. Maximised: Restore, Maximise, Close.
+        let click_button = |page: &mut DevicePage, name: &str| {
+            // The button's place is known from the frame before: let the window settle first.
+            frame(page, Vec::new());
+            frame(page, Vec::new());
+            let pos = button(name).center();
+            click_at(page, &frame, pos);
+        };
+        click_button(&mut page, "camera_maximise");
+        assert!(
+            page.camera_big && !page.camera_max,
+            "Restore leaves the window open, not maximised"
+        );
+        click_button(&mut page, "camera_maximise");
+        assert!(
+            page.camera_big && page.camera_max,
+            "Maximise fills the app's window"
+        );
+        click_button(&mut page, "camera_close");
+        assert!(
+            !page.camera_big && !page.camera_max,
+            "Close shuts the window"
+        );
+    }
+
+    /// The title bar's own area, clear of the buttons, still toggles maximised on a
+    /// double-click: trimming the bar's click area must not remove that.
+    #[test]
+    fn enlarged_camera_title_bar_double_click_toggles_maximised() {
+        let ctx = egui::Context::default();
+        let picture = ctx.load_texture(
+            "test-camera",
+            egui::ColorImage::new([4, 3], vec![Color32::GRAY; 12]),
+            egui::TextureOptions::LINEAR,
+        );
+        let mut page = DevicePage {
+            camera_texture: Some(picture),
+            camera_big: true,
+            camera_max: true,
+            ..DevicePage::default()
+        };
+        let time = std::cell::Cell::new(0.0_f64);
+        let frame = |page: &mut DevicePage, events: Vec<egui::Event>| {
+            let now = time.get() + 0.05;
+            time.set(now);
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1200.0, 800.0),
+                )),
+                time: Some(now),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| page.camera_window(ui.ctx()));
+            out.textures_delta.clear();
+        };
+        let pointer_button = |pos: egui::Pos2, pressed: bool| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let double_click = |page: &mut DevicePage, pos: egui::Pos2| {
+            frame(page, vec![egui::Event::PointerMoved(pos)]);
+            for _ in 0..2 {
+                frame(page, vec![pointer_button(pos, true)]);
+                frame(page, vec![pointer_button(pos, false)]);
+            }
+        };
+        frame(&mut page, Vec::new());
+        frame(&mut page, Vec::new());
+        // In the bar, left of the Maximise button and inside the trimmed title area.
+        let maximise = ctx
+            .read_response(egui::Id::new("camera_maximise"))
+            .expect("no camera_maximise button in the title bar")
+            .rect;
+        let title_pos = egui::pos2(maximise.left() - 200.0, maximise.center().y);
+        double_click(&mut page, title_pos);
+        assert!(
+            page.camera_big && !page.camera_max,
+            "Double-click restores the window"
+        );
+        // A fresh double-click: wait out the double-click window, and let the restored
+        // window settle so its title bar is where it is drawn.
+        for _ in 0..20 {
+            frame(&mut page, Vec::new());
+        }
+        let maximise = ctx
+            .read_response(egui::Id::new("camera_maximise"))
+            .expect("no camera_maximise button in the title bar")
+            .rect;
+        let title_pos = egui::pos2(maximise.left() - 200.0, maximise.center().y);
+        double_click(&mut page, title_pos);
+        assert!(
+            page.camera_big && page.camera_max,
+            "Double-click maximises again"
+        );
     }
 
     #[test]
