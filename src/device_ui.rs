@@ -2604,6 +2604,81 @@ mod tests {
         );
     }
 
+    /// The title bar's own area, clear of the buttons, still toggles maximised on a
+    /// double-click: trimming the bar's click area must not remove that.
+    #[test]
+    fn enlarged_camera_title_bar_double_click_toggles_maximised() {
+        let ctx = egui::Context::default();
+        let picture = ctx.load_texture(
+            "test-camera",
+            egui::ColorImage::new([4, 3], vec![Color32::GRAY; 12]),
+            egui::TextureOptions::LINEAR,
+        );
+        let mut page = DevicePage {
+            camera_texture: Some(picture),
+            camera_big: true,
+            camera_max: true,
+            ..DevicePage::default()
+        };
+        let time = std::cell::Cell::new(0.0_f64);
+        let frame = |page: &mut DevicePage, events: Vec<egui::Event>| {
+            let now = time.get() + 0.05;
+            time.set(now);
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1200.0, 800.0),
+                )),
+                time: Some(now),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| page.camera_window(ui.ctx()));
+            out.textures_delta.clear();
+        };
+        let pointer_button = |pos: egui::Pos2, pressed: bool| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let double_click = |page: &mut DevicePage, pos: egui::Pos2| {
+            frame(page, vec![egui::Event::PointerMoved(pos)]);
+            for _ in 0..2 {
+                frame(page, vec![pointer_button(pos, true)]);
+                frame(page, vec![pointer_button(pos, false)]);
+            }
+        };
+        frame(&mut page, Vec::new());
+        frame(&mut page, Vec::new());
+        // In the bar, left of the Maximise button and inside the trimmed title area.
+        let maximise = ctx
+            .read_response(egui::Id::new("camera_maximise"))
+            .expect("no camera_maximise button in the title bar")
+            .rect;
+        let title_pos = egui::pos2(maximise.left() - 200.0, maximise.center().y);
+        double_click(&mut page, title_pos);
+        assert!(
+            page.camera_big && !page.camera_max,
+            "Double-click restores the window"
+        );
+        // A fresh double-click: wait out the double-click window, and let the restored
+        // window settle so its title bar is where it is drawn.
+        for _ in 0..20 {
+            frame(&mut page, Vec::new());
+        }
+        let maximise = ctx
+            .read_response(egui::Id::new("camera_maximise"))
+            .expect("no camera_maximise button in the title bar")
+            .rect;
+        let title_pos = egui::pos2(maximise.left() - 200.0, maximise.center().y);
+        double_click(&mut page, title_pos);
+        assert!(
+            page.camera_big && page.camera_max,
+            "Double-click maximises again"
+        );
+    }
+
     #[test]
     fn escape_restores_a_maximised_camera_and_closing_resets_it() {
         let ctx = egui::Context::default();
