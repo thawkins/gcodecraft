@@ -1,6 +1,7 @@
-//! Writing as solids: text in a line or around a circle, and name tags. The letters come
-//! from the fonts that the window itself uses.
+//! Writing as solids: text in lines or around a circle, and name tags. The letters come
+//! from the fonts that the window itself uses, or from an installed one.
 
+use super::super::fonts;
 use super::super::kernel::Kernel;
 use super::super::section::Section;
 use super::super::sketch::Vec2;
@@ -16,6 +17,8 @@ use std::f64::consts::TAU;
 const FAMILY: &str = "Text, springs, vases and more";
 /// The most letters in one text.
 const MOST_LETTERS: usize = 200;
+/// From one line of a text to the next, in letter heights.
+const LINES: f64 = 1.4;
 
 const FONT: Field = Field {
     key: "font",
@@ -23,9 +26,28 @@ const FONT: Field = Field {
     what: What::Choice(&["Ubuntu", "Hack"]),
     new: 0.0,
 };
+/// When it is not on this computer, the text is in the font above.
+const INSTALLED: Field = Field {
+    key: "family",
+    label: "Installed font",
+    what: What::Family,
+    new: 0.0,
+};
+const BOLD: Field = no_or_yes("bold", "Bold");
+const ITALIC: Field = no_or_yes("italic", "Italic");
 const HEIGHT: Field = mm("height", "Letter height", 2.0, 500.0, 10.0);
 /// The fonts are light, and thin strokes print badly.
 const BOLDER: Field = mm("bolder", "Thicker by", 0.0, 10.0, 0.4);
+
+/// Something an installed font can have.
+const fn no_or_yes(key: &'static str, label: &'static str) -> Field {
+    Field {
+        key,
+        label,
+        what: What::Choice(&["No", "Yes"]),
+        new: 0.0,
+    }
+}
 
 /// Collects a letter's outline, with its curves as short lines.
 #[derive(Default)]
@@ -89,12 +111,8 @@ impl OutlinePen for Pen {
 /// The middle of a letter along its line, and its outlines around that.
 type Letter = (f64, Vec<Vec<Vec2>>);
 
-/// The letters of a text in a row, `height` mm for a capital letter.
-fn letters(v: &Values) -> Result<Vec<Letter>, String> {
-    let bytes = match v.get("font") as u32 {
-        0 => epaint_default_fonts::UBUNTU_LIGHT,
-        _ => epaint_default_fonts::HACK_REGULAR,
-    };
+/// The lines of the text, without the spaces around them.
+fn rows(v: &Values) -> Result<Vec<&str>, String> {
     let text = v.text().trim();
     if text.is_empty() {
         return Err("Type some text.".into());
@@ -102,10 +120,47 @@ fn letters(v: &Values) -> Result<Vec<Letter>, String> {
     if text.chars().count() > MOST_LETTERS {
         return Err(format!("The text can have {MOST_LETTERS} letters at most."));
     }
-    let font = FontRef::new(bytes).map_err(|e| format!("The font can't be read: {e}"))?;
+    Ok(text.lines().map(str::trim).collect())
+}
+
+/// The outlines of a letter, turned round if needed to go anticlockwise around material:
+/// one kind of font draws them that way, another clockwise.
+fn anticlockwise(mut outlines: Vec<Vec<Vec2>>) -> Vec<Vec<Vec2>> {
+    let twice_the_area = |line: &Vec<Vec2>| -> f64 {
+        let ends = line.iter().zip(line.iter().cycle().skip(1));
+        ends.map(|(a, b)| a.x * b.y - a.y * b.x).sum()
+    };
+    // Holes go the other way, and are smaller than what is around them.
+    if outlines.iter().map(twice_the_area).sum::<f64>() < 0.0 {
+        outlines.iter_mut().for_each(|line| line.reverse());
+    }
+    outlines
+}
+
+/// The letters of a line of text in a row, `height` mm for a capital letter.
+fn letters(v: &Values, text: &str) -> Result<Vec<Letter>, String> {
+    let (bold, italic) = (v.get("bold") > 0.0, v.get("italic") > 0.0);
+    let installed = Some(v.family()).filter(|name| !name.is_empty());
+    let installed = installed.and_then(|name| fonts::data(name, bold, italic));
+    let (bytes, face) = match (&installed, v.get("font") as u32) {
+        (Some((bytes, face)), _) => (bytes.as_slice(), *face),
+        (None, 0) => (epaint_default_fonts::UBUNTU_LIGHT, 0),
+        (None, _) => (epaint_default_fonts::HACK_REGULAR, 0),
+    };
+    let font = FontRef::from_index(bytes, face);
+    let font = font.map_err(|e| format!("The font can't be read: {e}"))?;
+    // Some fonts have all their weights in one, and some their slant too.
+    let style = [
+        ("wght", if bold { 700.0 } else { 400.0 }),
+        ("ital", if italic { 1.0 } else { 0.0 }),
+        ("slnt", if italic { -10.0 } else { 0.0 }),
+    ];
+    let place = font.axes().location(style);
     // In the font's own units.
-    let (size, place) = (Size::unscaled(), LocationRef::default());
-    let capital = font.metrics(size, place).cap_height.unwrap_or(700.0);
+    let (size, place) = (Size::unscaled(), LocationRef::from(&place));
+    let metrics = font.metrics(size, place);
+    let capital = metrics.cap_height.filter(|high| *high > 0.0);
+    let capital = capital.unwrap_or(0.7 * f32::from(metrics.units_per_em));
     let scale = v.get("height") / f64::from(capital);
     let (outlines, widths) = (font.outline_glyphs(), font.glyph_metrics(size, place));
     let mut x = 0.0;
@@ -121,39 +176,38 @@ fn letters(v: &Values) -> Result<Vec<Letter>, String> {
             drawn.map_err(|e| format!("\"{letter}\" can't be drawn: {e}"))?;
         }
         let put = |p: Vec2| Vec2::new(p.x - wide / 2.0, p.y) * scale;
-        // Fonts go around their letters clockwise.
-        let around = |line: Vec<Vec2>| line.into_iter().rev().map(put).collect();
-        row.push((
-            (x + wide / 2.0) * scale,
-            pen.outlines.into_iter().map(around).collect(),
-        ));
+        let around = |line: Vec<Vec2>| line.into_iter().map(put).collect();
+        let outlines = anticlockwise(pen.outlines).into_iter().map(around);
+        row.push(((x + wide / 2.0) * scale, outlines.collect()));
         x += wide;
     }
-    // The middle of the text is at 0.
+    // The middle of the line is at 0.
     let half = x * scale / 2.0;
     row.iter_mut().for_each(|(at, _)| *at -= half);
     Ok(row)
 }
 
-/// Thickens the strokes; an empty text has none.
+/// Thickens the strokes.
 fn finished(outlines: &[Vec<Vec2>], v: &Values) -> Result<Section, String> {
     let text = Section::filled(outlines).grown(v.get("bolder") / 2.0);
     if text.area() <= 0.0 {
-        return Err("Type some text.".into());
+        return Err("This font has no shapes for this text.".into());
     }
     Ok(text)
 }
 
-/// The text in a straight line.
-fn line(v: &Values) -> Result<Section, String> {
-    let row = letters(v)?.into_iter();
-    let moved = |(at, letter): Letter| {
-        letter.into_iter().map(move |line| {
-            let by = Vec2::new(at, 0.0);
-            line.into_iter().map(|p| p + by).collect()
-        })
-    };
-    finished(&row.flat_map(moved).collect::<Vec<_>>(), v)
+/// The text in straight lines, one under the other around the same middle.
+fn straight(v: &Values) -> Result<Section, String> {
+    let mut outlines = Vec::new();
+    for (i, row) in rows(v)?.into_iter().enumerate() {
+        let down = i as f64 * LINES * v.get("height");
+        for (at, letter) in letters(v, row)? {
+            let by = Vec2::new(at, -down);
+            let moved = |line: Vec<Vec2>| line.into_iter().map(|p| p + by).collect();
+            outlines.extend(letter.into_iter().map(moved));
+        }
+    }
+    finished(&outlines, v)
 }
 
 pub(super) static TEXT: Sort = Sort {
@@ -169,6 +223,9 @@ pub(super) static TEXT: Sort = Sort {
             new: 0.0,
         },
         FONT,
+        INSTALLED,
+        BOLD,
+        ITALIC,
         HEIGHT,
         mm("depth", "Thickness", 0.2, 500.0, 2.0),
         BOLDER,
@@ -186,13 +243,17 @@ pub(super) static TEXT: Sort = Sort {
     build: |v| {
         let along = v.get("along");
         let text = if along == 0.0 {
-            line(v)?
+            straight(v)?
         } else {
             // Over a circle the letters stand on it; under it they hang inside its lower
             // edge, still upright to read.
             let radius = v.get("circle") / 2.0;
             let turn = if along == 1.0 { -1.0 } else { 1.0 };
-            let row = letters(v)?;
+            let rows = rows(v)?;
+            let [row] = rows.as_slice() else {
+                return Err("Only one line of text can go round a circle.".into());
+            };
+            let row = letters(v, row)?;
             let long = row.last().map_or(0.0, |(at, _)| *at) * 2.0;
             if long > TAU * radius {
                 return Err("The text is too long for this circle.".into());
@@ -227,6 +288,9 @@ pub(super) static NAME_TAG: Sort = Sort {
             new: 0.0,
         },
         FONT,
+        INSTALLED,
+        BOLD,
+        ITALIC,
         HEIGHT,
         BOLDER,
         Field {
@@ -245,7 +309,7 @@ pub(super) static NAME_TAG: Sort = Sort {
     presets: &[],
     tall: Some("plate"),
     build: |v| -> Result<Mesh, String> {
-        let text = line(v)?;
+        let text = straight(v)?;
         let (low, high) = text.bounds();
         let (plate, depth) = (v.get("plate"), v.get("depth"));
         let made = tag(low, high, v)?;
@@ -263,6 +327,7 @@ pub(super) static NAME_TAG: Sort = Sort {
 
 #[cfg(test)]
 mod tests {
+    use super::super::shaping::{corners, Solid};
     use super::*;
 
     fn text(sort: &'static Sort, text: &str, changes: &[(&str, f64)]) -> Result<Mesh, String> {
@@ -311,6 +376,82 @@ mod tests {
         let (near, far, up) = radii(2.0);
         assert!((19.9..20.3).contains(&near) && (29.9..31.0).contains(&far) && up < 0.0);
         assert!(text(&TEXT, &"H".repeat(40), &[("along", 1.0)]).is_err());
+    }
+
+    /// The volume and the size of a text in this font.
+    fn in_font(family: &str, changes: &[(&str, f64)]) -> (f64, crate::geometry::Vec3) {
+        let mut values = Values::new(&TEXT);
+        values.set_family(family);
+        changes.iter().for_each(|(key, v)| values.set(key, *v));
+        let mesh = (TEXT.build)(&values).expect("a text");
+        let solid = Solid::from_mesh(&mesh).expect("a closed solid");
+        (solid.volume(), mesh.bounds().size())
+    }
+
+    #[test]
+    fn test_a_missing_family_uses_the_built_in_font() {
+        let mut values = Values::new(&TEXT);
+        values.set_family("No Such Font");
+        assert_eq!(values.family(), "No Such Font");
+        let slanted = [("bold", 1.0), ("italic", 1.0)];
+        assert_eq!(in_font("No Such Font", &slanted), in_font("", &[]));
+    }
+
+    #[test]
+    fn test_two_lines() {
+        let plain = [("bolder", 0.0)];
+        let made = |t: &str| {
+            let mesh = text(&TEXT, t, &plain).expect("text");
+            let solid = Solid::from_mesh(&mesh).expect("a closed solid");
+            (solid.volume(), mesh.bounds().size())
+        };
+        let (one, two) = (made("A"), made("A\nA"));
+        assert!((two.1.y - one.1.y - 14.0).abs() < 0.01, "{two:?}");
+        assert!((two.0 / one.0 - 2.0).abs() < 1e-6);
+        // Lines from Windows, with an empty one between, and spaces that would shift them.
+        let three = made("A \r\n\r\n  A\n");
+        assert!((three.1.y - one.1.y - 28.0).abs() < 0.01, "{three:?}");
+        assert!((three.1.x - one.1.x).abs() < 1e-4);
+        assert!(text(&NAME_TAG, "Kai\nTak", &[]).is_ok());
+    }
+
+    #[test]
+    fn test_lines_round_a_circle_are_refused() {
+        for along in [1.0, 2.0] {
+            let made = text(&TEXT, "a\nb", &[("along", along)]);
+            assert!(made.is_err_and(|why| why.contains("one line")));
+            assert!(text(&TEXT, "a\n", &[("along", along)]).is_ok());
+        }
+    }
+
+    #[test]
+    fn test_letters_go_anticlockwise_whichever_way_the_font_draws_them() {
+        let square =
+            |half: f64| corners(&[(-half, -half), (half, -half), (half, half), (-half, half)]);
+        let back = |line: Vec<Vec2>| line.into_iter().rev().collect::<Vec<_>>();
+        // An o: a square with a hole that goes the other way.
+        let postscript = vec![square(2.0), back(square(1.0))];
+        let true_type = vec![back(square(2.0)), square(1.0)];
+        for drawn in [postscript, true_type] {
+            let area = Section::filled(&anticlockwise(drawn)).area();
+            assert!((area - 12.0).abs() < 1e-6, "{area}");
+        }
+    }
+
+    #[test]
+    fn test_every_installed_family_gives_a_solid_or_a_reason() {
+        for family in fonts::families().iter().take(5) {
+            for bold in [0.0, 1.0] {
+                let mut values = Values::new(&TEXT);
+                values.set_family(family);
+                values.set("bold", bold);
+                values.set("italic", 1.0);
+                match (TEXT.build)(&values) {
+                    Ok(mesh) => assert!(Solid::from_mesh(&mesh).is_ok(), "{family}"),
+                    Err(why) => assert!(!why.is_empty()),
+                }
+            }
+        }
     }
 
     #[test]

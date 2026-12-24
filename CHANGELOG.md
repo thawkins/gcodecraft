@@ -15,6 +15,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Sizing one in the view changes its own numbers.
 - Sprockets for the usual roller chains, timing pulleys with simple teeth, L- and
   U-brackets, and a list of standard modules for gears in the Design tab.
+- Text and name tags in the Design tab can use any installed font, bold and italic, and
+  have several lines (Shift+Enter). A font that is missing on another computer is named
+  in a warning, and the text is shown in a built-in font.
 - Added the MIT `LICENSE` file to the project root.
 - Chose the geometry kernel for the planned Design tab (`manifold-rust`) and added its
   test suite. Release downloads now carry its licence in a `licenses` folder.

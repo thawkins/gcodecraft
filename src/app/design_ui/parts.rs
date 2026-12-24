@@ -1,6 +1,7 @@
 //! The Parts card, and the measurements of a selected part.
 
 use super::*;
+use crate::design::fonts;
 use crate::design::parts::{Sort, What, SORTS};
 
 impl DesignTab {
@@ -44,8 +45,9 @@ pub(super) fn part_fields(ui: &mut Ui, body: &mut Body) -> Option<String> {
     };
     let mut values = part.values().clone();
     let sort = values.sort();
-    let mut typed = None;
+    let (mut typed, mut picked) = (None, None);
     let now_text = values.text().to_owned();
+    let now_family = values.family().to_owned();
     settings_grid(ui, "design_part", |ui| {
         if !sort.presets.is_empty() {
             ui.label("Size");
@@ -81,6 +83,7 @@ pub(super) fn part_fields(ui: &mut Ui, body: &mut Body) -> Option<String> {
                     ui.add(number.update_while_editing(false));
                 }
                 What::Text(_) => typed = typed_text(ui, &now_text, body.id),
+                What::Family => picked = family_choice(ui, &now_family),
                 What::Choice(names) => {
                     let mut choice = *value as usize;
                     egui::ComboBox::from_id_salt(field.key).show_index(
@@ -98,19 +101,60 @@ pub(super) fn part_fields(ui: &mut Ui, body: &mut Body) -> Option<String> {
     if let Some(text) = typed {
         values.set_text(&text);
     }
+    if let Some(family) = picked {
+        values.set_family(&family);
+    }
     if values == *part.values() {
         return None;
     }
     body.set_part(values).err()
 }
 
+/// A list of the installed fonts. Gives the one that was picked, empty for none of them.
+fn family_choice(ui: &mut Ui, now: &str) -> Option<String> {
+    const NONE: &str = "None";
+    let mut picked = None;
+    ui.vertical(|ui| {
+        let shown = if now.is_empty() { NONE } else { now };
+        egui::ComboBox::from_id_salt("family")
+            .selected_text(shown)
+            .width(160.0)
+            .truncate()
+            .show_ui(ui, |ui| {
+                if ui.selectable_label(now.is_empty(), NONE).clicked() {
+                    picked = Some(String::new());
+                }
+                for name in fonts::families() {
+                    if ui.selectable_label(now == name, name).clicked() {
+                        picked = Some(name.clone());
+                    }
+                }
+            });
+        if !now.is_empty() && !fonts::is_installed(now) {
+            ui.colored_label(theme::WARNING, "This font is not installed here");
+        }
+    });
+    picked
+}
+
 /// A field for text. Gives what was typed once Enter is pressed or another place clicked,
-/// so that a part is not built for each letter.
+/// so that a part is not built for each letter. Shift and Enter start a new line.
 fn typed_text(ui: &mut Ui, now: &str, body: BodyId) -> Option<String> {
     let id = ui.id().with(("part_text", body));
     let typed = ui.data(|d| d.get_temp::<String>(id));
     let mut text = typed.unwrap_or_else(|| now.to_owned());
-    let field = ui.add(egui::TextEdit::singleline(&mut text).desired_width(160.0));
+    let new_line = egui::KeyboardShortcut::new(egui::Modifiers::SHIFT, egui::Key::Enter);
+    let field = egui::TextEdit::multiline(&mut text)
+        .desired_width(160.0)
+        .desired_rows(1)
+        .return_key(new_line);
+    let field = ui.add(field).on_hover_text("Shift+Enter starts a new line");
+    let enter = ui.input(|i| i.key_pressed(egui::Key::Enter) && !i.modifiers.shift);
+    if field.has_focus() && enter {
+        field.surrender_focus();
+        ui.data_mut(|d| d.remove::<String>(id));
+        return (text != now).then_some(text);
+    }
     if field.has_focus() {
         ui.data_mut(|d| d.insert_temp(id, text));
         return None;
@@ -125,6 +169,81 @@ fn typed_text(ui: &mut Ui, now: &str, body: BodyId) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_enter_ends_the_typing_and_with_shift_starts_a_line() {
+        let ctx = egui::Context::default();
+        let id = with_a_text().1;
+        let frame = |events: Vec<egui::Event>, focus: bool| {
+            let mut typed = None;
+            let input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                if focus {
+                    ui.memory_mut(|m| m.move_focus(egui::FocusDirection::Next));
+                }
+                typed = typed_text(ui, "", id).or(typed.take());
+            });
+            out.textures_delta.clear();
+            typed
+        };
+        let enter = |modifiers| {
+            let key = egui::Event::Key {
+                key: egui::Key::Enter,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers,
+            };
+            vec![egui::Event::ModifiersChanged(modifiers), key]
+        };
+        assert_eq!(frame(vec![], true), None);
+        assert_eq!(frame(vec![], false), None);
+        assert_eq!(frame(vec![egui::Event::Text("a".into())], false), None);
+        assert_eq!(frame(enter(egui::Modifiers::SHIFT), false), None);
+        assert_eq!(frame(vec![egui::Event::Text("b".into())], false), None);
+        let done = frame(enter(egui::Modifiers::NONE), false);
+        assert_eq!(done.as_deref(), Some("a\nb"));
+        assert_eq!(frame(vec![], false), None);
+    }
+
+    /// A tab with a text in a font that no computer has.
+    fn with_a_text() -> (DesignTab, BodyId) {
+        let mut tab = DesignTab::default();
+        let text = SORTS.iter().find(|s| s.id == "text").expect("text");
+        tab.add_part(text).expect("a part");
+        let id = tab.doc.design().bodies[0].id;
+        tab.change(|d| {
+            let body = d.body_mut(id).expect("a body");
+            let BodyKind::Part(part) = &body.kind else {
+                panic!("a part");
+            };
+            let mut values = part.values().clone();
+            values.set_family("No Such Font");
+            body.set_part(values).expect("a text");
+        });
+        (tab, id)
+    }
+
+    #[test]
+    fn test_a_font_that_is_not_installed_is_told_and_kept() {
+        let (mut tab, _) = with_a_text();
+        tab.settle();
+        let before = tab.doc.revision();
+        let ctx = egui::Context::default();
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            tab.properties(ui, (220.0, 220.0));
+        });
+        out.textures_delta.clear();
+        let said = |shape: &egui::epaint::ClippedShape| match &shape.shape {
+            egui::Shape::Text(text) => text.galley.text().contains("not installed here"),
+            _ => false,
+        };
+        assert!(out.shapes.iter().any(said));
+        assert_eq!(tab.doc.revision(), before);
+    }
 
     #[test]
     fn test_a_part_is_added_selected_and_undone() {

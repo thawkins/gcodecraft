@@ -67,6 +67,7 @@ below. The gcodekit6 parity tasks (P1 to P16) are in
 | `manifold-rust` 0.19.10 | Apache-2.0 | CSG booleans, extrusion, hull | M0.1 (tests only until M0.5) | yes / yes / yes |
 | `skrifa` 0.44 | MIT or Apache-2.0 | Outlines of letters (was already built in through `eframe`) | M5.7 | yes / yes / yes |
 | `epaint_default_fonts` 0.36 | MIT or Apache-2.0, fonts under OFL-1.1 and UFL-1.0 | The window's own fonts, for text as solids (was already built in through `eframe`) | M5.7 | yes / yes / yes |
+| `fontdb` 0.23 | MIT | Finds the installed fonts, for text as solids | Parity plan P4 | yes / not yet / not yet |
 | `cadrum` 0.9.3 with OpenCASCADE 8.0.2 | MIT, with LGPL-2.1 and exception for OpenCASCADE; allowed by the owner | fillet, chamfer, shell, offset, STEP | M3.1 | yes / yes / yes |
 
 ## Milestone overview

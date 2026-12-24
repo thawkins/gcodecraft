@@ -37,6 +37,9 @@ pub enum What {
     /// Something typed, kept as the values' text: a sort can have one of these. This is
     /// what a new part has.
     Text(&'static str),
+    /// The name of an installed font family, kept as the values' family; empty for none. A
+    /// sort can have one of these.
+    Family,
 }
 
 /// One measurement of a part.
@@ -157,6 +160,7 @@ pub struct Values {
     sort: &'static Sort,
     numbers: Vec<f64>,
     text: String,
+    family: String,
 }
 
 impl Values {
@@ -164,13 +168,15 @@ impl Values {
         let numbers = sort.fields.iter().map(|f| f.new).collect();
         let typed = |f: &Field| match f.what {
             What::Text(new) => Some(new),
-            What::Length(..) | What::Count(..) | What::Angle(..) | What::Choice(_) => None,
+            What::Length(..) | What::Count(..) | What::Angle(..) => None,
+            What::Choice(_) | What::Family => None,
         };
         let text = sort.fields.iter().find_map(typed).unwrap_or_default();
         Self {
             sort,
             numbers,
             text: text.into(),
+            family: String::new(),
         }
     }
 
@@ -185,6 +191,16 @@ impl Values {
 
     pub fn set_text(&mut self, text: &str) {
         self.text = text.into();
+    }
+
+    /// The installed font family that was picked, which another computer may not have.
+    /// Empty for the program's own fonts.
+    pub fn family(&self) -> &str {
+        &self.family
+    }
+
+    pub fn set_family(&mut self, family: &str) {
+        self.family = family.into();
     }
 
     /// The fields with their numbers, to change.
@@ -234,7 +250,7 @@ impl Values {
             *value = match field.what {
                 What::Length(least, most) | What::Angle(least, most) => v.clamp(least, most),
                 What::Count(least, most) => v.round().clamp(least.into(), most.into()),
-                What::Text(_) => 0.0,
+                What::Text(_) | What::Family => 0.0,
                 What::Choice(names) => v.round().clamp(0.0, names.len() as f64 - 1.0),
             };
         }
@@ -411,6 +427,38 @@ mod tests {
         assert!(DesignDoc::new(design).is_ok());
         v["bodies"][0]["part"] = "cog".into();
         assert!(file::from_json(&v).is_err_and(|e| e.contains("cog")));
+    }
+
+    #[test]
+    fn test_the_family_name_survives_saving_and_older_texts_open_unchanged() {
+        let mut design = Design::default();
+        let id = design.add_part(&writing::TEXT).expect("a text");
+        let plain = file::to_json(&design);
+        let mut older = plain.clone();
+        let params = older["bodies"][0]["params"].as_object_mut();
+        let params = params.expect("the measurements");
+        for key in ["family", "bold", "italic"] {
+            assert!(params.remove(key).is_some(), "{key}");
+        }
+        let back = file::from_json(&older).expect("a design");
+        assert_eq!(back.bodies, design.bodies);
+        assert_eq!(back.bodies[0].kind.size(), design.bodies[0].kind.size());
+
+        let body = design.body_mut(id).expect("a body");
+        let BodyKind::Part(part) = &body.kind else {
+            panic!("a part");
+        };
+        let mut values = part.values().clone();
+        values.set_family("No Such Font");
+        values.set_text("two\nlines");
+        body.set_part(values).expect("a text");
+        let back = file::from_json(&file::to_json(&design)).expect("a design");
+        assert_eq!(back.bodies, design.bodies);
+        let BodyKind::Part(part) = &back.bodies[0].kind else {
+            panic!("a part");
+        };
+        assert_eq!(part.values().family(), "No Such Font");
+        assert_eq!(part.values().text(), "two\nlines");
     }
 
     #[test]

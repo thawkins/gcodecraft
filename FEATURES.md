@@ -53,7 +53,7 @@ The Design tab is GcodeCraft's own. How it was built is in
 | Volume, mass and filament | **Yes (new)**: for the selection and the whole design, as solid plastic |
 | Several design plates | **Yes (new)**: tabs above the Design view, arranging over as many plates as needed, and "Send all plates" |
 | Colour painting | **Yes (new)**: the Design tab's Paint tool colours faces and shapes; 3MF files carry the colours with filament numbers for other slicers. GcodeCraft's own slicer does not print painted faces yet |
-| Text | **Yes (new)**: solid text in a line or around a circle, and name tags, in two fonts. No Thai or Chinese letters yet |
+| Text | **Yes (new)**: solid text in lines or around a circle, and name tags, in two fonts of its own or any installed font, with bold and italic. Letters that join or stack, as in Arabic or Thai, are not put together yet |
 | Ready-made helpers | **Yes (new)**: Gridfinity bins and baseplates, hole patterns, pattern plates, fan grilles and ducts, springs, vases, cookie cutters, L- and U-brackets, and a mold around a shape |
 
 ## Preparing models

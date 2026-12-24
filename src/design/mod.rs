@@ -17,6 +17,7 @@ pub mod feature;
 pub mod file;
 pub mod fixture;
 pub mod flat;
+pub mod fonts;
 pub mod group;
 pub mod handoff;
 pub mod io;
