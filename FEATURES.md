@@ -24,7 +24,8 @@ The Design tab is GcodeCraft's own. It is being built in steps, listed in
 | Undo / redo | **Yes (new)**: the Design tab has its own steps, and the Edit menu names each one |
 | Import and export | **Yes (new)**: STL, OBJ and 3MF, the whole design or the selection. Exported 3MF files carry names and colours; colours are not read back in |
 | Send to Prepare, Slice plate | **Yes (new)**: puts each solid on the plate as an object. Sending again replaces it and keeps its own print settings |
-| Snapping, aligning, measuring, sketches, text, rounded edges | Not yet |
+| Snapping | **Yes (new)**: while moving or pulling a side, to the grid, the plate's middle, and other shapes' sides, inner walls and middles, with a dashed guide line; hold Alt to leave it out |
+| Aligning, measuring, sketches, text, rounded edges | Not yet |
 
 ## Preparing models
 

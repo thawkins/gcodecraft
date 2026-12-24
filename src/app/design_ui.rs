@@ -12,6 +12,7 @@ use crate::design::io;
 use crate::design::primitive::Primitive;
 use crate::design::scene::Scene;
 use crate::design::shape_icon::ShapeIcon;
+use crate::design::snap::{Guide, Targets};
 use crate::design::tools::{self, Grip};
 use crate::design::view::{self, DesignView, ViewCache};
 use crate::design::{file, handoff, steps, BodyId, Design, DesignDoc, DesignError, Selection};
@@ -27,6 +28,8 @@ struct BodyDrag {
     drag: tools::Drag,
     /// Where the mouse last was.
     at: egui::Pos2,
+    /// Lines through what the body snapped to.
+    guides: Vec<Guide>,
 }
 
 /// What the Design screen works with.
@@ -235,6 +238,9 @@ impl DesignTab {
         if self.doc.design().body(id).is_none_or(|b| b.locked) {
             return;
         }
+        let Some(bounds) = self.scene.body(id).map(|shape| shape.bounds) else {
+            return;
+        };
         self.settle();
         if copy && grip.moves() {
             // When the design is full, the body itself moves instead.
@@ -250,18 +256,26 @@ impl DesignTab {
             body,
             grip,
             from: at,
+            bounds,
+            targets: Targets::around(self.doc.design(), &self.scene, id),
         };
-        self.drag = Some(BodyDrag { drag, at });
+        self.drag = Some(BodyDrag {
+            drag,
+            at,
+            guides: Vec::new(),
+        });
     }
 
     /// Brings the dragged body to where the mouse is.
     fn drag_to(&mut self, cam: &Camera, rect: egui::Rect, keys: egui::Modifiers) {
-        let Some(BodyDrag { drag, at }) = &self.drag else {
+        let Some(BodyDrag { drag, at, guides }) = &mut self.drag else {
             return;
         };
-        let Some(moved) = drag.to(cam, rect, *at, keys) else {
+        let Some(dragged) = drag.to(cam, rect, *at, keys) else {
             return;
         };
+        *guides = dragged.guides;
+        let moved = dragged.body;
         if self.doc.design().body(moved.id) == Some(&moved) {
             return;
         }
@@ -707,6 +721,9 @@ impl GcodeCraftApp {
             hovered,
         };
         view::draw(&painter, cam, rect, &shown, &mut tab.view_cache);
+        if let Some(drag) = &tab.drag {
+            view::draw_guides(&painter, cam, rect, &drag.guides);
+        }
         if handle.is_some() || tab.drag.is_some() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
         }
@@ -739,7 +756,7 @@ impl GcodeCraftApp {
             rect.center().y - TOOL_STRIP_ABOVE_CENTRE,
         );
         let hint = |t| match t {
-            Tool::Move => "Drag an arrow, or the shape itself, to move it",
+            Tool::Move => "Drag an arrow, or the shape itself, to move it. It snaps to the grid and to other shapes (Alt: no snapping)",
             Tool::Scale => {
                 "Drag a corner to size the shape evenly, or a side for one direction (Ctrl swaps)"
             }
