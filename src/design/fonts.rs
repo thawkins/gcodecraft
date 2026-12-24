@@ -1,7 +1,6 @@
 //! The fonts installed on this computer, found with `fontdb` once and kept.
 
 use fontdb::{Database, Family, Query, Style, Weight, ID};
-use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 /// The bytes of a font file, and the number of the font in it.
@@ -10,8 +9,8 @@ pub type Font = (Arc<Vec<u8>>, u32);
 struct Fonts {
     found: Database,
     families: Vec<String>,
-    /// The files that were read already.
-    read: Mutex<HashMap<ID, Font>>,
+    /// The one read last. Some are tens of MB, so not all are kept.
+    read: Mutex<Option<(ID, Font)>>,
 }
 
 impl Fonts {
@@ -39,11 +38,6 @@ impl Fonts {
         })
     }
 
-    fn has(&self, family: &str) -> bool {
-        let mut names = self.found.faces().flat_map(|f| &f.families);
-        names.any(|(name, _)| name == family)
-    }
-
     fn data(&self, family: &str, bold: bool, italic: bool) -> Option<Font> {
         let id = self.found.query(&Query {
             families: &[Family::Name(family)],
@@ -52,12 +46,12 @@ impl Fonts {
             ..Query::default()
         })?;
         let mut read = self.read.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(font) = read.get(&id) {
+        if let Some((_, font)) = read.as_ref().filter(|(last, _)| *last == id) {
             return Some(font.clone());
         }
         let copy = |bytes: &[u8], face| (Arc::new(bytes.to_vec()), face);
         let font = self.found.with_face_data(id, copy)?;
-        read.insert(id, font.clone());
+        *read = Some((id, font.clone()));
         Some(font)
     }
 }
@@ -65,11 +59,6 @@ impl Fonts {
 /// The names of the installed font families, sorted.
 pub fn families() -> &'static [String] {
     &Fonts::installed().families
-}
-
-/// Whether there is an installed font with this family name.
-pub fn is_installed(family: &str) -> bool {
-    Fonts::installed().has(family)
 }
 
 /// The font of this family that is nearest to bold and italic as asked. None when it is not
@@ -88,7 +77,6 @@ mod tests {
         found.load_font_data(epaint_default_fonts::HACK_REGULAR.to_vec());
         let fonts = Fonts::of(found);
         assert_eq!(fonts.families, ["Hack"]);
-        assert!(fonts.has("Hack") && !fonts.has("No Such Font") && !fonts.has(""));
         // It has no bold or italic, so those are the regular one.
         for (bold, italic) in [(false, false), (true, false), (true, true)] {
             let (bytes, face) = fonts.data("Hack", bold, italic).expect("a font");
@@ -101,6 +89,5 @@ mod tests {
     #[test]
     fn test_the_installed_families_are_sorted_and_named_once() {
         assert!(families().windows(2).all(|two| two[0] < two[1]));
-        assert!(families().iter().all(|name| is_installed(name)));
     }
 }

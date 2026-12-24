@@ -48,6 +48,7 @@ pub(super) fn part_fields(ui: &mut Ui, body: &mut Body) -> Option<String> {
     let (mut typed, mut picked) = (None, None);
     let now_text = values.text().to_owned();
     let now_family = values.family().to_owned();
+    let font_problem = values.font_problem();
     settings_grid(ui, "design_part", |ui| {
         if !sort.presets.is_empty() {
             ui.label("Size");
@@ -83,7 +84,14 @@ pub(super) fn part_fields(ui: &mut Ui, body: &mut Body) -> Option<String> {
                     ui.add(number.update_while_editing(false));
                 }
                 What::Text(_) => typed = typed_text(ui, &now_text, body.id),
-                What::Family => picked = family_choice(ui, &now_family),
+                What::Family => {
+                    ui.vertical(|ui| {
+                        picked = family_choice(ui, &now_family);
+                        if let Some(why) = &font_problem {
+                            ui.colored_label(theme::WARNING, why);
+                        }
+                    });
+                }
                 What::Choice(names) => {
                     let mut choice = *value as usize;
                     egui::ComboBox::from_id_salt(field.key).show_index(
@@ -114,26 +122,21 @@ pub(super) fn part_fields(ui: &mut Ui, body: &mut Body) -> Option<String> {
 fn family_choice(ui: &mut Ui, now: &str) -> Option<String> {
     const NONE: &str = "None";
     let mut picked = None;
-    ui.vertical(|ui| {
-        let shown = if now.is_empty() { NONE } else { now };
-        egui::ComboBox::from_id_salt("family")
-            .selected_text(shown)
-            .width(160.0)
-            .truncate()
-            .show_ui(ui, |ui| {
-                if ui.selectable_label(now.is_empty(), NONE).clicked() {
-                    picked = Some(String::new());
+    let shown = if now.is_empty() { NONE } else { now };
+    egui::ComboBox::from_id_salt("family")
+        .selected_text(shown)
+        .width(160.0)
+        .truncate()
+        .show_ui(ui, |ui| {
+            if ui.selectable_label(now.is_empty(), NONE).clicked() {
+                picked = Some(String::new());
+            }
+            for name in fonts::families() {
+                if ui.selectable_label(now == name, name).clicked() {
+                    picked = Some(name.clone());
                 }
-                for name in fonts::families() {
-                    if ui.selectable_label(now == name, name).clicked() {
-                        picked = Some(name.clone());
-                    }
-                }
-            });
-        if !now.is_empty() && !fonts::is_installed(now) {
-            ui.colored_label(theme::WARNING, "This font is not installed here");
-        }
-    });
+            }
+        });
     picked
 }
 

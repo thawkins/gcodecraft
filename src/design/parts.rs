@@ -199,6 +199,12 @@ impl Values {
         &self.family
     }
 
+    /// What is wrong with the font of a text, if anything is.
+    pub fn font_problem(&self) -> Option<String> {
+        let has_font = self.sort.fields.iter().any(|f| f.what == What::Family);
+        has_font.then(|| writing::font_problem(self))?
+    }
+
     pub fn set_family(&mut self, family: &str) {
         self.family = family.into();
     }
@@ -450,7 +456,8 @@ mod tests {
         };
         let mut values = part.values().clone();
         values.set_family("No Such Font");
-        values.set_text("two\nlines");
+        // With a letter that only the missing font has.
+        values.set_text("two\nlines \u{e01}");
         body.set_part(values).expect("a text");
         let back = file::from_json(&file::to_json(&design)).expect("a design");
         assert_eq!(back.bodies, design.bodies);
@@ -458,7 +465,7 @@ mod tests {
             panic!("a part");
         };
         assert_eq!(part.values().family(), "No Such Font");
-        assert_eq!(part.values().text(), "two\nlines");
+        assert_eq!(part.values().text(), "two\nlines \u{e01}");
     }
 
     #[test]
