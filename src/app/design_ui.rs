@@ -305,6 +305,9 @@ impl DesignTab {
 
     /// What undo would take back, such as "Moved Box".
     pub(super) fn undo_name(&self) -> Option<String> {
+        if let Some(label) = self.drawing.last_label() {
+            return Some(format!("Added {label}"));
+        }
         let back = self.before.as_ref().or(self.history.undo_state())?;
         Some(steps::describe(back.design(), self.doc.design()))
     }
@@ -572,7 +575,7 @@ impl DesignTab {
     /// Goes back one step.
     pub(super) fn undo(&mut self) {
         // A pocket that is still being cut is the last thing that was done.
-        if self.drawing.forget() {
+        if self.drawing.forget_last() {
             return;
         }
         self.settle();
@@ -618,7 +621,12 @@ impl DesignTab {
 
     /// Whether shapes are still being worked out.
     pub(super) fn is_working(&self) -> bool {
-        self.scene.progress().is_some() || self.grouping.is_some() || self.drawing.is_working()
+        self.is_shaping() || self.drawing.is_working()
+    }
+
+    /// Whether shapes are being worked out, not counting pockets that were just drawn.
+    fn is_shaping(&self) -> bool {
+        self.scene.progress().is_some() || self.grouping.is_some()
     }
 
     /// Selects the clicked bodies alone (or nothing); with `extend`, adds them to the
@@ -1195,7 +1203,7 @@ impl GcodeCraftApp {
             drag.at = pointer.unwrap_or(drag.at);
             // A step waits until the last one is drawn; otherwise a shape that takes long
             // to work out would not be seen moving at all.
-            if response.drag_stopped() || !tab.is_working() {
+            if response.drag_stopped() || !tab.is_shaping() {
                 tab.drag_to(cam, rect, keys);
             }
             if !response.dragged() {

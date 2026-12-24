@@ -62,12 +62,24 @@ impl Drawing {
         self.drag = None;
     }
 
-    /// Drops the shapes that are still to be added; whether there were any.
-    pub(super) fn forget(&mut self) -> bool {
-        let any = self.is_working();
+    /// Drops the shapes that are still to be added.
+    fn forget(&mut self) {
         self.todo.clear();
         self.cutting = None;
+    }
+
+    /// Drops the last shape that is still to be added; whether there was one.
+    pub(super) fn forget_last(&mut self) -> bool {
+        let any = self.todo.pop_back().is_some();
+        if self.todo.is_empty() {
+            self.cutting = None;
+        }
         any
+    }
+
+    /// What the last shape that is still to be added is called.
+    pub(super) fn last_label(&self) -> Option<&'static str> {
+        self.todo.back().map(|t| t.drawn.values.sort().label)
     }
 
     fn drawn(&self) -> Option<Drawn> {
@@ -158,6 +170,14 @@ impl DesignTab {
         if self.drawing.revision != self.doc.revision() {
             self.drawing.forget();
             return Some("The design changed meanwhile, so the pocket was not added.".into());
+        }
+        // What is being dragged would be put back over it.
+        if self.drag.is_some()
+            || self.mark_drag.is_some()
+            || self.pivot_drag
+            || self.sketching.is_dragging()
+        {
+            return None;
         }
         let label = first.drawn.values.sort().label;
         let (made, solid) = if first.pocket {
@@ -304,7 +324,9 @@ fn size_note(drawn: &Drawn, units: Units) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::design::group::{combine, GroupOp};
     use crate::design::kernel::{Kernel, RustManifold};
+    use crate::design::notes::Anchor;
     use crate::design::workplane::BasePlane;
     use crate::model::PlacedObject;
 
@@ -381,6 +403,131 @@ mod tests {
         tab.change(|d| d.bodies[0].position.x = 3.0);
         assert!(finish(&mut tab).is_some_and(|s| s.contains("changed meanwhile")));
         assert_eq!(tab.doc.design().bodies.len(), 1);
+    }
+
+    /// Lets go of a pocket of 10 x 8 mm around the middle, without waiting for it.
+    fn let_go_of_a_pocket(tab: &mut DesignTab) {
+        tab.drawing.new.pocket = true;
+        tab.drawing.drag = Some(Dragged {
+            from: Vec2::new(-5.0, -5.0),
+            to: Vec2::new(5.0, 3.0),
+            equal: false,
+        });
+        assert_eq!(tab.end_drawing(), None);
+    }
+
+    #[test]
+    fn test_a_pocket_does_not_land_in_the_middle_of_a_drag() {
+        for moves in [false, true] {
+            let mut tab = DesignTab::default();
+            tab.add_shape(Primitive::DEFAULTS[0]).expect("a box");
+            tab.scene.settle(&tab.doc);
+            let whole = volume(&mut tab);
+            let_go_of_a_pocket(&mut tab);
+            tab.pick_tool(Tool::Move);
+            let cam = Camera::for_plate(220.0, 220.0);
+            let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 800.0));
+            let at = |x: f32| {
+                let top = Vec3::new(x - 7.0, -7.0, 20.0);
+                cam.project(top, rect).expect("in view").0
+            };
+            tab.begin_drag(&cam, rect, at(0.0), false);
+            for _ in 0..100 {
+                assert_eq!(tab.finish_drawn(), None);
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+            if moves {
+                tab.drag.as_mut().expect("a drag").at = at(30.0);
+                tab.drag_to(&cam, rect, egui::Modifiers::NONE);
+            }
+            tab.end_drag();
+            let said = finish(&mut tab).expect("a word on it");
+            assert_eq!(said.contains("changed meanwhile"), moves, "{said}");
+            let cut = whole - volume(&mut tab);
+            assert!((cut - if moves { 0.0 } else { 800.0 }).abs() < 0.5, "{cut}");
+        }
+    }
+
+    #[test]
+    fn test_undo_drops_the_last_pocket_and_names_it() {
+        let mut tab = DesignTab::default();
+        tab.add_shape(Primitive::DEFAULTS[0]).expect("a box");
+        let_go_of_a_pocket(&mut tab);
+        let_go_of_a_pocket(&mut tab);
+        assert_eq!(tab.undo_name().as_deref(), Some("Added Rectangle"));
+        tab.undo();
+        assert_eq!(tab.drawing.todo.len(), 1);
+        tab.undo();
+        assert_eq!(tab.undo_name().as_deref(), Some("Added Box"));
+    }
+
+    #[test]
+    fn test_another_pocket_leaves_the_rest_of_a_group_as_it_was() {
+        let mut tab = DesignTab::default();
+        tab.add_shape(Primitive::DEFAULTS[0]).expect("a box");
+        draw(&mut tab, true, (-8.0, -8.0), (-6.0, -6.0));
+        // Higher on one side, so that the pocket makes the group lower.
+        let id = tab.doc.design().bodies[0].id;
+        let corner = Vec3::new(30.0, 12.0, 4.0);
+        let spot = Vec3::new(8.0, -3.0, 4.0);
+        tab.change(|d| {
+            let add = d.add_primitive(Primitive::Box {
+                x: 6.0,
+                y: 6.0,
+                z: 30.0,
+            });
+            d.body_mut(add).expect("a post").position = Vec3::new(0.0, 0.0, 15.0);
+            let bodies = d.bodies.clone();
+            let made = combine(GroupOp::Join, &bodies).expect("a shape");
+            let ids: Vec<BodyId> = bodies.iter().map(|b| b.id).collect();
+            let id = d.group(&ids, made).expect("a group");
+            let group = d.body_mut(id).expect("a group");
+            group.rotation = Vec3::new(0.0, 0.0, 30.0);
+            group.position = group.position + Vec3::new(1.0, 2.0, 0.0);
+            group.set_pivot_point(corner);
+            group.name = "Post".into();
+            let anchor = Anchor::on(group, spot);
+            d.add_note(anchor, "here");
+        });
+        tab.settle();
+        assert!(tab.doc.design().body(id).is_none());
+        let before = tab.doc.design().bodies[0].clone();
+        let whole = volume(&mut tab);
+        tab.drawing.new.height = 15.0;
+        // All of the post, and what is under it.
+        let said = draw(&mut tab, true, (-6.0, -6.0), (7.0, 8.0));
+        assert_eq!(said.as_deref(), Some("Rectangle cut out of Post."));
+        let design = tab.doc.design();
+        let after = design.bodies[0].clone();
+        assert!(after.bounds().max.z < before.bounds().max.z - 5.0);
+        assert_eq!((after.id, after.rotation), (before.id, before.rotation));
+        assert!((after.pivot_point() - corner).length() < 1e-3);
+        let note = design.note_place(&design.notes[0]).expect("a place").1;
+        assert!((note - spot).length() < 1e-3);
+        // 10 mm of the post, and 5 mm of the whole pocket.
+        let cut = whole - volume(&mut tab);
+        assert!((cut - 36.0 * 10.0 - 182.0 * 5.0).abs() < 0.5, "{cut}");
+    }
+
+    #[test]
+    fn test_a_locked_part_does_not_lock_its_group() {
+        let mut tab = DesignTab::default();
+        tab.add_shape(Primitive::DEFAULTS[0]).expect("a box");
+        draw(&mut tab, true, (-8.0, -8.0), (-6.0, -6.0));
+        tab.change(|d| {
+            let id = d.bodies[0].id;
+            let ids = d.ungroup(id).expect("its parts");
+            d.body_mut(ids[0]).expect("the box").locked = true;
+            let bodies = d.bodies.clone();
+            let made = combine(GroupOp::Join, &bodies).expect("a shape");
+            let id = d.group(&ids, made).expect("a group");
+            d.body_mut(id).expect("a group").locked = false;
+        });
+        for x in [-3.0, 3.0] {
+            let said = draw(&mut tab, true, (x, 0.0), (x + 2.0, 2.0));
+            assert!(said.is_some_and(|s| s.contains("cut out of")));
+            assert!(!tab.doc.design().bodies[0].locked);
+        }
     }
 
     #[test]

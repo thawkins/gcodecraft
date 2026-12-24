@@ -253,11 +253,11 @@ fn cut_out(design: &mut Design, drawn: &Drawn, under: Under) -> Result<BodyId, S
         && matches!(&solid.kind, BodyKind::Group(g) if g.op == GroupOp::Join
             && g.scale() == Vec3::new(1.0, 1.0, 1.0)
             && g.members().iter().any(|m| !m.hole));
-    let mut ids = match joins {
-        true => design.ungroup(solid.id).ok_or("The solid is gone.")?,
-        false => vec![solid.id],
-    };
-    ids.push(pocket);
+    if joins {
+        design.take_in(solid.id, pocket)?;
+        return Ok(solid.id);
+    }
+    let ids = [solid.id, pocket];
     let bodies = design.bodies.iter().filter(|b| ids.contains(&b.id));
     let bodies: Vec<_> = bodies.cloned().collect();
     let made = combine(GroupOp::Join, &bodies)?;
@@ -266,9 +266,6 @@ fn cut_out(design: &mut Design, drawn: &Drawn, under: Under) -> Result<BodyId, S
     group.name = solid.title().to_owned();
     group.colour = solid.colour;
     group.bundle = solid.bundle;
-    if joins {
-        group.id = solid.id;
-    }
     Ok(group.id)
 }
 

@@ -11,6 +11,7 @@ use super::cut::Stretch;
 use super::exact;
 use super::exact::Kept;
 use super::kernel::{has_no_surface, is_watertight, Kernel, RustManifold};
+use super::notes::Anchor;
 use super::primitive::{within, MAX_SIZE_MM, MIN_SIZE_MM};
 use super::{check_triangles, BodyId, Design};
 use crate::geometry::{Bounds, Vec3};
@@ -485,6 +486,53 @@ impl Design {
         let id = group.id;
         self.bodies.insert(at, group);
         Some(id)
+    }
+
+    /// Puts one more body into a group that only joins and was not stretched. Everything
+    /// else about the group stays as it is.
+    pub(super) fn take_in(&mut self, group: BodyId, more: BodyId) -> Result<(), String> {
+        const GONE: &str = "The group is gone.";
+        let body = self.body(group).ok_or(GONE)?;
+        let BodyKind::Group(old) = &body.kind else {
+            return Err(GONE.into());
+        };
+        let mut member = self.body(more).ok_or(GONE)?.clone();
+        let back = model::rotation_undone(body.rotation, Vec3::default());
+        member.position = (member.position - body.position).turned(back);
+        member.rotation = model::rotation_undone(body.rotation, member.rotation);
+        member.bundle = None;
+        let mut members = old.members.clone();
+        members.push(member);
+        let made = combine(old.op, &members)?;
+        for m in &mut members {
+            m.position = m.position - made.middle;
+        }
+        // Places on it are kept as shares of its size, which may be another one now.
+        let (from, to) = (old.size() * 0.5, made.result.size * 0.5);
+        let shares = |p: Vec3| {
+            let p = scaled(p, from) - made.middle;
+            Vec3::new(p.x / to.x, p.y / to.y, p.z / to.z)
+        };
+        let kind = BodyKind::Group(Group {
+            op: made.op,
+            members,
+            result: made.result,
+            scale: Vec3::new(1.0, 1.0, 1.0),
+        });
+        for note in &mut self.notes {
+            if let Anchor::Body { id, at } = &mut note.anchor {
+                if *id == group {
+                    *at = shares(*at);
+                }
+            }
+        }
+        self.bodies.retain(|b| b.id != more);
+        let body = self.body_mut(group).ok_or(GONE)?;
+        body.kind = kind;
+        body.position = body.position + made.middle.turned(body.rotation);
+        body.pivot = shares(body.pivot);
+        body.paint.iter_mut().for_each(|p| p.at = shares(p.at));
+        Ok(())
     }
 
     /// Takes a group apart and returns the ids of the bodies that were in it; `None` when
