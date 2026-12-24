@@ -119,11 +119,11 @@ is there already. Paths are left out: main's sketches with extrude are the paths
 
 | Shape | Its own fields (key, label, new value) |
 |---|---|
-| Rectangle | `x` "Size X" 40, `y` "Size Y" 20, `radius` "Corner radius" 0, `slot` "Slot" No/Yes: No |
+| Rectangle | `x` "Width" 40, `y` "Depth" 20, `radius` "Corner radius" 0, `slot` "Slot" No/Yes: No |
 | Circle | `diameter` "Diameter" 20 |
-| Ellipse | `x` "Size X" 40, `y` "Size Y" 20 |
+| Ellipse | `x` "Width" 40, `y` "Depth" 20 |
 | Line | `length` "Length" 40, `line` "Line width" 2 |
-| Triangle | `x` "Size X" 40, `y` "Size Y" 20, `corner` "Right angle" Front left/Front right/Back left/Back right: Front left |
+| Triangle | `x` "Width" 40, `y` "Depth" 20, `corner` "Right angle" Front left/Front right/Back left/Back right: Front left |
 | Polygon | `diameter` "Diameter" 20 (corner to corner), `sides` "Sides" 3 to 256: 6 |
 
 Every shape then has `height` "Height" 10, `offset` "Offset" 0 (may be below 0) and `keep` "Keep original" No/Yes: No.
@@ -135,12 +135,12 @@ Rules:
 - Curves are divided so that no chord is more than 0.01 mm from the curve.
 - Corner radius is limited to half the smaller side; Slot uses exactly that half.
 - `cut_corners` treats each corner that turns 15 degrees or more. For a round, the tangent length is `radius * tan(turn / 2)`; for a flat, it is the distance itself. Both are limited to half of each neighbouring edge.
-- Keep original with an offset other than 0 leaves the band between the two outlines; with offset 0 it changes nothing.
+- Keep original with an offset other than 0 leaves the band between the two outlines; with offset 0 it changes nothing. An inward offset that leaves nothing gives the "no area" reason with or without it.
 - A line has round ends. Its offset moves it sideways, positive to the left (towards +Y); with Keep original both lines are there.
 - When nothing is left, the reason contains "no area".
-- Sizing a flat shape in the view changes its own numbers: X and Y for rectangle, ellipse and triangle; for circle and polygon the diameter follows the side that changed most, in proportion; for a line, X changes the length. The other parts keep the behaviour they have.
+- Sizing a flat shape in the view changes its own numbers, so that the overall size is the asked one within 0.01 mm, whatever its fillet, chamfer, offset and Keep original: width and depth for rectangle, ellipse and triangle; for circle and polygon the diameter, so that the side that changed most matches; for a line, X changes the length and the width stays. When no numbers in range give that size, the part stays as it was. The other parts keep the behaviour they have.
 
-- [ ] **Step 1: Write the failing tests** (in `profiles.rs`; `area` is volume divided by height)
+- [x] **Step 1: Write the failing tests** (in `profiles.rs`; `area` is volume divided by height)
 
 | Test | Asserts |
 |---|---|
@@ -160,11 +160,11 @@ Rules:
 
 `test_every_part_is_closed_in_every_size_and_comes_back_from_the_file` in `parts.rs` covers saving and closed solids once the sorts are in `SORTS`.
 
-- [ ] **Step 2:** Run `cargo nextest run -E 'test(design::parts)'`. Expected: fails to compile.
-- [ ] **Step 3:** Implement.
-- [ ] **Step 4:** Run `cargo nextest run -E 'test(design)'`. Expected: PASS.
-- [ ] **Step 5:** Look at `gcodecraft --design --screenshot`; add a line on the shapes to `FEATURES.md` and `CHANGELOG.md`.
-- [ ] **Step 6:** Commit: `feat: add flat shapes with corner, offset and wall settings to the Design tab`.
+- [x] **Step 2:** Run `cargo nextest run -E 'test(design::parts)'`. Expected: fails to compile.
+- [x] **Step 3:** Implement.
+- [x] **Step 4:** Run `cargo nextest run -E 'test(design)'`. Expected: PASS.
+- [x] **Step 5:** Look at `gcodecraft --design --screenshot`; add a line on the shapes to `FEATURES.md` and `CHANGELOG.md`.
+- [x] **Step 6:** Commit: `feat: add flat shapes with corner, offset and wall settings to the Design tab`.
 
 ---
 

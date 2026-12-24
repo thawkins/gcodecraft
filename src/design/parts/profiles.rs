@@ -10,6 +10,8 @@ use crate::geometry::Vec3;
 use crate::model::Mesh;
 use std::f64::consts::TAU;
 
+/// Sorts under this heading follow a size given in the view with their own numbers: see
+/// `sized`.
 const FAMILY: &str = "Flat shapes";
 /// No chord is further from its curve than this, in mm.
 const WITHIN: f64 = 0.01;
@@ -27,8 +29,8 @@ const fn choice(key: &'static str, label: &'static str, names: &'static [&'stati
 }
 
 const NO_YES: &[&str] = &["No", "Yes"];
-const X: Field = mm("x", "Size X", 0.01, 1000.0, 40.0);
-const Y: Field = mm("y", "Size Y", 0.01, 1000.0, 20.0);
+const X: Field = mm("x", "Width", 0.01, 1000.0, 40.0);
+const Y: Field = mm("y", "Depth", 0.01, 1000.0, 20.0);
 const DIAMETER: Field = mm("diameter", "Diameter", 0.01, 1000.0, 20.0);
 const HEIGHT: Field = mm("height", "Height", 0.01, 1000.0, 10.0);
 const FILLET: Field = mm("fillet", "Corner fillet", 0.0, 500.0, 0.0);
@@ -56,8 +58,10 @@ pub(super) enum CornerCut {
 /// The outline with its sharp corners cut. A cut takes at most half of each side next to it.
 pub(super) fn cut_corners(outline: &[Vec2], cut: CornerCut) -> Vec<Vec2> {
     let (CornerCut::Round(size) | CornerCut::Flat(size)) = cut;
+    let mut outline = outline.to_vec();
+    skip_repeats(&mut outline);
     if size <= 0.0 {
-        return outline.to_vec();
+        return outline;
     }
     let mut result = Vec::new();
     let before = outline.iter().cycle().skip(outline.len().saturating_sub(1));
@@ -94,14 +98,17 @@ pub(super) fn cut_corners(outline: &[Vec2], cut: CornerCut) -> Vec<Vec2> {
         }
     }
     // Two cuts that take a whole side meet in one place.
-    let same = |a: &mut Vec2, b: &mut Vec2| (*a - *b).length() < 1e-9;
-    result.dedup_by(same);
-    if let (Some(&first), Some(&last)) = (result.first(), result.last()) {
-        if (first - last).length() < 1e-9 {
-            result.pop();
-        }
-    }
+    skip_repeats(&mut result);
     result
+}
+
+/// Leaves out a point that is where the one before it is, the first following the last.
+fn skip_repeats(outline: &mut Vec<Vec2>) {
+    let same = |a: Vec2, b: Vec2| (a - b).length() < 1e-9;
+    outline.dedup_by(|a, b| same(*a, *b));
+    while outline.len() > 1 && same(outline[0], outline[outline.len() - 1]) {
+        outline.pop();
+    }
 }
 
 /// The area of a shape with this outline, after its corner fillet and chamfer (for shapes
@@ -120,15 +127,14 @@ pub(super) fn finished(outline: Vec<Vec2>, v: &Values) -> Result<Section, String
         return Ok(shape);
     }
     let moved = shape.grown_round(offset, sides(offset));
-    let left = match (v.get("keep") > 0.0, offset > 0.0) {
+    if moved.area() <= 0.0 {
+        return Err("The offset leaves no area.".into());
+    }
+    Ok(match (v.get("keep") > 0.0, offset > 0.0) {
         (false, _) => moved,
         (true, true) => moved.without(&shape),
         (true, false) => shape.without(&moved),
-    };
-    if left.area() <= 0.0 {
-        return Err("The offset leaves no area.".into());
-    }
-    Ok(left)
+    })
 }
 
 fn flat(section: Result<Section, String>, v: &Values) -> Result<Mesh, String> {
@@ -211,27 +217,121 @@ fn regular(v: &Values) -> Result<Section, String> {
     finished(outline, v)
 }
 
-/// Gives a flat shape the numbers for a new width and depth; other parts are left as they
-/// are. The diameter follows the side that changed most, in proportion.
-pub(super) fn sized(values: &mut Values, was: Vec3, size: Vec3) {
-    if values.sort().family != FAMILY {
-        return;
-    }
-    let (wider, deeper) = (f64::from(size.x - was.x), f64::from(size.y - was.y));
-    let (across, along) = (f64::from(size.x / was.x), f64::from(size.y / was.y));
-    let most = if (across - 1.0).abs() >= (along - 1.0).abs() {
-        across
-    } else {
-        along
-    };
-    for (field, value) in values.fields_mut() {
-        match field.key {
-            "x" | "length" => *value += wider,
-            "y" => *value += deeper,
-            "diameter" => *value *= most,
-            _ => {}
+type Shape = fn(&Values) -> Result<Section, String>;
+
+/// The numbers of a flat shape that sizing changes, and whether each sets its width (0) or
+/// its depth (1).
+type Sizing = (Shape, &'static [(&'static str, usize)]);
+
+/// The width and depth of a shape.
+fn extent(shape: Shape, v: &Values) -> Option<[f64; 2]> {
+    let (low, high) = shape(v).ok()?.bounds();
+    Some([high.x - low.x, high.y - low.y])
+}
+
+/// How much to add to each number to reach `target`, judged by what a little more of each
+/// does (Newton's method). With one number, the second row and column stay as of 1.
+fn step(
+    (shape, numbers): Sizing,
+    values: &Values,
+    found: [f64; 2],
+    target: [f64; 2],
+) -> Option<[f64; 2]> {
+    let mut slopes = [[1.0, 0.0], [0.0, 1.0]];
+    let mut miss = [0.0; 2];
+    for (j, &(key, _)) in numbers.iter().enumerate() {
+        const LITTLE: f64 = 0.5;
+        let mut probe = values.clone();
+        probe.set(key, values.get(key) + LITTLE);
+        probe.clamp();
+        // At the most it can be, a little less.
+        if probe.get(key) == values.get(key) {
+            probe.set(key, values.get(key) - LITTLE);
         }
+        let there = extent(shape, &probe)?;
+        let more = probe.get(key) - values.get(key);
+        for (i, &(_, axis)) in numbers.iter().enumerate() {
+            slopes[i][j] = (there[axis] - found[axis]) / more;
+        }
+        miss[j] = target[numbers[j].1] - found[numbers[j].1];
     }
+    let [[a, b], [c, d]] = slopes;
+    let det = a * d - b * c;
+    let [m, n] = miss;
+    (det.abs() > 1e-6).then(|| [(m * d - b * n) / det, (a * n - c * m) / det])
+}
+
+/// Gives a flat shape the numbers for a new width and depth; other parts are left as they
+/// are. A circle or polygon follows the side that changed most, and a line keeps its
+/// width. False when no numbers in range give that size.
+pub(super) fn sized(values: &mut Values, was: Vec3, size: Vec3) -> bool {
+    const ROUNDS: u32 = 12;
+    let sort = values.sort();
+    if sort.family != FAMILY {
+        return true;
+    }
+    let (across, along) = (f64::from(size.x / was.x), f64::from(size.y / was.y));
+    let diameter: &[(&str, usize)] = if (across - 1.0).abs() >= (along - 1.0).abs() {
+        &[("diameter", 0)]
+    } else {
+        &[("diameter", 1)]
+    };
+    const BOTH: &[(&str, usize)] = &[("x", 0), ("y", 1)];
+    let sizing: Sizing = if sort == &RECTANGLE {
+        (rectangle, BOTH)
+    } else if sort == &ELLIPSE {
+        (ellipse, BOTH)
+    } else if sort == &TRIANGLE {
+        (triangle, BOTH)
+    } else if sort == &CIRCLE {
+        (circle, diameter)
+    } else if sort == &POLYGON {
+        (regular, diameter)
+    } else {
+        (line, &[("length", 0)])
+    };
+    let (shape, numbers) = sizing;
+    let Some(mut found) = extent(shape, values) else {
+        return false;
+    };
+    // By how much it is to change, so that a side left alone stays exactly as it is.
+    let target = [
+        found[0] + f64::from(size.x - was.x),
+        found[1] + f64::from(size.y - was.y),
+    ];
+    let miss = |found: [f64; 2]| {
+        let each = numbers.iter().map(|&(_, a)| (target[a] - found[a]).abs());
+        each.fold(0.0, f64::max)
+    };
+    let mut best = values.clone();
+    for _ in 0..ROUNDS {
+        if miss(found) < 1e-3 {
+            break;
+        }
+        let Some(full) = step(sizing, &best, found, target) else {
+            break;
+        };
+        // Less of the step when all of it goes too far.
+        let better = (0..6).find_map(|halved| {
+            let mut next = best.clone();
+            for (&(key, _), add) in numbers.iter().zip(full) {
+                next.set(key, best.get(key) + add / f64::from(1 << halved));
+            }
+            next.clamp();
+            let there = extent(shape, &next)?;
+            (miss(there) < miss(found)).then_some((next, there))
+        });
+        let Some(better) = better else {
+            break;
+        };
+        (best, found) = better;
+    }
+    // Round corners are only this exact, being drawn with flat sides.
+    let reached = miss(found) < 0.01;
+    if reached {
+        *values = best;
+    }
+    reached
 }
 
 pub(super) static RECTANGLE: Sort = Sort {
@@ -341,11 +441,10 @@ pub(super) static POLYGON: Sort = Sort {
 
 #[cfg(test)]
 mod tests {
-    use super::super::super::body::BodyKind;
+    use super::super::super::body::{Body, BodyKind};
     use super::super::super::Design;
     use super::super::tests::volume;
     use super::*;
-    use crate::geometry::Vec3;
     use std::f64::consts::PI;
 
     /// The area of a shape with some of its measurements changed.
@@ -360,6 +459,16 @@ mod tests {
             (found / expected - 1.0).abs() < 1e-3,
             "{found}, not {expected}"
         );
+    }
+
+    /// A body of this part, and its size.
+    fn body_with(values: Values) -> (Body, Vec3) {
+        let mut design = Design::default();
+        let id = design.add_part(values.sort()).expect("a part");
+        let mut body = design.body_mut(id).expect("a body").clone();
+        body.set_part(values).expect("a part");
+        let size = body.kind.size();
+        (body, size)
     }
 
     #[test]
@@ -493,6 +602,82 @@ mod tests {
         let line = sized(&LINE, &|was| Vec3::new(2.0 * was.x, was.y, was.z));
         is(&line, "length", 82.0);
         is(&line, "line", 2.0);
+    }
+
+    #[test]
+    fn test_sizing_gives_the_size_asked_for_with_offsets_and_fillets() {
+        for sort in [&CIRCLE, &POLYGON, &RECTANGLE, &TRIANGLE] {
+            let mut cases = vec![("offset", 5.0), ("offset", -3.0), ("offset", -8.0)];
+            if sort.fields.iter().any(|f| f.key == "fillet") {
+                cases.push(("fillet", 3.0));
+            }
+            for (key, value) in cases {
+                for by in [1.6, 3.0, 0.8] {
+                    let mut values = Values::new(sort);
+                    if sort == &TRIANGLE {
+                        // Large enough for an offset of -8 to leave something.
+                        values.set("x", 80.0);
+                        values.set("y", 60.0);
+                    }
+                    values.set(key, value);
+                    let (mut body, was) = body_with(values);
+                    let one_number = sort == &CIRCLE || sort == &POLYGON;
+                    let deep = if one_number { 1.0 } else { 0.9 * by };
+                    let asked = Vec3::new(was.x * by, was.y * deep, was.z);
+                    body.resize(asked);
+                    let now = body.kind.size();
+                    let near = |a: f32, b: f32| (a - b).abs() < 0.01;
+                    assert!(
+                        near(now.x, asked.x) && (one_number || near(now.y, asked.y)),
+                        "{} {key} {value}: {now:?}, not {asked:?}",
+                        sort.id
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn test_sizing_leaves_the_other_side_where_it_is() {
+        let mut values = Values::new(&TRIANGLE);
+        values.set("offset", -3.0);
+        let (mut body, was) = body_with(values);
+        body.resize(Vec3::new(60.0, was.y, was.z));
+        let now = body.kind.size();
+        assert!((now.x - 60.0).abs() < 0.01, "{now:?}");
+        assert!((now.y - was.y).abs() < 0.01, "{now:?}, was {was:?}");
+    }
+
+    #[test]
+    fn test_a_size_that_no_numbers_give_changes_nothing() {
+        let mut values = Values::new(&CIRCLE);
+        values.set("offset", 5.0);
+        let (mut body, was) = body_with(values);
+        let before = body.kind.clone();
+        body.resize(Vec3::new(5.0, 5.0, was.z + 2.0));
+        assert_eq!(body.kind, before);
+    }
+
+    #[test]
+    fn test_an_inward_offset_that_leaves_nothing_gives_a_reason_with_keep_too() {
+        let mut values = Values::new(&RECTANGLE);
+        values.set("offset", -30.0);
+        values.set("keep", 1.0);
+        let made = (RECTANGLE.build)(&values);
+        assert!(made.is_err_and(|e| e.contains("no area")));
+    }
+
+    #[test]
+    fn test_repeated_points_are_skipped_when_corners_are_cut() {
+        let square = corners(&[(0.0, 0.0), (9.0, 0.0), (9.0, 9.0), (0.0, 9.0)]);
+        let mut doubled = square.clone();
+        doubled.insert(2, doubled[1]);
+        doubled.push(doubled[0]);
+        for cut in [CornerCut::Round(2.0), CornerCut::Flat(2.0)] {
+            let found = cut_corners(&doubled, cut);
+            assert!(found.iter().all(|p| p.x.is_finite() && p.y.is_finite()));
+            assert_eq!(found, cut_corners(&square, cut));
+        }
     }
 
     #[test]
