@@ -205,7 +205,8 @@ Rules:
 
 ### Task P3: Sprocket, timing belts and brackets
 
-Done 2026-12-24. The bracket holes run along the height of the walls, as in gcodekit6's flat outline.
+Done 2026-12-24. The bracket holes go through the faces of the walls, so the brackets can be
+screwed on. In gcodekit6's flat outline they would run along the height.
 
 **Files:**
 - Create: `src/design/parts/brackets.rs`
@@ -238,7 +239,7 @@ gcodekit6's approximation, 1.27 mm deep for every belt; the label says so.
 | `test_a_bore_past_the_teeth_is_refused` | sprocket above with bore 70: `Err` "The bore is too wide." |
 | `test_low_tooth_counts` | sprockets of 3, 4, 5, 8 and 500 teeth are closed; a roller over 0.8 x pitch is refused |
 | `test_chain_preset_sets_pitch_and_roller` | "ANSI 25" sets 6.35 and 3.30 |
-| `test_bracket_holes` | L-bracket has 3 holes, U-bracket 4 |
+| `test_brackets_have_holes_through_the_faces_of_their_walls` | L-bracket has 2 holes in each wall; U-bracket 2 in the front and 1 in each side |
 | `test_module_preset_keeps_the_teeth` | 24 teeth, preset "1.5": module 1.5, teeth 24 |
 
 `test_every_part_is_closed_in_every_size_and_comes_back_from_the_file` covers closed solids and saving.
