@@ -7,9 +7,9 @@ below.
 ## Rules for every task
 
 1. **G-code stays unchanged.** The slicer (`slicer.rs`), `pipeline.rs`,
-   `gcode.rs` and every existing golden output are not edited. A design reaches
-   the slicer only as `model::Mesh` plus `PlacedObject`, exactly like an
-   imported model.
+   `gcode.rs` and the existing G-code assertions are not edited or weakened. A
+   design reaches the slicer only as `model::Mesh` plus `PlacedObject`, exactly
+   like an imported model.
 2. **Style is GcodeCraft's.** Every colour comes from `theme.rs`, every card
    from `widgets::card`, every two-column row from `widgets::settings_grid` /
    `widgets::row`, grouped settings from the accent-bar `group` pattern, and
@@ -22,19 +22,25 @@ below.
    the commit message and in the dependency table below.
 4. **Done means:**
    * new unit tests in the module's inline `#[cfg(test)] mod tests` pass under
-     `timeout 1500 cargo nextest run` (this binary-only crate keeps its tests
-     inline, as every existing module does);
+     `timeout 1500 cargo nextest run` (AGENTS.md asks for tests under a `tests/`
+     directory and forbids new inline test modules; this binary-only crate has
+     no `tests/` directory and keeps tests inline in every module, so the plan
+     follows the repo's practice and records the divergence in the PR
+     description);
    * `cargo clippy --all-targets` has zero warnings;
    * `cargo fmt --check` passes (run `cargo fmt` after every `.rs` edit);
    * no `.unwrap()`/`.expect()` on user-facing paths, no `unsafe`, exhaustive
      matches on project enums;
-   * UI changes have a screenshot check through the existing `--screenshot`
-     path, saved under `target/temp/`;
+   * UI changes have a screenshot check through `--screenshot OUT.png --design
+     [--design-fixture NAME]` (task M0.6), saved under `target/temp/`;
    * documentation touched by the task is updated (`FEATURES.md`, `README.md`,
      `QUICKSTART.md`, `CHANGELOG.md`, spec status notes).
 5. **Project files.** Every design field is saved and loaded in `.gcodecraft`
    files. Missing or wrong-typed values fall back to defaults. Projects with no
-   design keep project version 2 and their current JSON shape.
+   design keep the version and JSON shape written today (`ONE_PLATE_VERSION` 1
+   for one plate, `VERSION` 2 for several plates); a project with a design is
+   written as version 3, and `project::VERSION` is raised to 3 as the
+   newer-file threshold.
 6. **Estimates** are working days for one developer with an agent; each task is
    one commit, or one PR. Stage files by name; commit only; never push.
 
@@ -65,18 +71,19 @@ below.
 
 | Milestone | Theme | Requirements | Estimate | Version | Status |
 |---|---|---|---|---|---|
-| M0 | Foundations and kernel spike | FR-1.x, FR-2.1..2.4, FR-4.x | 10-14 days | 0.1.0 | Planned |
-| M1 | Core modelling and handoff | FR-2.5..2.7, FR-3.1..3.3, FR-5.1..5.5, FR-6.1..6.3/6.5..6.6, FR-12.x, FR-13.x, FR-14.1..14.3, FR-11.1..11.2 | 20-25 days | 0.2.0 | Planned |
-| M2 | Layout and precision | FR-5.6..5.8, FR-5.10, FR-6.4, FR-6.7 | 12-16 days | 0.3.0 | Planned |
+| M0 | Foundations and kernel spike | FR-1.1..1.3, FR-1.6, FR-2.1..2.5, FR-4.x | 12-17 days | 0.1.0 | Planned |
+| M1 | Core modelling and handoff | FR-1.4..1.5, FR-2.6..2.7, FR-3.1..3.3, FR-5.1..5.5, FR-6.1..6.3, FR-6.5..6.6, FR-6.8, FR-11.1..11.2, FR-12.1..12.8, FR-13.1..13.8, FR-14.1..14.3 | 20-27 days | 0.2.0 | Planned |
+| M2 | Layout and precision | FR-5.6..5.8, FR-5.10, FR-6.4, FR-6.7 | 15-21 days | 0.3.0 | Planned |
 | M3 | Edge treatments and body ops | FR-7.1..7.9 | 18-25 days | 0.4.0 | Planned |
-| M4 | Sketches and body creation | FR-8.1..8.7, FR-2.3 (sketch) | 18-25 days | 0.5.0 | Planned |
-| M5 | Fitting parts and print checks | FR-9.x, FR-10.1..10.4, FR-3.4 | 18-25 days | 0.6.0 | Planned |
-| M6 | Print preparation and export | FR-10.5..10.6, FR-11.2..11.7, FR-7.10, FR-2.6 | 12-18 days | 0.7.0 | Planned |
-| M7 | Polish and parity | FR-3.5, FR-5.9, FR-14.4, FR-15.x | 8-12 days | 0.8.0 | Planned |
+| M4 | Sketches and body creation | FR-2.3 (sketch), FR-8.1..8.7 | 17-23 days | 0.5.0 | Planned |
+| M5 | Fitting parts and print checks | FR-3.4, FR-9.1..9.6, FR-10.1..10.4 | 22-29 days | 0.6.0 | Planned |
+| M6 | Print preparation and export | FR-2.6, FR-7.10, FR-10.5..10.6, FR-11.2..11.7 | 14-19 days | 0.7.0 | Planned |
+| M7 | Polish and parity | FR-3.5, FR-5.9, FR-14.4, FR-15.1..15.4 | 11-15 days | 0.8.0 | Planned |
 
-The estimates add up to roughly 120-160 working days. M1 is the first
-independently useful release: a model can be built, saved and sliced. M0 and M1
-are the critical path; M4 and M5 can start only after their kernel decisions.
+The task estimates add up to 152 working days (129-176 across the range
+bounds). M1 is the first independently useful release: a model can be built,
+saved and sliced. M0 and M1 are the critical path; M4 and M5 can start only
+after their kernel decisions.
 
 ## M0: Foundations and kernel spike (0.1.0)
 
@@ -86,11 +93,12 @@ GcodeCraft viewport.
 
 | ID | Task | Done when | Est. |
 |---|---|---|---|
-| M0.1 | **Geometry kernel spike.** Add a build-only test crate or example that compiles `manifold3d` and `csgrs` on Linux, macOS and Windows CI. Run the 12-case boolean suite from spec section 9.1 (coincident faces, touching boxes, tangent hole, enclosed void, nested group, thin sliver, tiny feature, non-manifold rejection, deterministic order, large operands timing, watertightness, volume check). Record the decision with measured numbers in spec section 7.1 and the dependency table. | CI builds the chosen crate on all three OS; decision recorded; licence confirmed MIT-compatible. | 3 |
-| M0.2 | **Design tab shell.** Add `Mode::Design` ordered before `Mode::Prepare` (`src/app.rs`), the Design entry first in the label array (`src/app/prepare_ui.rs`), the dispatch branch in `App::ui`, a right panel of empty `widgets::card` cards, an empty design viewport reusing `Camera` and `draw_plate`, and the `--design` flag. | Screenshot of the tab strip shows Design first; tab-order unit test on the label array; Prepare, Preview and Device screenshots unchanged. | 2 |
-| M0.3 | **Design document model.** Create `src/design/mod.rs`, `primitive.rs`, `body.rs`: ids, plates, bodies, transforms, primitive params, selection type, validation (unique ids, resolved references, cycle rejection, clamping), revision counter. Register the modules in `src/main.rs`. | Unit tests: validate accepts a valid document, rejects duplicate ids, dangling groups and cycles; clamping of sizes/rotations. | 2.5 |
+| M0.1 | **Geometry kernel spike.** Add each candidate crate (`manifold3d`, `csgrs`) to `Cargo.toml` in turn (no new crate or workspace member) with a spike test in `src/design/kernel.rs`, build and run it in the three-OS CI matrix, and keep only the chosen one behind the `Kernel` trait. Run the 12-case boolean suite from spec section 9.1 (coincident faces, touching boxes, tangent hole, enclosed void, nested group, thin sliver, tiny feature, non-manifold rejection, deterministic order, large operands timing, watertightness, volume check). Record the decision with measured numbers in spec section 7.1 and the dependency table. | CI builds the chosen crate on all three OS; decision recorded; licence confirmed MIT-compatible. | 3 |
+| M0.2 | **Design tab shell.** Add `Mode::Design` ordered before `Mode::Prepare` (`src/app.rs`), the Design entry first in the label array and widen the centred tab rect (`src/app/prepare_ui.rs:46`, 360 px) to at least 460 px so four 104 px tabs fit, re-checking the right-side buttons at the minimum window width; the dispatch branch in `App::ui`, a right panel of empty `widgets::card` cards, an empty design viewport reusing `Camera` and `draw_plate`, and the `--design` flag. | Screenshot of the tab strip shows Design first and no clipped tab; tab-order unit test on the label array; Prepare, Preview and Device views unchanged apart from the wider tab strip. | 2 |
+| M0.3 | **Design document model.** Create `src/design/mod.rs`, `primitive.rs`, `body.rs`: ids, plates, bodies, transforms, primitive params, selection type, validation (unique ids, resolved references, cycle rejection, clamping) and the FR-2.5 limits (2000 bodies, depth 32, 2M triangles) reported as errors, revision counter. Register the modules in `src/main.rs`. | Unit tests: validate accepts a valid document, rejects duplicate ids, dangling groups and cycles; clamping of sizes/rotations; limit breach gives an error. | 2.5 |
 | M0.4 | **Kernel trait and evaluation pipeline.** Create `src/design/kernel.rs` (trait + chosen implementation adapter) and `src/design/scene.rs` (dirty tracking, background `EvalJob` thread + channel + progress, mesh cache, bounds, volume, watertight check). Primitives evaluate to `model::Mesh` triangle soup. | Tests: each primitive's volume and bounds within tolerance; watertight check passes; a superseded job does not install stale results; app remains responsive in manual check. | 3 |
 | M0.5 | **Design viewport rendering.** `src/design/view.rs`: draw evaluated bodies on top of `view3d` (solid shading, hole tint + dashed outline, selection and hover outlines), picking with tolerance, draw cache keyed by camera + document revision. | Tests: picking returns the front-most body; cache rebuilds on revision change only. Screenshot of one box on the plate with selection outline. | 2.5 |
+| M0.6 | **Design screenshot driver.** Extend `--screenshot` (`src/main.rs:5`, `:71`) with `--design` and `--design-fixture NAME`: open on the Design tab, load a built-in demo document (one box at first; later fixtures grow with each milestone), draw, save the PNG and quit. | Test: `--screenshot target/temp/shot.png --design --design-fixture box` writes a PNG and exits; without `--design` the current behaviour is unchanged. | 1.5 |
 
 ## M1: Core modelling and handoff (0.2.0)
 
@@ -101,12 +109,12 @@ acceptance scenario A1).
 | ID | Task | Done when | Est. |
 |---|---|---|---|
 | M1.1 | **Primitive library and Shapes card.** Box, Cylinder, Cone, Sphere, Tube, Torus, Wedge, Prism/Pyramid parameter types with defaults; Shapes card grid with icons in the style of `tool_icons`; click adds at plate centre, selected. | Tests: default params, bounds/volume of each primitive; adding from the card adds one body and selects it; undo removes it. Screenshot of the card. | 2.5 |
-| M1.2 | **Design gizmo transforms.** Move (X/Y plus new Z arrow), Scale (uniform corner handles plus per-axis faces), Rotate rings; drag maths reusing `gizmo` helpers (`ring_turn`, `scale_ratio`, `screen_angle`); one undo step per drag; Alt-drag copies; Shift axis lock. | Tests: drag maths for move/scale/rotate; Alt-drag adds a copy; undo restores the prior transform. Screenshot of handles on a selected body. | 3 |
+| M1.2 | **Design gizmo transforms.** Move (X/Y plus new Z arrow), Scale (uniform corner handles plus per-axis faces; Ctrl toggles uniform / per-axis), Rotate rings (15 degree steps, Ctrl free); drag maths reusing `gizmo` helpers (`ring_turn`, `scale_ratio`, `screen_angle`); one undo step per drag; Alt-drag copies; Alt suspends snapping; Shift axis lock. | Tests: drag maths for move/scale/rotate; Ctrl toggles scale mode and frees rotation; Alt-drag adds a copy; undo restores the prior transform. Screenshot of handles on a selected body. | 3 |
 | M1.3 | **Properties card.** Position X/Y/Z (centre or left/front reference toggle), Size X/Y/Z, Rotation X/Y/Z, colour swatches, Hole toggle, rename, duplicate, delete, lock, visibility; exact numeric commit as one undo step. | Tests: numeric edit changes bounds as expected; invalid values clamp; hole toggle flips rendering class. Screenshot. | 2.5 |
 | M1.4 | **Holes, grouping and booleans.** Hole subtraction inside a group, boolean Group (union solids, subtract holes), Ungroup (bake or dissolve), Intersect, Mirror (copy or flip), nested groups evaluated inside-out through the kernel trait. Add the 12-case robustness suite as permanent tests. | Tests: cube minus cylinder equals expected volume; nested group; coincident faces; intersect; mirror; ungroup bakes to one body. Watertight on every result. | 4 |
 | M1.5 | **Design undo/redo and history integration.** `History<DesignState>` wiring, named steps ("Moved Box", "Grouped 3 objects"), Ctrl+Z/Ctrl+Y/Ctrl+Shift+Z scoped to Design, shared Edit menu acting on the active tab, `design_dirty` in the unsaved-changes fingerprint and New/Open/close prompts. | Tests: every edit type undoes to an equal fingerprint and redoes; unsaved prompt appears after a design edit; shortcuts inactive outside Design. | 2.5 |
-| M1.6 | **Project persistence.** `src/project.rs`: optional `design` block, project version 3 only when a design is present, lenient load with warning, `DesignDoc` serialise/parse equality, mesh table via the existing base64 f32 codec, `PlacedObject.source_design` optional field. | Tests: design round trip equal; version 2 fixture unchanged and byte-identical in shape; corrupt design loads empty with warning; v3 project reports newer version to a v2 reader path; mesh written once per body. | 2.5 |
-| M1.7 | **Send to Prepare handoff.** `src/design/io.rs` handoff: evaluated solids -> `Mesh` -> `PlacedObject` on mapped plates, create missing Prepare plates, replace previously sent objects carrying over overrides/ranges/modifiers, refuse on dirty/failed/non-watertight, run fit check; "Send to Prepare" top-bar button, and Slice in Design sends first. | Tests: handoff maps plate/name/position; re-send replaces 1:1 and keeps overrides; manual Prepare objects untouched; refusal leaves Prepare unchanged. Acceptance A1 slices to valid G-code. | 3 |
+| M1.6 | **Project persistence.** `src/project.rs`: optional `design` block; the writer emits version 1 (one plate, no design), 2 (several plates, no design) or 3 (a design) and `project::VERSION` becomes the newer-file threshold 3; lenient load with a warning keeps the raw `design` value aside until the user confirms discarding it or it is written back unchanged; `DesignDoc` serialise/parse equality; imported mesh assets via the existing base64 f32 codec; `PlacedObject.source_design` optional field. | Tests: design round trip equal; version 1 and version 2 fixtures unchanged and byte-identical in shape; corrupt design loads empty with a warning and the raw block is preserved on save until confirmed; `file_version > 3` flags a version 4 fixture as newer while the build's own version 3 output is not flagged; imported mesh asset written once per body, derived meshes never written. | 2.5 |
+| M1.7 | **Send to Prepare handoff.** `src/design/io.rs` handoff: evaluated solids -> `Mesh` -> `PlacedObject` on mapped plates, create missing Prepare plates, replace previously sent objects carrying over overrides/ranges/modifiers, refuse on dirty/failed/non-watertight, run fit check, record one Prepare undo step, cancel any running slice and invalidate the preview; "Send to Prepare" top-bar button, and Slice in Design sends first. | Tests: handoff maps plate/name/position; re-send replaces 1:1 and keeps overrides; manual Prepare objects untouched; refusal leaves Prepare unchanged; one Ctrl+Z in Prepare restores the prior objects; a running slice is cancelled and the preview is stale. Acceptance A1 slices to valid G-code. | 3 |
 | M1.8 | **Design import and export STL/OBJ/3MF.** Import STL/OBJ/3MF as mesh bodies with `repair::repair` and a status report; export selection or scene to STL, 3MF (names, colours, filament index) and OBJ (with colours), with join vs keep-overlapping option. | Tests: STL/OBJ/3MF round trip bounds and volume; 3MF multi-object stays separate; export selection only. | 2.5 |
 | M1.9 | **Docs and acceptance demo.** Update `FEATURES.md`, `README.md`, `QUICKSTART.md`, `CHANGELOG.md`; scripted demo (bracket from box + cylinder hole + group, send, slice); screenshots. | All existing tests pass; acceptance scenario A1 recorded with a screenshot; docs describe the Design tab. | 1 |
 
@@ -186,12 +194,13 @@ A6).
 | M6.3 | **Colour export formats.** 3MF with names, colours and filament number; OBJ with colours; keep-overlapping option; one-click 3MF export of the active plate. | Tests: exported 3MF/OBJ contain names and colours; keep-overlapping writes whole bodies. | 2.5 |
 | M6.4 | **SVG, DXF and PNG export.** Top view as SVG/DXF with true arcs and circles; current view as SVG line art; current view as PNG. | Tests: exported square/round profile dimensions match; SVG/DXF parse back to the expected area; PNG size matches view. | 2 |
 | M6.5 | **STEP import/export and make exact.** Gated on M3.1: write solids as STEP and read STEP into bodies; make-exact rebuilds a mesh as a body; if the chosen kernel lacks it, the menu entries are disabled with a reason. | Tests: STEP round trip volume within tolerance (if available); disabled state otherwise. Decision recorded in spec section 7.2. | 3 |
-| M6.6 | **1:1 drawing export (PDF/SVG).** Front, top and right views in first-angle layout, bordered sheet, title block, hidden edges, overall dimensions, hole tables; page sizes A4/A3/Letter/Tabloid, multi-page for larger drawings. | Tests: view projection coordinates; drawing dimensions at 1:1; dimensions and hole tables present (if the PDF writer exists; otherwise SVG first and PDF second). | 3 |
+| M6.6 | **1:1 drawing export (PDF/SVG).** Front, top and right views in first-angle layout, bordered sheet, title block, hidden edges, overall dimensions, hole tables; page sizes A4/A3/Letter/Tabloid, multi-page for larger drawings. | Tests: view projection coordinates; drawing dimensions at 1:1; dimensions and hole tables present (SVG first; PDF included if the writer is added in this task). | 3 |
 | M6.7 | **Notes.** Text notes anchored to a point or body, shown in the view, saved with the design. | Tests: note position/round trip; toggling visibility. | 1 |
 
-Note: `doc_export` style PDF writing does not exist in this repo yet; if M6.6
-requires a PDF writer, it is a separate prerequisite task sized in the M6.6
-spike, and SVG drawing export ships first.
+Note: the repository has no PDF writer today (no PDF code exists under `src/`).
+M6.6 starts by confirming that, then either adds a small vector PDF writer
+(paths and text on A4/A3/Letter/Tabloid pages) or ships SVG drawing export first
+and adds PDF as a follow-up task; the estimate assumes the SVG path first.
 
 ## M7: Polish and parity (0.8.0)
 
@@ -204,13 +213,15 @@ scenario A7).
 | M7.2 | **Command search (Ctrl+K).** Search over tools, shapes and commands by name; Enter runs the command; shortcut shown beside entries. | Tests: search finds Fillet and Box; Enter runs the action. Screenshot. | 2 |
 | M7.3 | **Detail level and view modes.** Slider hides aids in steps (notes, labels, dimensions, guides, axis arrows, grid), hold-to-peek; focus/presentation modes hiding panels with Esc to return. | Tests: detail level maps to visibility flags; presentation mode hides panels. Screenshots. | 2 |
 | M7.4 | **History view.** Scrub earlier states without changing the document; export or fork from a scrubbed state. | Tests: scrub shows an earlier fingerprint; export uses that state; document unchanged. | 1.5 |
-| M7.5 | **Custom shortcuts and favourites.** Rebind commands, favourite shapes/tools shown in a bar beside File. | Tests: binding round trip; favourite action runs. | 2 |
+| M7.5 | **Custom shortcuts, favourites and custom shapes.** Rebind commands, favourite shapes/tools shown in a bar beside File, save a shape to the library and insert it again (FR-3.5). | Tests: binding round trip; favourite action runs; custom shape round trip. | 2.5 |
 | M7.6 | **Final docs and parity checklist.** Update spec appendix statuses, `FEATURES.md`, `README.md`, `QUICKSTART.md`, `CHANGELOG.md`; run the full acceptance list. | All acceptance scenarios pass; suite, clippy and fmt clean. | 1 |
+| M7.7 | **Own-axes drag for turned parts.** Holding J while dragging moves or rotates a turned body along its own axes instead of the plate axes (FR-5.9). | Tests: J-drag on a 90 degree turned box moves along its local X; without J it moves along the plate axes. | 1.5 |
 
 ## Order and checkpoints
 
 1. **After M0:** Design tab opens before Prepare; a primitive evaluates on a
-   background job and draws; existing tests and G-code fixtures unchanged.
+   background job and draws; the screenshot driver works; existing tests
+   unchanged.
 2. **After M1:** acceptance A1 passes: a bracket built from a box and a
    cylinder hole, grouped, saved in a project, sent to Prepare and sliced.
 3. **After M2:** acceptance A2 passes: flush placement via snapping and align,
@@ -235,7 +246,7 @@ available kernel changes what those milestones can deliver.
 | B-rep kernel (fillet/chamfer/shell/STEP) is missing or too heavy | M3.1 spike before any edge-treatment work; CSG-only fallback; unavailable features disabled with a reason rather than shipped broken |
 | CSG kernel does not build on a platform | M0.1 spike builds all three OS in CI; `csgrs` fallback behind the same trait |
 | Layerling's feature surface is far larger than the estimate | Milestone gates; M1 independently useful; Appendix A priorities; cut M6.6/M6.5 first |
-| Design data breaks older projects | Version 3 only when design present; version 2 shape untouched; lenient loading; fixtures in tests |
+| Design data breaks older projects | Version 3 only when design present; version 1/2 output untouched; raw design block kept aside on load failure; fixtures in tests |
 | Viewport slows with heavy meshes | Revision-keyed draw cache, tessellation tolerance, simplify, background evaluation |
 | Licence contamination | Clean-room rule enforced in review; dependency table records licences |
 

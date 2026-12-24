@@ -45,7 +45,7 @@ ordinary plate objects.
 - No 28-language translation work and no 3D mouse, tablet or pen support in v1.
 - No full B-rep CAD replacement for a dedicated CAD program; exact B-rep
   features (STEP, true-arc fillets) are gated behind the kernel decision in
-  section 8.
+  section 7.
 
 ### 1.3 Decisions and assumptions
 
@@ -53,14 +53,14 @@ ordinary plate objects.
 |---|---|---|
 | D1 | Clean-room, native Rust implementation; GcodeCraft licence stays MIT | See section 2; no Layerling code, text, icons or assets are reused |
 | D2 | Single binary crate, new `src/design/` modules and `src/app/design_ui.rs` | Matches the repo's current layout; no new crate |
-| D3 | Geometry kernel chosen by a spike at M0.1; default candidate is `manifold3d` (safe Rust bindings to the Apache-2.0 Manifold kernel, the same kernel family Layerling uses) | Section 8; pure-Rust fallback `csgrs` |
+| D3 | Geometry kernel chosen by a spike at M0.1; default candidate is `manifold3d` (safe Rust bindings to the Apache-2.0 Manifold kernel, the same kernel family Layerling uses) | Section 7; pure-Rust fallback `csgrs` |
 | D4 | Coordinates: millimetres, Z-up, origin at plate centre, rot in degrees | Same as `model.rs`, `view3d.rs` |
 | D5 | Tab order: Design, Prepare, Preview, Device; default start tab stays Prepare | Existing behaviour preserved; optional `--design` flag opens Design |
-| D6 | Explicit "Send to Prepare" button; pressing Slice in Design sends first, then slices | Section 4.3 |
-| D7 | Project files gain an optional `design` block; version 3 is written only when a design is present | Section 6 |
+| D6 | Explicit "Send to Prepare" button; pressing Slice in Design sends first, then slices | Section 4.13 |
+| D7 | Project files gain an optional `design` block; a project with a design is written as format version 3 | Section 5.2 |
 | D8 | Design has its own undo history, separate from the Prepare plate history | Same `history::History<T>` type |
-| D9 | Tests stay in inline `#[cfg(test)] mod tests` blocks of each module | Matches every module in this repo (binary-only crate) |
-| D10 | A design plate maps to the Prepare plate with the same index at handoff | Section 4.3 |
+| D9 | Tests stay in inline `#[cfg(test)] mod tests` blocks of each module | Matches this repo's practice (binary-only crate, no `tests/` directory); AGENTS.md's `tests/` layout is a recorded divergence |
+| D10 | A design plate maps to the Prepare plate with the same index at handoff | Section 4.13 |
 
 Assumptions to confirm with the maintainer are listed in section 12.
 
@@ -109,6 +109,10 @@ The existing tab table (`Mode` in `src/app.rs`, the label array in
 - The right side of the top bar shows **Send to Prepare** in Design mode
   (replacing "Export G-code"/"Export X3G" for that tab). The left File and Edit
   menus stay shared; their entries act on the current tab.
+- The tab area in `top_bar` (`src/app/prepare_ui.rs`, today a centred rect
+  360 px wide) is widened to hold four tabs of 104 px with 10 px spacing (at
+  least 460 px), and the right-side buttons are re-checked against it at the
+  minimum window width so nothing clips.
 - Switching tabs does not discard anything; the design lives in app state and
   is part of the unsaved-changes fingerprint.
 
@@ -186,8 +190,8 @@ Left floating tool strip, styled like Prepare's `tool_bar`
 |---|---|---|
 | Select | F1/Esc | pick, box-less selection, multi-select with Ctrl/Shift |
 | Move | M | drag on the workplane; Z arrow moves vertically |
-| Scale | S | corner/face handles; uniform by default, per-axis with Alt |
-| Rotate | R | rings around X/Y/Z, 15 degree steps (Shift free) |
+| Scale | S | corner handles scale uniformly, face handles scale one axis; Ctrl toggles uniform / per-axis |
+| Rotate | R | rings around X/Y/Z, 15 degree steps; hold Ctrl for free rotation |
 | Face | F | pick a face to lay the selection down on, or to place a new shape / workplane |
 | Workplane | W | place the workplane on a face or base plane, offset it |
 | Hole | H | toggle the selection to hole (or solid) |
@@ -201,7 +205,13 @@ Mouse and modifier behaviour (matching Prepare where it exists):
 - Left click selects the front-most body (holes included when visible).
 - Left drag on empty space or with the orbit modifier orbits like Prepare.
 - Alt+drag from a body copies it while moving.
-- Alt held during a drag suspends snapping; Shift locks the drag to one axis.
+- Alt held during any drag suspends snapping; Shift locks a move or scale drag
+  to one axis; Ctrl toggles uniform / per-axis scaling or frees rotation.
+- Ctrl or Shift click adds to or removes from the selection (Shift only while
+  clicking, not while dragging).
+- Each modifier has one job: Alt = copy or suspend snapping, Shift = axis lock
+  (drag) or extend selection (click), Ctrl = scale/rotation mode or extend
+  selection (click).
 - Typing into a numeric field applies on Enter or focus loss and is one undo
   step.
 
@@ -261,6 +271,7 @@ Priority is the milestone in the plan (M0-M7). "M7+" means polish or deferred.
 | FR-1.3 | Existing tabs, their order and their default (Prepare) are unchanged; `--design` opens on Design. | M0 |
 | FR-1.4 | Design edits survive tab switches, are included in the unsaved-changes check, and are saved, discarded or cancelled through the existing New/Open/close prompts. | M1 |
 | FR-1.5 | Design keyboard shortcuts act only while the Design tab is active and the pointer is not in a text field. | M1 |
+| FR-1.6 | `--screenshot OUT.png --design [--design-fixture NAME]` loads a built-in demo design, draws the Design tab and saves a PNG, so UI checks are scriptable. | M0 |
 
 ### 4.2 Document model
 
@@ -301,7 +312,7 @@ Priority is the milestone in the plan (M0-M7). "M7+" means polish or deferred.
 | FR-5.1 | Move, Scale and Rotate tools draw handles and drag exactly like Prepare's gizmo, extended with a vertical (Z) move arrow and per-axis scale handles. | M1 |
 | FR-5.2 | The Properties card accepts exact numbers for position, size and rotation; values apply live, are clamped to sane ranges and each committed edit is one undo step. | M1 |
 | FR-5.3 | Position is shown from the body's centre by default, with a switch to left/front-edge reference. | M1 |
-| FR-5.4 | Alt+drag copies a body while moving; Alt held suspends snapping; Shift locks the drag to one axis. | M1 |
+| FR-5.4 | Alt+drag copies a body while moving; Alt held during any drag suspends snapping; Shift locks a move or scale drag to one axis; Ctrl toggles uniform / per-axis scaling and frees rotation. | M1 |
 | FR-5.5 | Duplicate (Ctrl+D), Delete (Del), hide/show, lock/unlock and rename work on the selection. | M1 |
 | FR-5.6 | Multi-selection (Ctrl/Shift click) transforms all selected bodies together. | M2 |
 | FR-5.7 | Snapping while moving: plate grid (1 mm, finer at close zoom), plate centre, bounding-box edges and centres of other bodies; a visible guide marks the snap. | M2 |
@@ -388,11 +399,11 @@ Priority is the milestone in the plan (M0-M7). "M7+" means polish or deferred.
 | ID | Requirement | Phase |
 |---|---|---|
 | FR-12.1 | The `.gcodecraft` JSON gains an optional top-level `design` object; it is written only when the design has content. | M1 |
-| FR-12.2 | A project containing a design is written as project version 3; design-free projects stay version 2 and byte-identical in shape to today. | M1 |
-| FR-12.3 | Older builds reading a version 3 project report that it needs a newer version instead of silently dropping the design. | M1 |
-| FR-12.4 | Loading is lenient: a missing, wrong-typed or corrupt `design` block loads as an empty design with a status warning; unknown keys are ignored. | M1 |
+| FR-12.2 | A project containing a design is written as project version 3; design-free projects keep the version written today (1 for a single plate via `ONE_PLATE_VERSION`, 2 for several plates) and their current JSON shape. | M1 |
+| FR-12.3 | Older builds reading a version 3 project flag it as from a newer GcodeCraft through their existing `is_from_newer_version` check and warn that saving drops the design. `project::VERSION`, the newer-file threshold, is raised to 3, while the writer emits 1 (one plate, no design), 2 (several plates, no design) or 3 (a design), so the build never flags its own files and design-free output stays unchanged; a file with no `version` key still defaults to the threshold as today. | M1 |
+| FR-12.4 | Loading is lenient: a missing, wrong-typed or corrupt `design` block loads as an empty design with a status warning while the original `design` value is kept aside; saving is blocked until the user confirms discarding it, or writes the raw block back unchanged. Unknown keys are ignored. | M1 |
 | FR-12.5 | Bodies, features, sketches and plates round-trip exactly (tested by serialise/parse equality and a geometry equality check). | M1 |
-| FR-12.6 | Imported and evaluated meshes use the existing base64 f32 mesh encoding; an unchanged body's mesh is written once. | M1 |
+| FR-12.6 | Imported mesh assets use the existing base64 f32 mesh encoding and each is written once per design; evaluated (derived) meshes are not saved and are recomputed on load. | M1 |
 | FR-12.7 | Undo history is not stored in the project; only the current design state is. | M1 |
 | FR-12.8 | `src/project.rs` remains the only place that reads or writes project JSON. | M1 |
 
@@ -402,11 +413,12 @@ Priority is the milestone in the plan (M0-M7). "M7+" means polish or deferred.
 |---|---|---|
 | FR-13.1 | A "Send to Prepare" button on the Design top bar performs the handoff; pressing Slice on the Design tab sends first and then slices. | M1 |
 | FR-13.2 | Handoff evaluates the active design plate (or all plates when chosen), turns each solid into a `Mesh` and a `PlacedObject`, and maps design plate n to Prepare plate n, creating missing Prepare plates at the current printer bed. | M1 |
-| FR-13.3 | Objects previously sent from the same design plate are replaced, carrying over their Prepare-side overrides, height ranges and modifiers; other Prepare objects are untouched. | M1 |
+| FR-13.3 | Objects previously sent from the same design plate are replaced, carrying over their Prepare-side overrides, height ranges and modifiers; other Prepare objects are untouched. The whole handoff is recorded as one step in the Prepare undo history, so Ctrl+Z in Prepare restores the previous objects. | M1 |
 | FR-13.4 | Handoff is refused, with a reason shown in Design and nothing changed in Prepare, when evaluation is incomplete, a body is invalid, or a result mesh is not watertight. | M1 |
 | FR-13.5 | Sent objects record their source (design plate and body ids) in `PlacedObject` and in the project, so a re-send updates them in place. | M1 |
 | FR-13.6 | Sent objects behave as ordinary Prepare objects: arrange, move, scale, rotate, lay flat, cut, split, per-object overrides and modifiers all work unchanged. | M1 |
 | FR-13.7 | The handoff runs the existing fit-on-plate check and reports over-size bodies before slicing. | M1 |
+| FR-13.8 | A slice job running when a handoff starts is cancelled and its result discarded; the preview keeps the previous G-code marked stale until the plate is sliced again, and the new objects start with no slice result (`slice_is_current` false). | M1 |
 
 ### 4.14 Undo, redo and history
 
@@ -432,8 +444,8 @@ Priority is the milestone in the plan (M0-M7). "M7+" means polish or deferred.
 
 ```
 DesignDoc {
-  name, units, active_plate,
-  plates: Vec<DesignPlate>,        // id, name, index
+  name, units, active_plate: PlateId,
+  plates: Vec<DesignPlate>,        // id, name
   bodies: Vec<Body>,               // id, name, plate, kind, transform, colour,
                                    // hole, visible, locked, group
   groups: Vec<Group>,              // id, kind: Boolean | Bundle, op, members
@@ -445,8 +457,11 @@ DesignDoc {
 }
 ```
 
-- `BodyId`, `GroupId`, `FeatureId`, `SketchId` are opaque ids serialised as
-  short strings; references are by id, never by array position.
+- `BodyId`, `GroupId`, `FeatureId`, `SketchId` and `PlateId` are opaque ids
+  serialised as short strings; references are by id, never by array position,
+  including the document's `active_plate`. The design-plate-to-Prepare-plate
+  mapping at handoff (FR-13.2) is an ordering rule between the two plate lists,
+  not a reference inside the document.
 - `BodyKind`: `Primitive(Primitive)`, `Mesh(MeshRef)`, `SketchSolid { sketch,
   feature }`, `Generated(Generator)`. Imported meshes are stored once in a
   design-level mesh table keyed by id.
@@ -470,7 +485,7 @@ Written inside the existing `.gcodecraft` JSON object (see `src/project.rs`):
     "version": 1,
     "name": "Bracket",
     "units": "mm",
-    "active_plate": 0,
+    "active_plate": "p0",
     "plates": [ { "id": "p0", "name": "Plate 1" } ],
     "bodies": [
       {
@@ -493,8 +508,9 @@ Written inside the existing `.gcodecraft` JSON object (see `src/project.rs`):
 }
 ```
 
-- A project with no design omits `design` and keeps `"version": 2` and the
-  current JSON byte-for-byte.
+- A project with no design omits `design` and keeps the version written today
+  (`ONE_PLATE_VERSION` = 1 for one plate, `VERSION` = 2 for several plates) and
+  the current JSON shape byte-for-byte.
 - The design block has its own `"version"` for future migrations, independent
   of the project version.
 - `PlacedObject` in `objects` gains an optional `source_design` object
@@ -521,6 +537,7 @@ Written inside the existing `.gcodecraft` JSON object (see `src/project.rs`):
 | `src/design/kernel.rs` | Geometry kernel trait and the selected implementation adapter |
 | `src/design/scene.rs` | Evaluation job (thread + mpsc + progress), derived mesh cache, bounds/volume |
 | `src/design/sketch.rs` | Sketch data, constraint solver, profile extraction |
+| `src/design/workplane.rs` | Workplanes: face or base-plane placement, offset, shape alignment (UI-free) |
 | `src/design/snap.rs` | Grid, body-edge, centre, guide snapping and hit maths |
 | `src/design/tools.rs` | Design tools: handle sets, drag maths, edge/face picking |
 | `src/design/parts.rs` | Parametric generators (threads, gears, pulleys, lids, helpers) |
@@ -575,17 +592,22 @@ design_dirty: bool
 
 | Existing item | Use in Design |
 |---|---|
-| `view3d::Camera`, `View`, `draw_plate` | Same camera, plate, grid and projection |
-| `view3d::ObjectDrawCache` pattern | Per-body draw cache keyed by camera + revision |
+| `view3d::Camera` (with its public `project` method), `draw_plate` | Same camera, plate, grid and projection |
+| `view3d::ObjectDrawCache`, `draw_objects_cached` | Per-body draw cache keyed by camera + revision |
 | `gizmo::{Tool, Handle, pick, draw, ring_turn, scale_ratio}` patterns | Handles and drag maths; add Z move and per-axis scale |
 | `model::{Mesh, Triangle, PlacedObject}` | Handoff output and mesh I/O |
 | `formats::{parse_obj, load_3mf}`, `model::load_stl` | Design import |
 | `repair::repair` | Mesh repair on import |
-| `cut::ear_clip`, `slicer::offset_left`, `slicer::convex_hull` | 2D triangulation, offsets, hulls for profiles |
+| `slicer::offset_left`, `slicer::convex_hull`; `cut::ear_clip` once widened to `pub(crate)` | 2D offsets, hulls and triangulation for profiles |
 | `history::History<T>` | Design undo/redo |
 | `theme`, `widgets::{card, settings_grid, row, dialog_frame}`, `settings_ui::group` | Styling |
 | `dialogs::ask_file`, `fsutil` | File pickers and atomic writes |
 | `pipeline::slice_plate_grouped` | Unchanged, driven from sent plate objects |
+
+`view3d::View` is private (`src/view3d.rs:107`) and is not reused; the design view
+uses `Camera` directly. Widening `cut::ear_clip` (`src/cut.rs:277`) from private to
+`pub(crate)` is the only exception to not editing existing modules, and is only
+done if a task needs it.
 
 ## 7. Geometry kernel
 
@@ -637,12 +659,12 @@ unavailable rather than shipping broken geometry.
 | NFR-2 | Typical CSG operation (two bodies under 100k triangles) completes in under 250 ms median and 2 s p95 on the reference machine; slower work shows progress and can be superseded by a newer edit. |
 | NFR-3 | Deterministic: the same document evaluates to the same mesh bytes in the same order; golden tests pin this. |
 | NFR-4 | Robust: malformed project data, degenerate meshes, failed booleans, out-of-range numbers and oversized designs produce messages, never panics or hangs. No `.unwrap()`/`.expect()` on user-facing paths; no `unsafe`. |
-| NFR-5 | Portable: CI runs `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo nextest run` and a release build on Linux, macOS and Windows, including building the selected geometry kernel. |
+| NFR-5 | Portable: CI runs `cargo check --all-targets` and `cargo nextest run` on Linux, macOS and Windows, and `cargo fmt --all -- --check`, `cargo clippy --all-targets -- -D warnings` and the release build on Linux only (as `.github/workflows/ci.yml` does today); the selected geometry kernel must also build inside the three-OS check and test job. |
 | NFR-6 | Local-first: no network access, accounts, telemetry or background downloads. |
 | NFR-7 | Licence hygiene: MIT-compatible dependencies only, recorded with their licence; no Layerling code or assets (section 2). |
 | NFR-8 | Accessibility: every action has a keyboard shortcut and a tooltip; holes, selection and errors are distinguishable without relying on colour alone. |
 | NFR-9 | Style: ASCII-only source comments and UI strings; GcodeCraft theme constants; zero compiler and clippy warnings. |
-| NFR-10 | Project safety: a project written without a design is byte-identical to today's format; a project with a design refuses to load in older builds rather than losing it. |
+| NFR-10 | Project safety: a project written without a design is byte-identical to today's format; a project with a design is flagged as newer by older builds, which warn that saving drops the design, so a version 3 file is never silently rewritten as version 1 or 2. |
 
 ## 9. Testing and acceptance
 
@@ -658,14 +680,16 @@ unavailable rather than shipping broken geometry.
 - **Golden tests**: JSON of a small design fixture; tessellation checksums of
   primitives; handoff result mapping (plate, name, position, overrides
   preserved).
-- **Project compatibility**: a version 2 fixture loads unchanged; a design
-  project writes version 3; a version 3 project with a corrupt `design` block
-  loads with a warning and an empty design; older-version detection works.
-- **UI checks**: screenshots via the existing `--screenshot` path for the
-  Design tab layout, a selected body, a hole, a group and the print-check
-  card.
-- **Regression**: the existing G-code golden fixtures and all existing tests
-  pass unchanged; the slicer is not edited.
+- **Project compatibility**: version 1 and version 2 fixtures load unchanged;
+  a design project writes version 3; a version 3 project with a corrupt
+  `design` block loads with a warning and an empty design, its raw value kept
+  aside; the newer-version check (threshold 3) flags a version 4 fixture and
+  does not flag the build's own version 3 output.
+- **UI checks**: screenshots via `--screenshot OUT.png --design
+  [--design-fixture NAME]` (FR-1.6, plan task M0.6) for the Design tab layout,
+  a selected body, a hole, a group and the print-check card.
+- **Regression**: the existing test suite (which asserts on G-code text, not
+  golden files) passes unchanged; the slicer is not edited.
 
 ### 9.2 Acceptance scenarios
 
@@ -686,7 +710,7 @@ unavailable rather than shipping broken geometry.
 | B-rep fillets/shell/STEP are much harder than CSG | M3/M6 scope slips | Kernel spike before M3; ship CSG-only shaping meanwhile; clearly report unavailable features |
 | C++ kernel build breaks a platform or CI | Cannot ship | Spike builds all three OS in CI; `csgrs` fallback behind the same trait |
 | Scope explosion (Layerling has 100+ tools) | Never ships | Milestone gates; M1 is independently useful; priority table in Appendix A |
-| Project format regression | Lost designs or old files break | Version 3 only when design present; fixtures and golden tests; lenient load |
+| Project format regression | Lost designs or old files break | Version 3 only when design present; fixtures; lenient load with the raw design block kept aside |
 | Performance of CPU-painted viewport with heavy meshes | Sluggish UI | Draw cache keyed by revision, tessellation tolerance settings, simplify, background evaluation |
 | Licence contamination | MIT licence broken | Clean-room rule (section 2), dependency licence check at each task |
 | Undo memory growth | High memory use | Share `Arc` mesh data between snapshots; limit steps to 100; drop cached projections |
@@ -722,4 +746,4 @@ Source: Layerling public README and user guide feature list (accessed
 - Q5: Should design plates be independent of Prepare plates (index-mapped at
   handoff, as specified), or share one plate model?
 - Q6: Which release version should carry the first usable Design tab? This
-  plan assumes 0.1.0 after M1.
+  plan assumes 0.2.0, the version its milestone table gives M1.
