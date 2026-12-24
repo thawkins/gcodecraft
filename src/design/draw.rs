@@ -1,13 +1,14 @@
 //! Flat shapes dragged out with the mouse: what a drag makes, and where a pocket cuts.
 
+use super::body::BodyKind;
+use super::check::Subject;
 use super::group::{combine, GroupOp};
 use super::kernel::{Kernel, RustManifold};
 use super::parts::{Sort, Values};
-use super::scene::Scene;
 use super::section::Section;
 use super::sketch::Vec2;
 use super::workplane::Workplane;
-use super::{BodyId, Design};
+use super::{BodyId, Design, DesignDoc};
 use crate::geometry::Vec3;
 use crate::model::Mesh;
 
@@ -122,19 +123,19 @@ impl Drawn {
 /// A solid that a pocket is drawn over, and where it begins and ends there, measured up
 /// from the workplane.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Under {
-    pub id: BodyId,
+struct Under {
+    id: BodyId,
     bottom: f64,
     top: f64,
 }
 
-/// The one visible, unlocked solid that is under this outline on the workplane or above it;
+/// The one of these solids that is under this outline on the workplane or above it;
 /// `None` when there is none, or more than one.
-pub fn solid_under(design: &Design, scene: &Scene, outline: &[Vec<Vec2>]) -> Option<Under> {
+fn solid_under(design: &Design, solids: &[Subject], outline: &[Vec<Vec2>]) -> Option<Under> {
     let plane = design.sheet();
     let area = Section::filled(outline);
     let mut found = None;
-    for subject in scene.subjects(design, |b| !b.locked) {
+    for subject in solids {
         let mesh = seen_from(&plane, &subject.shape.mesh);
         let bounds = mesh.bounds();
         let (low, high) = area.bounds();
@@ -182,40 +183,93 @@ fn seen_from(plane: &Workplane, mesh: &Mesh) -> Mesh {
     }
 }
 
-/// Adds a drawn shape, standing on the workplane. A pocket over one solid goes into a group
-/// with it, level with its top there. Gives the new shape or group, and whether a pocket
-/// cuts something.
-pub fn add(
+/// Adds a drawn shape, standing on the workplane.
+pub fn add(design: &mut Design, drawn: &Drawn, pocket: bool) -> Result<BodyId, String> {
+    place(design, drawn, drawn.values.clone(), 0.0, pocket)
+}
+
+/// Adds a drawn shape with these measurements, so high above the workplane.
+fn place(
     design: &mut Design,
     drawn: &Drawn,
-    pocket: bool,
-    under: Option<Under>,
-) -> Result<(BodyId, bool), String> {
-    let under = under.filter(|_| pocket);
-    let (mut values, mut high) = (drawn.values.clone(), 0.0);
-    if let Some(Under { bottom, top, .. }) = under {
-        let height = values.fields().find(|(f, _)| f.key == "height");
-        let mut height = height.map_or(0.0, |(_, height)| height);
-        let through = top - bottom + 2.0 * OVER;
-        // One that ends just short of the other side goes through it.
-        if (through - 3.0 * OVER..through).contains(&height) {
-            height = through;
-            values.set("height", height);
-        }
-        high = top + OVER - height;
-    }
+    values: Values,
+    high: f64,
+    hole: bool,
+) -> Result<BodyId, String> {
     let foot = Vec3::new(drawn.middle.x as f32, drawn.middle.y as f32, high as f32);
-    let id = design.add_part_at(values, foot, drawn.degrees as f32, pocket)?;
-    let Some(Under { id: solid, .. }) = under else {
-        return Ok((id, false));
+    design.add_part_at(values, foot, drawn.degrees as f32, hole)
+}
+
+/// A design with a pocket added.
+#[derive(Clone, Debug)]
+pub struct Cut {
+    pub design: Design,
+    /// The solid with the pocket, or the pocket when it stays alone.
+    pub id: BodyId,
+    /// The name of the solid it is cut out of, if it is.
+    pub solid: Option<String>,
+}
+
+/// Adds a pocket, grouped with the one solid among these that is under it and level with its
+/// top there. When there is none, or more than one, or nothing would be left of it, the
+/// pocket stays alone. It can take a while with large meshes.
+pub fn cut(doc: &DesignDoc, solids: &[Subject], drawn: &Drawn) -> Result<Cut, String> {
+    let outline = drawn.outline()?;
+    if let Some(under) = solid_under(doc.design(), solids, &outline) {
+        let solid = doc.design().body(under.id).map(|b| b.title().to_owned());
+        let mut doc = doc.clone();
+        if let Ok(Ok(id)) = doc.edit(|d| cut_out(d, drawn, under)) {
+            let design = doc.design().clone();
+            return Ok(Cut { design, id, solid });
+        }
+    }
+    let mut doc = doc.clone();
+    let id = doc.edit(|d| add(d, drawn, true));
+    let id = id.map_err(|e| e.to_string())??;
+    let design = doc.design().clone();
+    Ok(Cut {
+        design,
+        id,
+        solid: None,
+    })
+}
+
+/// Cuts a drawn shape out of a solid, which becomes a group that takes its place.
+fn cut_out(design: &mut Design, drawn: &Drawn, under: Under) -> Result<BodyId, String> {
+    let mut values = drawn.values.clone();
+    let height = values.fields().find(|(f, _)| f.key == "height");
+    let mut height = height.map_or(0.0, |(_, height)| height) + OVER;
+    let through = under.top - under.bottom + 2.0 * OVER;
+    // One that ends just short of the other side goes through it.
+    if (through - 2.0 * OVER..through).contains(&height) {
+        height = through;
+    }
+    values.set("height", height);
+    let high = under.top + OVER - height;
+    let pocket = place(design, drawn, values, high, true)?;
+    let solid = design.body(under.id).ok_or("The solid is gone.")?.clone();
+    // A plain group takes the pocket in, so that groups do not nest deeper and deeper.
+    let joins = solid.features.is_empty()
+        && matches!(&solid.kind, BodyKind::Group(g) if g.op == GroupOp::Join
+            && g.scale() == Vec3::new(1.0, 1.0, 1.0)
+            && g.members().iter().any(|m| !m.hole));
+    let mut ids = match joins {
+        true => design.ungroup(solid.id).ok_or("The solid is gone.")?,
+        false => vec![solid.id],
     };
-    let ids = [solid, id];
+    ids.push(pocket);
     let bodies = design.bodies.iter().filter(|b| ids.contains(&b.id));
     let bodies: Vec<_> = bodies.cloned().collect();
-    // One that leaves nothing of the solid stays alone.
-    let group = combine(GroupOp::Join, &bodies).ok();
-    let group = group.and_then(|made| design.group(&ids, made));
-    Ok((group.unwrap_or(id), group.is_some()))
+    let made = combine(GroupOp::Join, &bodies)?;
+    let id = design.group(&ids, made).ok_or("The solid is gone.")?;
+    let group = design.body_mut(id).ok_or("The solid is gone.")?;
+    group.name = solid.title().to_owned();
+    group.colour = solid.colour;
+    group.bundle = solid.bundle;
+    if joins {
+        group.id = solid.id;
+    }
+    Ok(group.id)
 }
 
 #[cfg(test)]

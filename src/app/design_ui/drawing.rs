@@ -1,16 +1,29 @@
 //! The Draw tool: flat shapes dragged out on the plate or the workplane.
 
 use super::*;
-use crate::design::draw::{self, Drawn, NewShape};
+use crate::design::draw::{self, Cut, Drawn, NewShape};
 use crate::design::parts::{flat_sorts, Sort};
 use crate::design::sketch::Vec2;
 use crate::design::units::Units;
+use std::collections::VecDeque;
+use std::sync::mpsc::{channel, Receiver, TryRecvError};
 
 /// What the Draw tool works with.
 pub(super) struct Drawing {
     sort: Option<&'static Sort>,
     new: NewShape,
     drag: Option<Dragged>,
+    /// Shapes that were let go, to add in this order.
+    todo: VecDeque<Todo>,
+    /// The design they are to go into.
+    revision: u64,
+    /// The first of them, a pocket, being cut on a thread.
+    cutting: Option<Receiver<Result<Cut, String>>>,
+}
+
+struct Todo {
+    drawn: Drawn,
+    pocket: bool,
 }
 
 impl Default for Drawing {
@@ -19,6 +32,9 @@ impl Default for Drawing {
             sort: flat_sorts().next(),
             new: NewShape::default(),
             drag: None,
+            todo: VecDeque::new(),
+            revision: 0,
+            cutting: None,
         }
     }
 }
@@ -34,6 +50,24 @@ struct Dragged {
 impl Drawing {
     pub(super) fn is_dragging(&self) -> bool {
         self.drag.is_some()
+    }
+
+    /// Whether shapes are still to be added.
+    pub(super) fn is_working(&self) -> bool {
+        !self.todo.is_empty()
+    }
+
+    /// Drops the shape being dragged out.
+    pub(super) fn let_go(&mut self) {
+        self.drag = None;
+    }
+
+    /// Drops the shapes that are still to be added; whether there were any.
+    pub(super) fn forget(&mut self) -> bool {
+        let any = self.is_working();
+        self.todo.clear();
+        self.cutting = None;
+        any
     }
 
     fn drawn(&self) -> Option<Drawn> {
@@ -100,36 +134,96 @@ impl DesignTab {
         }
     }
 
-    /// Adds the shape that was dragged out and selects it, as one undo step. Gives what to
-    /// tell about it.
+    /// Takes in the shape that was dragged out. Gives what to tell about it, unless it is
+    /// still to be worked out by `finish_drawn`.
     pub(super) fn end_drawing(&mut self) -> Option<String> {
         let drawn = self.drawing.drawn();
         self.drawing.drag = None;
-        let (drawn, pocket) = (drawn?, self.drawing.new.pocket);
-        self.settle();
-        let design = self.doc.design();
-        let under = match drawn.outline() {
-            Ok(outline) if pocket => draw::solid_under(design, &self.scene, &outline),
-            Ok(_) => None,
-            Err(why) => return Some(why),
+        let drawn = drawn?;
+        if self.unread.is_some() {
+            return Some("Start a new design first: this one could not be read.".into());
+        }
+        if !self.drawing.is_working() {
+            self.drawing.revision = self.doc.revision();
+        }
+        let pocket = self.drawing.new.pocket;
+        self.drawing.todo.push_back(Todo { drawn, pocket });
+        self.finish_drawn()
+    }
+
+    /// Adds the next shape that was drawn and selects it, as one undo step. A pocket is
+    /// cut on a thread, once all shapes are worked out. Gives what to tell about it.
+    pub(super) fn finish_drawn(&mut self) -> Option<String> {
+        let first = self.drawing.todo.front()?;
+        if self.drawing.revision != self.doc.revision() {
+            self.drawing.forget();
+            return Some("The design changed meanwhile, so the pocket was not added.".into());
+        }
+        let label = first.drawn.values.sort().label;
+        let (made, solid) = if first.pocket {
+            let Some(rx) = &self.drawing.cutting else {
+                self.start_cutting();
+                return None;
+            };
+            let cut = match rx.try_recv() {
+                Err(TryRecvError::Empty) => return None,
+                Ok(cut) => cut,
+                Err(TryRecvError::Disconnected) => {
+                    Err("The pocket could not be worked out.".into())
+                }
+            };
+            self.drawing.cutting = None;
+            match cut {
+                Ok(Cut { design, id, solid }) => {
+                    self.settle();
+                    let put = |d: &mut Design| {
+                        *d = design;
+                        Ok(id)
+                    };
+                    (self.try_change(put), solid)
+                }
+                Err(why) => (Ok(Err(why)), None),
+            }
+        } else {
+            let drawn = first.drawn.clone();
+            self.settle();
+            (self.try_change(|d| draw::add(d, &drawn, false)), None)
         };
-        let solid = under.and_then(|under| design.body(under.id));
-        let solid = solid.map(|b| b.title().to_owned());
-        let made = self.try_change(|d| draw::add(d, &drawn, pocket, under));
         self.settle();
-        let (id, cuts) = match made.map_err(|e| e.to_string()).and_then(|made| made) {
-            Ok(made) => made,
+        let pocket = self.drawing.todo.pop_front().is_some_and(|t| t.pocket);
+        self.drawing.revision = self.doc.revision();
+        let id = match made.map_err(|e| e.to_string()).and_then(|made| made) {
+            Ok(id) => id,
             Err(why) => return Some(why),
         };
         self.selection.set(Some(id));
-        let label = drawn.values.sort().label;
-        Some(match solid.filter(|_| cuts) {
+        Some(match solid {
             Some(solid) => format!("{label} cut out of {solid}."),
             None if pocket => {
                 format!("{label} added. It cuts nothing until it is grouped with a solid.")
             }
             None => format!("{label} added to the design."),
         })
+    }
+
+    /// Starts cutting the first pocket out of the solid under it.
+    fn start_cutting(&mut self) {
+        // The shapes may still be older than the design.
+        if !self.scene.is_current(&self.doc) {
+            return;
+        }
+        let Some(first) = self.drawing.todo.front() else {
+            return;
+        };
+        let (doc, drawn) = (self.doc.clone(), first.drawn.clone());
+        let fits = |b: &Body| !b.locked && self.scene.error(b.id).is_none();
+        let solids = self.scene.subjects(doc.design(), fits);
+        let (tx, rx) = channel();
+        std::thread::spawn(move || {
+            // No one is listening when the pocket was dropped since.
+            let _ = tx.send(draw::cut(&doc, &solids, &drawn));
+        });
+        self.drawing.cutting = Some(rx);
     }
 
     /// Shows the shape being dragged out, and its size next to the mouse.
@@ -227,7 +321,173 @@ mod tests {
             equal: false,
         });
         assert!(!tab.can_undo());
-        tab.end_drawing()
+        tab.end_drawing().or_else(|| finish(tab))
+    }
+
+    /// Waits for the pockets being worked out, as the app does each frame.
+    fn finish(tab: &mut DesignTab) -> Option<String> {
+        let start = std::time::Instant::now();
+        while !tab.drawing.todo.is_empty() {
+            tab.scene.update(&tab.doc);
+            let said = tab.finish_drawn();
+            if said.is_some() {
+                return said;
+            }
+            assert!(start.elapsed().as_secs() < 20, "still working");
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        None
+    }
+
+    #[test]
+    fn test_a_pocket_waits_for_the_newest_shapes() {
+        let mut tab = DesignTab::default();
+        tab.add_shape(Primitive::DEFAULTS[0]).expect("a box");
+        tab.scene.settle(&tab.doc);
+        // Raised, but not worked out yet.
+        tab.change(|d| d.bodies[0].position.z += 30.0);
+        tab.settle();
+        let before = tab.doc.design().bodies[0].bounds();
+        tab.drawing.new.pocket = true;
+        tab.drawing.drag = Some(Dragged {
+            from: Vec2::new(-5.0, -5.0),
+            to: Vec2::new(5.0, 3.0),
+            equal: false,
+        });
+        assert_eq!(tab.end_drawing(), None);
+        assert!(tab.is_working());
+        assert!(finish(&mut tab).is_some_and(|s| s.contains("Box")));
+        let whole = f64::from(before.size().x * before.size().y * before.size().z);
+        assert!((whole - volume(&mut tab) - 800.0).abs() < 0.5);
+    }
+
+    #[test]
+    fn test_undo_or_a_change_drops_a_pocket_being_worked_out() {
+        let mut tab = DesignTab::default();
+        tab.add_shape(Primitive::DEFAULTS[0]).expect("a box");
+        tab.drawing.new.pocket = true;
+        let start = |tab: &mut DesignTab| {
+            tab.drawing.drag = Some(Dragged {
+                from: Vec2::new(-5.0, -5.0),
+                to: Vec2::new(5.0, 3.0),
+                equal: false,
+            });
+            assert_eq!(tab.end_drawing(), None);
+        };
+        start(&mut tab);
+        tab.undo();
+        assert!(!tab.drawing.is_working() && tab.doc.design().bodies.len() == 1);
+        start(&mut tab);
+        tab.change(|d| d.bodies[0].position.x = 3.0);
+        assert!(finish(&mut tab).is_some_and(|s| s.contains("changed meanwhile")));
+        assert_eq!(tab.doc.design().bodies.len(), 1);
+    }
+
+    #[test]
+    fn test_many_pockets_go_into_the_same_group() {
+        let mut tab = DesignTab::default();
+        tab.add_shape(Primitive::DEFAULTS[0]).expect("a box");
+        let bundle = tab.change(|d| {
+            d.bodies[0].name = "Lid".into();
+            d.bodies[0].kind = BodyKind::Primitive(Primitive::Box {
+                x: 200.0,
+                y: 40.0,
+                z: 20.0,
+            });
+            d.bodies[0].position.z = 10.0;
+            let id = d.add_primitive(Primitive::DEFAULTS[1]);
+            d.bodies[1].position.y = 80.0;
+            d.bundle(&[d.bodies[0].id, id])
+        });
+        let mut id = None;
+        for i in 0..34 {
+            let x = f64::from(i) * 5.0 - 90.0;
+            let said = draw(&mut tab, true, (x, -5.0), (x + 2.0, 5.0));
+            assert_eq!(said.as_deref(), Some("Rectangle cut out of Lid."), "{i}");
+            let group = &tab.doc.design().bodies[0];
+            assert_eq!(*id.get_or_insert(group.id), group.id);
+        }
+        let group = &tab.doc.design().bodies[0];
+        assert!(bundle.is_some() && group.bundle.is_some());
+        let BodyKind::Group(inside) = &group.kind else {
+            panic!("a group");
+        };
+        assert_eq!(inside.members().len(), 35);
+        assert!((volume(&mut tab) - (160_000.0 - 34.0 * 200.0)).abs() < 1.0);
+    }
+
+    #[test]
+    fn test_a_pocket_is_exactly_as_deep_as_asked() {
+        for deep in [0.01, 0.2, 2.0] {
+            let mut tab = DesignTab::default();
+            tab.add_shape(Primitive::DEFAULTS[0]).expect("a box");
+            let whole = volume(&mut tab);
+            tab.drawing.new.height = deep;
+            draw(&mut tab, true, (-5.0, -5.0), (5.0, 5.0));
+            let cut = whole - volume(&mut tab);
+            assert!((cut - 100.0 * deep).abs() < 0.1, "{deep}: {cut}");
+        }
+    }
+
+    #[test]
+    fn test_letting_go_adds_the_shape_and_escape_drops_it() {
+        for escape in [false, true] {
+            let mut app = GcodeCraftApp::for_tests();
+            app.design.pick_tool(Tool::Draw);
+            let ctx = egui::Context::default();
+            let size = egui::vec2(800.0, 700.0);
+            let mut frame = |events: Vec<egui::Event>| {
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                    events,
+                    ..Default::default()
+                };
+                let mut drawn = ctx.run_ui(input, |ui| app.design_viewport(ui));
+                drawn.textures_delta.clear();
+                (
+                    app.design.drawing.is_dragging(),
+                    app.design.doc.design().bodies.len(),
+                )
+            };
+            let button = |pos, pressed| egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            let (from, to) = (egui::pos2(380.0, 340.0), egui::pos2(480.0, 420.0));
+            frame(Vec::new());
+            frame(vec![egui::Event::PointerMoved(from), button(from, true)]);
+            frame(vec![egui::Event::PointerMoved(to)]);
+            assert_eq!(frame(Vec::new()), (true, 0));
+            if escape {
+                frame(vec![egui::Event::Key {
+                    key: egui::Key::Escape,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                }]);
+                assert_eq!(frame(Vec::new()), (false, 0));
+            }
+            frame(vec![button(to, false)]);
+            assert_eq!(frame(Vec::new()), (false, usize::from(!escape)));
+        }
+    }
+
+    #[test]
+    fn test_changing_the_tool_drops_the_shape_being_drawn() {
+        let mut tab = DesignTab::default();
+        tab.pick_tool(Tool::Draw);
+        tab.drawing.drag = Some(Dragged {
+            from: Vec2::default(),
+            to: Vec2::new(20.0, 10.0),
+            equal: false,
+        });
+        tab.pick_tool(Tool::Move);
+        assert!(!tab.drawing.is_dragging());
+        assert_eq!(tab.end_drawing(), None);
+        assert!(tab.doc.design().bodies.is_empty());
     }
 
     fn volume(tab: &mut DesignTab) -> f64 {

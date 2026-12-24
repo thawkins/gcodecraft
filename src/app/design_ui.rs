@@ -290,7 +290,7 @@ impl DesignTab {
             && !self.pivot_drag
             && !self.sketching.is_dragging()
             && !self.drawing.is_dragging()
-            && (self.before.is_some() || self.history.can_undo())
+            && (self.before.is_some() || self.history.can_undo() || self.drawing.is_working())
     }
 
     pub(super) fn can_redo(&self) -> bool {
@@ -330,6 +330,7 @@ impl DesignTab {
             self.first_face = None;
             self.measuring.start_over();
             self.sketching.let_go();
+            self.drawing.let_go();
         }
     }
 
@@ -570,6 +571,10 @@ impl DesignTab {
 
     /// Goes back one step.
     pub(super) fn undo(&mut self) {
+        // A pocket that is still being cut is the last thing that was done.
+        if self.drawing.forget() {
+            return;
+        }
         self.settle();
         if let Some(back) = self.history.undo(self.doc.clone()) {
             self.restore(back);
@@ -613,7 +618,7 @@ impl DesignTab {
 
     /// Whether shapes are still being worked out.
     pub(super) fn is_working(&self) -> bool {
-        self.scene.progress().is_some() || self.grouping.is_some()
+        self.scene.progress().is_some() || self.grouping.is_some() || self.drawing.is_working()
     }
 
     /// Selects the clicked bodies alone (or nothing); with `extend`, adds them to the
@@ -1167,6 +1172,9 @@ impl GcodeCraftApp {
         }
         let (cam, tab) = (&mut self.camera, &mut self.design);
         tab.scene.update(&tab.doc);
+        if let Some(said) = tab.finish_drawn() {
+            self.status = said;
+        }
         if response.drag_started_by(egui::PointerButton::Primary) {
             // Where the button went down: the mouse has moved a little since.
             let at = ui.input(|i| i.pointer.press_origin());
@@ -1213,9 +1221,13 @@ impl GcodeCraftApp {
                 tab.draw_to(cam, rect, at, keys);
             }
             if !response.dragged() {
-                if let Some(said) = tab.end_drawing() {
-                    self.status = said;
+                // Otherwise Escape ended it, or the page was left.
+                if ui.input(|i| i.pointer.primary_released()) {
+                    if let Some(said) = tab.end_drawing() {
+                        self.status = said;
+                    }
                 }
+                tab.drawing.let_go();
             }
         } else if tab.mark_drag.is_some() {
             if let Some(at) = pointer {
