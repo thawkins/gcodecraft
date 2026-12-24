@@ -3,6 +3,7 @@
 //!
 //! docs/DESIGN_TAB_PLAN.md lists what is still to come.
 
+mod marks;
 mod properties;
 
 use super::*;
@@ -62,6 +63,9 @@ pub(super) struct DesignTab {
     /// With the Align tool: the face to put against the next one, and the design's
     /// revision when it was clicked.
     first_face: Option<(BodyId, Face, u64)>,
+    mark_drag: Option<marks::MarkDrag>,
+    /// Where the right-click menu was opened.
+    clicked: Option<marks::Clicked>,
     /// The gap the Align tool leaves, in mm, and whether it brings the middles together.
     align_gap: f32,
     align_centred: bool,
@@ -89,6 +93,8 @@ impl Default for DesignTab {
             export_joined: true,
             tool: Tool::default(),
             first_face: None,
+            mark_drag: None,
+            clicked: None,
             align_gap: 0.0,
             align_centred: true,
             drag: None,
@@ -133,7 +139,7 @@ impl DesignTab {
             return Some(raw.clone());
         }
         let design = self.doc.design();
-        (!design.bodies.is_empty()).then(|| file::to_json(design))
+        (!design.is_empty()).then(|| file::to_json(design))
     }
 
     /// Notes that the design is in the project file as it is now.
@@ -189,11 +195,13 @@ impl DesignTab {
     }
 
     pub(super) fn can_undo(&self) -> bool {
-        self.drag.is_none() && (self.before.is_some() || self.history.can_undo())
+        self.drag.is_none()
+            && self.mark_drag.is_none()
+            && (self.before.is_some() || self.history.can_undo())
     }
 
     pub(super) fn can_redo(&self) -> bool {
-        self.drag.is_none() && self.history.can_redo()
+        self.drag.is_none() && self.mark_drag.is_none() && self.history.can_redo()
     }
 
     /// What undo would take back, such as "Moved Box".
@@ -271,7 +279,7 @@ impl DesignTab {
             grip,
             from: at,
             bounds,
-            targets: Targets::around(self.doc.design(), &self.scene, id),
+            targets: Targets::around(self.doc.design(), &self.scene, Some(id), None),
         };
         self.drag = Some(BodyDrag {
             drag,
@@ -571,6 +579,7 @@ impl GcodeCraftApp {
                 }
             });
             card(ui, "Workplane", |ui| self.design.workplane_fields(ui));
+            card(ui, "Guides", |ui| self.design.mark_list(ui, bed));
             card(ui, "Export", |ui| self.export_buttons(ui));
         });
     }
@@ -798,7 +807,9 @@ impl GcodeCraftApp {
             // Where the button went down: the mouse has moved a little since.
             let at = ui.input(|i| i.pointer.press_origin());
             if let Some(at) = at.filter(|_| !tab.picks_faces()) {
-                tab.begin_drag(cam, rect, at, keys.alt);
+                if !tab.begin_mark_drag(cam, rect, at) {
+                    tab.begin_drag(cam, rect, at, keys.alt);
+                }
             }
         }
         if let Some(drag) = &mut tab.drag {
@@ -810,6 +821,14 @@ impl GcodeCraftApp {
             }
             if !response.dragged() {
                 tab.end_drag();
+            }
+        } else if tab.mark_drag.is_some() {
+            if let Some(at) = pointer {
+                tab.drag_mark_to(cam, rect, at, keys);
+            }
+            if !response.dragged() {
+                tab.mark_drag = None;
+                tab.settle();
             }
         } else if response.dragged_by(egui::PointerButton::Primary) {
             cam.orbit(response.drag_delta());
@@ -837,6 +856,12 @@ impl GcodeCraftApp {
         } else if response.clicked() && handle.is_none() {
             tab.click(hovered, keys.command || keys.shift);
         }
+        if response.secondary_clicked() {
+            if let Some(at) = pointer {
+                tab.note_clicked(cam, rect, at);
+            }
+        }
+        response.context_menu(|ui| tab.mark_menu(ui));
         let shown = DesignView {
             doc: &tab.doc,
             scene: &tab.scene,
@@ -847,6 +872,7 @@ impl GcodeCraftApp {
         if let Some(plane) = &tab.doc.design().workplane {
             view::draw_workplane(&painter, cam, rect, plane);
         }
+        tab.draw_marks(&painter, cam, rect);
         let first = tab.first_face().map(|(_, face)| face);
         for face in face.iter().map(|(_, face)| face).chain(first) {
             view::draw_face(&painter, cam, rect, face);

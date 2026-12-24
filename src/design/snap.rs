@@ -2,7 +2,7 @@
 //! with the plate's middle and the other shapes.
 
 use super::scene::Scene;
-use super::{BodyId, Design};
+use super::{BodyId, Design, MarkId};
 use crate::geometry::{Bounds, Vec3};
 
 /// How near, in points on the screen, something must be to snap to it.
@@ -85,8 +85,14 @@ struct Target {
 pub struct Targets(Vec<Target>);
 
 impl Targets {
-    /// The plate, and every shape on show except `moving`.
-    pub fn around(design: &Design, scene: &Scene, moving: BodyId) -> Self {
+    /// The plate, the reference points and guide lines, and every shape on show, except
+    /// the body or mark that moves.
+    pub fn around(
+        design: &Design,
+        scene: &Scene,
+        body: Option<BodyId>,
+        mark: Option<MarkId>,
+    ) -> Self {
         let plate = |axis, middle| Target {
             axis,
             at: 0.0,
@@ -100,7 +106,22 @@ impl Targets {
             plate(Axis::Y, false),
             plate(Axis::Z, false),
         ];
-        for (_, shape) in scene.shown(design).filter(|(body, _)| body.id != moving) {
+        let marks = design.marks.iter();
+        for mark in marks.filter(|m| m.plate == design.active_plate && Some(m.id) != mark) {
+            let [a, b] = mark.kind.ends();
+            // A line only helps in the directions it runs square to.
+            for axis in Axis::ALL {
+                if (axis.of(a) - axis.of(b)).abs() < SAME_PLACE {
+                    targets.extend([true, false].map(|middle| Target {
+                        axis,
+                        at: axis.of(a),
+                        middle,
+                        owner: Some(Bounds::of([a, b])),
+                    }));
+                }
+            }
+        }
+        for (_, shape) in scene.shown(design).filter(|(b, _)| Some(b.id) != body) {
             let bounds = shape.bounds;
             for axis in Axis::ALL {
                 let mut faces = vec![axis.of(bounds.min), axis.of(bounds.max)];
@@ -222,6 +243,7 @@ fn to_grid(at: f32, mm_per_point: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::super::group::{combine, GroupOp};
+    use super::super::marks::MarkKind;
     use super::super::primitive::Primitive;
     use super::super::DesignDoc;
     use super::*;
@@ -252,7 +274,7 @@ mod tests {
             .expect("valid");
         let mut scene = Scene::default();
         scene.settle(&doc);
-        Targets::around(doc.design(), &scene, moving)
+        Targets::around(doc.design(), &scene, Some(moving), None)
     }
 
     /// Where a 10 mm cube's middle ends up along X when moved from 100 to `x`.
@@ -311,6 +333,25 @@ mod tests {
     }
 
     #[test]
+    fn test_marks_are_snapped_to() {
+        let mut design = Design::default();
+        design.add_mark(MarkKind::Point(Vec3::new(40.4, 3.3, 7.7)));
+        let along_x = [Vec3::new(0.0, 60.0, 5.0), Vec3::new(9.0, 60.0, 5.0)];
+        design.add_mark(MarkKind::Line {
+            edge: along_x,
+            across: Vec3::new(0.0, 1.0, 0.0),
+            offset: 2.25,
+        });
+        let targets = Targets::around(&design, &Scene::default(), None, None);
+        let from = cube(100.0, 100.0, 10.0);
+        // Its middle to the point, and its front to the line.
+        let by = Vec3::new(-59.0, -33.5, 0.0);
+        let (by, guides) = targets.shift(&from, by, SCALE);
+        assert!((by.x + 59.6).abs() < 1e-3 && guides.len() == 2, "{by:?}");
+        assert!((by.y + 32.75).abs() < 1e-3, "{by:?}");
+    }
+
+    #[test]
     fn test_a_side_stops_at_the_wall_inside_a_hole() {
         let mut doc = DesignDoc::default();
         let moving = doc
@@ -334,7 +375,7 @@ mod tests {
             .expect("valid");
         let mut scene = Scene::default();
         scene.settle(&doc);
-        let targets = Targets::around(doc.design(), &scene, moving);
+        let targets = Targets::around(doc.design(), &scene, Some(moving), None);
         let from = cube(0.0, 0.0, 20.0);
         let (at, guide) = targets.side(&from, Axis::X, 11.2, SCALE);
         assert!((at - 12.0).abs() < 0.01 && guide.is_some(), "{at}");

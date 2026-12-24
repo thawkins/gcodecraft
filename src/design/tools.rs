@@ -411,7 +411,7 @@ mod tests {
             body,
             grip,
             from: at(start),
-            targets: Targets::around(doc.design(), &scene, moving),
+            targets: Targets::around(doc.design(), &scene, Some(moving), None),
         };
         drag.to(&cam, rect, at(start + by), keys).expect("a result")
     }

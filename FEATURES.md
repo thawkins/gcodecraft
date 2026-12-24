@@ -28,6 +28,7 @@ The Design tab is GcodeCraft's own. It is being built in steps, listed in
 | Workplane | **Yes (new)**: work on the face of a shape (W), or on an upright plane, with an offset; new shapes stand on it and dragged ones slide along it |
 | Set down on a face | **Yes (new)**: with the Face tool (F), click another shape's face to rest the selection on it, sloping or not; Shift sinks it in until its top is level. Clicking its own face lays that on the plate |
 | Align | **Yes (new)**: bring selected shapes in line by their sides or middles; or, with the Align faces tool (A), put a face of one shape against a face of another, with an optional gap |
+| Reference points and guide lines | **Yes (new)**: right-click a shape to mark a corner, an edge's or face's middle, or any place, or to add a line beside an edge; drag them or type their numbers; shapes snap to them |
 | Measuring, sketches, text, rounded edges | Not yet |
 
 ## Preparing models
