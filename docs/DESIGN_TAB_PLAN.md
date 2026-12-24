@@ -64,6 +64,8 @@ below.
 | Crate | Licence (verify) | Used for | Added at | Verified on Linux/macOS/Windows |
 |---|---|---|---|---|
 | `manifold-rust` 0.19.10 | Apache-2.0 | CSG booleans, extrusion, hull | M0.1 (tests only until M0.5) | yes / yes / yes |
+| `skrifa` 0.44 | MIT or Apache-2.0 | Outlines of letters (was already built in through `eframe`) | M5.7 | yes / yes / yes |
+| `epaint_default_fonts` 0.36 | MIT or Apache-2.0, fonts under OFL-1.1 and UFL-1.0 | The window's own fonts, for text as solids (was already built in through `eframe`) | M5.7 | yes / yes / yes |
 | `cadrum` 0.9.3 with OpenCASCADE 8.0.2 | MIT, with LGPL-2.1 and exception for OpenCASCADE; allowed by the owner | fillet, chamfer, shell, offset, STEP | M3.1 | yes / yes / yes |
 
 ## Milestone overview
@@ -75,7 +77,7 @@ below.
 | M2 | Layout and precision | FR-5.6..5.8, FR-5.10, FR-6.4, FR-6.7 | 15-21 days | 0.3.0 | Done 2026-12-24 |
 | M3 | Edge treatments and body ops | FR-7.1..7.9 | 18-25 days | 0.4.0 | Done 2026-12-24 |
 | M4 | Sketches and body creation | FR-2.3 (sketch), FR-8.1..8.7 | 17-23 days | 0.5.0 | Done 2026-12-24 |
-| M5 | Fitting parts and print checks | FR-3.4, FR-9.1..9.6, FR-10.1..10.4 | 22-29 days | 0.6.0 | In progress |
+| M5 | Fitting parts and print checks | FR-3.4, FR-9.1..9.6, FR-10.1..10.4 | 22-29 days | 0.6.0 | Done 2026-12-24 |
 | M6 | Print preparation and export | FR-2.6, FR-7.10, FR-10.5..10.6, FR-11.2..11.7 | 14-19 days | 0.7.0 | Planned |
 | M7 | Polish and parity | FR-3.5, FR-5.9, FR-14.4, FR-15.1..15.4 | 11-15 days | 0.8.0 | Planned |
 
@@ -177,7 +179,7 @@ slicing (spec acceptance scenario A5).
 | M5.4 | **Gears.** **Done 2026-12-24.** Spur gear and worm with throated worm wheel from module, teeth and pressure angle; correct tooth profile and bore. | Tests: tooth count, pitch diameter and outer diameter match formulas; two meshing gears' centres equal the sum of pitch radii. | 3 |
 | M5.5 | **Pulleys.** **Done 2026-12-24.** GT2, V-groove and rope pulleys with optional thrust ring and bearing seat; tooth count or groove profile parameters. | Tests: pitch circumference matches teeth x pitch; groove dimensions; bearing seat diameter. | 2.5 |
 | M5.6 | **Clearance check and support rib.** **Done 2026-12-24.** Minimum gap and collision marking between selected parts; rib under a chosen lower face of a tilted part. | Tests: two boxes with a known gap report it; overlapping pair flags collision; rib bounds touch the face. | 2 |
-| M5.7 | **Helper shape library.** Gridfinity bin and baseplate, hole patterns, springs, vases, name tags, text and text along a curve, cookie cutters, molds, fan parts, pattern/stencil plates. Each is a parametric body with its Parameters card. | Tests for one representative of each family (bounds/volume or feature count); library card grouped; screenshots. | 4 |
+| M5.7 | **Helper shape library.** **Done 2026-12-24.** Gridfinity bin and baseplate, hole patterns, springs, vases, name tags, text and text along a curve, cookie cutters, molds, fan parts, pattern/stencil plates. Each is a parametric body with its Parameters card. | Tests for one representative of each family (bounds/volume or feature count); library card grouped; screenshots. | 4 |
 | M5.8 | **Print check and analysis.** **Done 2026-12-24.** `src/design/check.rs`: thin walls for nozzle diameter, floating/poorly supported parts, overhangs over the support angle, open meshes, out-of-plate parts; per-layer analysis at the current layer height; click focuses the view; findings listed in the Print check card. | Tests: thin-wall plate flagged, supported part not, floating part flagged, open mesh flagged; layer analysis order bottom-up. Screenshot of findings. | 3.5 |
 | M5.9 | **Overhang display and estimates.** **Done 2026-12-24.** Hatch faces steeper than the support angle; volume, mass and filament length using the Prepare filament density/diameter. | Tests: overhang classification on a known slope; mass matches volume x density; filament length matches cross-section. Screenshot. | 1.5 |
 

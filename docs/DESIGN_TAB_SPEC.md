@@ -471,7 +471,7 @@ DesignDoc {
 - A part (screw, thread, lid, hinge, gear, ...) is one of the `SORTS` in `src/design/parts.rs`.
   A sort names its fields with their limits, its bought sizes, and how its solid is worked
   out from the numbers; the Parts card, the Properties card and the file all follow from
-  that. The file keeps only the sort and the numbers.
+  that. The file keeps only the sort, the numbers and the text of a sort that has one.
 - A group is itself a body, so it is moved, sized, coloured, copied and made a
   hole like any other. It owns its member bodies, placed from its middle, and
   their finished shape, so nothing can be in two groups or inside itself. An
@@ -594,6 +594,7 @@ Written inside the existing `.gcodecraft` JSON object (see `src/project.rs`):
 | `src/design/snap.rs` | Grid, body-edge, centre, guide snapping and hit maths |
 | `src/design/tools.rs` | Design tools: handle sets, drag maths, edge/face picking |
 | `src/design/parts.rs` | Parametric parts: their fields, bought sizes and values |
+| `src/design/mold.rs` | The two halves of a mold around a shape |
 | `src/design/parts/` | How each family is worked out (threads, fasteners, pockets, boxes, hinges, gears, pulleys) |
 | `src/design/check.rs` | Print check layer by layer, gaps and collisions, estimates |
 | `src/design/section.rs` | Level cuts through solids, to compare layers |

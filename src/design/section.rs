@@ -1,5 +1,6 @@
 //! Level cuts through solids: flat areas to join, compare, grow and shrink.
 
+use super::sketch::Vec2;
 use crate::geometry::Vec3;
 use crate::model::Triangle;
 use manifold_rust::cross_section::CrossSection;
@@ -9,6 +10,21 @@ use manifold_rust::cross_section::CrossSection;
 pub struct Section(pub(super) CrossSection);
 
 impl Section {
+    /// The area inside these outlines, which go anticlockwise around material and clockwise
+    /// around holes. Outlines may lie over each other.
+    pub fn filled(outlines: &[Vec<Vec2>]) -> Self {
+        let corner = |p: &Vec2| manifold_rust::linalg::Vec2::new(p.x, p.y);
+        let outline = |line: &Vec<Vec2>| line.iter().map(corner).collect();
+        Self(CrossSection::new(outlines.iter().map(outline).collect()))
+    }
+
+    /// The corners of the box around it.
+    pub fn bounds(&self) -> (Vec2, Vec2) {
+        let around = self.0.bounds();
+        let corner = |p: manifold_rust::linalg::Vec2| Vec2::new(p.x, p.y);
+        (corner(around.min), corner(around.max))
+    }
+
     /// The area covered by any of these.
     pub fn all_of(sections: &[Self]) -> Self {
         let all = sections.iter().fold(None, |all: Option<Self>, next| {

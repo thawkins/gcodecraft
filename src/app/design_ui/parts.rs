@@ -44,6 +44,8 @@ pub(super) fn part_fields(ui: &mut Ui, body: &mut Body) -> Option<String> {
     };
     let mut values = part.values().clone();
     let sort = values.sort();
+    let mut typed = None;
+    let now_text = values.text().to_owned();
     settings_grid(ui, "design_part", |ui| {
         if !sort.presets.is_empty() {
             ui.label("Size");
@@ -80,6 +82,7 @@ pub(super) fn part_fields(ui: &mut Ui, body: &mut Body) -> Option<String> {
                     let number = number.range(least..=most).suffix("°");
                     ui.add(number.update_while_editing(false));
                 }
+                What::Text(_) => typed = typed_text(ui, &now_text, body.id),
                 What::Choice(names) => {
                     let mut choice = *value as usize;
                     egui::ComboBox::from_id_salt(field.key).show_index(
@@ -94,10 +97,31 @@ pub(super) fn part_fields(ui: &mut Ui, body: &mut Body) -> Option<String> {
             ui.end_row();
         }
     });
+    if let Some(text) = typed {
+        values.set_text(&text);
+    }
     if values == *part.values() {
         return None;
     }
     body.set_part(values).err()
+}
+
+/// A field for text. Gives what was typed once Enter is pressed or another place clicked,
+/// so that a part is not built for each letter.
+fn typed_text(ui: &mut Ui, now: &str, body: BodyId) -> Option<String> {
+    let id = ui.id().with(("part_text", body));
+    let typed = ui.data(|d| d.get_temp::<String>(id));
+    let mut text = typed.unwrap_or_else(|| now.to_owned());
+    let field = ui.add(egui::TextEdit::singleline(&mut text).desired_width(160.0));
+    if field.has_focus() {
+        ui.data_mut(|d| d.insert_temp(id, text));
+        return None;
+    }
+    if field.lost_focus() {
+        ui.data_mut(|d| d.remove::<String>(id));
+        return (text != now).then_some(text);
+    }
+    None
 }
 
 #[cfg(test)]

@@ -24,6 +24,8 @@ pub trait Kernel: Sized {
     fn intersection(&self, other: &Self) -> Self;
     /// The same solid somewhere else.
     fn moved(&self, x: f64, y: f64, z: f64) -> Self;
+    /// An upright solid with this section, from Z = 0 up.
+    fn raised(section: &Section, height: f64) -> Self;
     /// The level cut through it at this height.
     fn section(&self, z: f64) -> Section;
     /// The smallest distance to the other solid, or `within` when that is less.
@@ -145,6 +147,14 @@ impl Kernel for RustManifold {
 
     fn intersection(&self, other: &Self) -> Self {
         Self(self.0.intersection(&other.0))
+    }
+
+    fn raised(section: &Section, height: f64) -> Self {
+        let outlines = section.0.to_polygons();
+        let straight = manifold_rust::linalg::Vec2::new(1.0, 1.0);
+        Self(manifold_rust::manifold::Manifold::extrude(
+            &outlines, height, 0, 0.0, straight,
+        ))
     }
 
     fn section(&self, z: f64) -> Section {
