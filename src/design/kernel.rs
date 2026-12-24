@@ -28,6 +28,8 @@ pub trait Kernel: Sized {
     fn raised(section: &Section, height: f64) -> Self;
     /// The level cut through it at this height.
     fn section(&self, z: f64) -> Section;
+    /// What it covers seen from above.
+    fn shadow(&self) -> Section;
     /// The smallest distance to the other solid, or `within` when that is less.
     fn gap(&self, other: &Self, within: f64) -> f64;
     /// The same solid turned by these angles in degrees: about X, then Y, then Z.
@@ -159,6 +161,10 @@ impl Kernel for RustManifold {
 
     fn section(&self, z: f64) -> Section {
         Section(self.0.slice(z))
+    }
+
+    fn shadow(&self) -> Section {
+        Section(self.0.project())
     }
 
     fn gap(&self, other: &Self, within: f64) -> f64 {

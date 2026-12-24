@@ -22,7 +22,7 @@ The Design tab is GcodeCraft's own. It is being built in steps, listed in
 | Move, size and turn | **Yes (new)**: handles in the view (M, S, R), or exact numbers on the Properties card; also name, colour, hide, lock, duplicate and mirror |
 | Holes and groups | **Yes (new)**: a shape marked as a hole (H) is cut out of the solids it is grouped with (Ctrl+G). Intersect keeps only what the shapes share; Merge makes one fixed shape; Ungroup (Ctrl+Shift+G) gives the parts back |
 | Undo / redo | **Yes (new)**: the Design tab has its own steps, and the Edit menu names each one |
-| Import and export | **Yes (new)**: STL, OBJ and 3MF, the whole design or the selection. Exported 3MF files carry names and colours; colours are not read back in |
+| Import and export | **Yes (new)**: STL, OBJ, 3MF and STEP, the whole design or the selection. The outline from above can be saved as SVG or DXF with true arcs, and the view as SVG lines or a PNG picture. Exported 3MF files carry names and colours; colours are not read back in |
 | Send to Prepare, Slice plate | **Yes (new)**: puts each solid on the plate as an object. Sending again replaces it and keeps its own print settings |
 | Snapping | **Yes (new)**: while moving or pulling a side, to the grid, the plate's middle, and other shapes' sides, inner walls and middles, with a dashed guide line; hold Alt to leave it out |
 | Workplane | **Yes (new)**: work on the face of a shape (W), or on an upright plane, with an offset; new shapes stand on it and dragged ones slide along it |
@@ -57,7 +57,8 @@ The Design tab is GcodeCraft's own. It is being built in steps, listed in
 | STL import | Yes |
 | OBJ import | **Yes (new)** |
 | 3MF import (meshes, components, build transforms) | **Yes**. This includes Bambu Studio / Orca / PrusaSlicer project files that keep each object in its own part (`3D/Objects/object_1.model`, linked with the 3MF Production extension's `p:path`). Items marked not printable are skipped. Colours, settings and paint data inside 3MF are ignored. |
-| STEP, AMF import | Not yet |
+| STEP import | **Yes (new)**, in the Design tab |
+| AMF import | Not yet |
 | Selection marks and handles in the 3D view | **Yes (new)**. A selected model gets white corner brackets and its size above it. A tool strip on the left (Move M, Scale S, Rotate R) chooses the handles: red and green arrows move along X or Y; orange corner squares scale evenly (there is no separate X/Y/Z stretch); red, green and blue rings turn the model about X, Y or Z. There is no up/down arrow because models always rest on the plate. |
 | Move, rotate, scale, arrange, duplicate | Yes |
 | Scale X, Y and Z separately | **Yes (new)**: untick Lock beside Scale on the Objects tab; along the model's own axes. The corner handle still scales evenly |

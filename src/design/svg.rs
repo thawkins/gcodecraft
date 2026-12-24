@@ -1,11 +1,14 @@
 //! Reads the shapes and paths of an SVG drawing. Curves become arcs where they are round,
 //! and otherwise short lines. Writing, pictures and copies (`use`) are left out, and said
-//! to be.
+//! to be. Writes outlines with true arcs and circles, and line drawings.
 
+use super::flat::Outline;
+use super::lineart::Line;
 use super::pieces::{Drawing, Piece, WITHIN_MM};
 use super::sketch::Vec2;
 use roxmltree::{Document, Node, ParsingOptions};
 use std::f64::consts::{PI, TAU};
+use std::fmt::Write;
 
 /// mm in one CSS pixel, the unit of a file that names none.
 const PIXEL_MM: f64 = 25.4 / 96.0;
@@ -27,6 +30,75 @@ pub fn read(text: &str) -> Result<Drawing, String> {
         add(child, on_sheet(root), &mut drawing);
     }
     Ok(drawing)
+}
+
+/// The outlines as a drawing of this size in mm, at its true size.
+pub fn write(outlines: &[Outline], size: Vec2) -> String {
+    let mut shapes = String::new();
+    // The sheet's Y goes down.
+    let at = |p: Vec2| format!("{:.6} {:.6}", p.x, size.y - p.y);
+    for outline in outlines {
+        // INTENTIONAL: writing to a string can't fail.
+        let _ = match outline {
+            Outline::Circle { middle, radius } => {
+                let (x, y) = (middle.x, size.y - middle.y);
+                writeln!(
+                    shapes,
+                    r#"<circle cx="{x:.6}" cy="{y:.6}" r="{radius:.6}"/>"#
+                )
+            }
+            Outline::Corners(corners) => {
+                let mut path = String::new();
+                for (i, (from, bulge)) in corners.iter().enumerate() {
+                    let to = corners[(i + 1) % corners.len()].0;
+                    if i == 0 {
+                        path += &format!("M{}", at(*from));
+                    }
+                    if *bulge == 0.0 {
+                        // Closing the path draws the last side.
+                        if i + 1 < corners.len() {
+                            path += &format!("L{}", at(to));
+                        }
+                        continue;
+                    }
+                    let radius = (to - *from).length() * (1.0 + bulge * bulge) / 4.0 / bulge.abs();
+                    let large = u8::from(bulge.abs() > 1.0);
+                    let sweep = u8::from(*bulge < 0.0);
+                    path += &format!("A{radius:.6} {radius:.6} 0 {large} {sweep} {}", at(to));
+                }
+                writeln!(shapes, r#"<path d="{path}Z"/>"#)
+            }
+        };
+    }
+    let Vec2 { x, y } = size;
+    format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{x:.6}mm" height="{y:.6}mm" viewBox="0 0 {x:.6} {y:.6}">
+<g fill="none" stroke="black" stroke-width="0.1">
+{shapes}</g>
+</svg>
+"#
+    )
+}
+
+/// Lines drawn on a sheet of this many pixels.
+pub fn write_lines(lines: &[Line], size: [f32; 2]) -> String {
+    let mut path = String::new();
+    let mut last = String::new();
+    for [from, to] in lines {
+        let [from, to] = [from, to].map(|p| format!("{:.2} {:.2}", p[0], p[1]));
+        if from != last {
+            path += &format!("M{from}");
+        }
+        path += &format!("L{to}");
+        last = to;
+    }
+    let [x, y] = size;
+    format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{x}" height="{y}" viewBox="0 0 {x} {y}">
+<path fill="none" stroke="black" stroke-linecap="round" d="{path}"/>
+</svg>
+"#
+    )
 }
 
 /// A length with its unit, in mm.

@@ -532,12 +532,21 @@ impl GcodeCraftApp {
         }
         let to_design = self.mode == Mode::Design;
         self.ask_file(move || {
-            let paths = rfd::FileDialog::new()
-                .add_filter(
+            let dialog = rfd::FileDialog::new();
+            let dialog = if to_design {
+                dialog.add_filter(
+                    "3D models (STL, OBJ, 3MF, STEP)",
+                    &[
+                        "stl", "STL", "obj", "OBJ", "3mf", "3MF", "step", "STEP", "stp", "STP",
+                    ],
+                )
+            } else {
+                dialog.add_filter(
                     "3D models (STL, OBJ, 3MF)",
                     &["stl", "STL", "obj", "OBJ", "3mf", "3MF"],
                 )
-                .pick_files()?;
+            };
+            let paths = dialog.pick_files()?;
             Some(if to_design {
                 dialogs::Picked::DesignModels(import(&paths))
             } else {

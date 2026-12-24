@@ -613,7 +613,10 @@ Written inside the existing `.gcodecraft` JSON object (see `src/project.rs`):
 | `src/design/section.rs` | Level cuts through solids, to compare layers |
 | `src/design/rib.rs` | The rib under a sloping face |
 | `src/app/design_ui/checking.rs` | The Print check card |
-| `src/design/io.rs` | Design import/export (STL/OBJ/3MF; later SVG/DXF/STEP/PNG/PDF); the file formats themselves are in `src/formats.rs` |
+| `src/design/io.rs` | Design import/export (STL/OBJ/3MF/STEP); the file formats themselves are in `src/formats.rs`, and STEP is in `exact.rs` |
+| `src/design/picture_file.rs` | Flat files: the outline from above as SVG or DXF, the view as SVG or PNG |
+| `src/design/flat.rs` | The outline of solids from above, with true arcs and circles |
+| `src/design/lineart.rs` | Which parts of a drawing's lines can be seen |
 | `src/raster.rs` | Paints solids into a picture with a depth per pixel, so overlapping bodies hide each other correctly |
 | `src/design/outline.rs` | A body's outline as seen from the eye |
 | `src/design/shape_icon.rs` | Line drawings of the shapes for the Shapes card |
@@ -762,8 +765,16 @@ take the compiled library from a fixed download that is checked against a known 
 (`.github/actions/opencascade`); other builds let `cadrum` download it. A shell that does
 not fit is not reported by the library, so the volume is checked after it.
 
-Edge treatments apply to bodies made in the Design tab, not to imported meshes, nor to a
-group that was stretched unevenly.
+Edge treatments apply to bodies made in the Design tab and to shapes from STEP files, not
+to a group that was stretched unevenly. A mesh of up to 2000 triangles can be made exact: each
+flat part becomes one face, and round places stay flat pieces. Making round faces again from
+a mesh was not tried.
+
+**STEP** (M6.5) is read and written by OpenCASCADE. Each body is written whole, with its
+colour; bodies without an exact shape get flat faces, or an error that names them when they
+have too many. `cadrum` does not pass on names. A shape from a STEP file keeps its exact form
+in the project file (OpenCASCADE's own, next to the triangles) and through moving, turning,
+mirroring and even scaling. Stretched unevenly it becomes a mesh.
 
 **The fallback without a new library** was not needed. `manifold-rust` can cut fillets and chamfers on
 single straight edges and round rims with ready-made cutters (within 0.1 % of the exact
