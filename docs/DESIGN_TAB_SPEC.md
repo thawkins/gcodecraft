@@ -53,7 +53,7 @@ ordinary plate objects.
 |---|---|---|
 | D1 | Clean-room, native Rust implementation; GcodeCraft licence stays MIT | See section 2; no Layerling code, text, icons or assets are reused |
 | D2 | Single binary crate, new `src/design/` modules and `src/app/design_ui.rs` | Matches the repo's current layout; no new crate |
-| D3 | Geometry kernel chosen by a spike at M0.1; default candidate is `manifold3d` (safe Rust bindings to the Apache-2.0 Manifold kernel, the same kernel family Layerling uses) | Section 7; pure-Rust fallback `csgrs` |
+| D3 | Geometry kernel chosen by the M0.1 spike: `manifold-rust` (Apache-2.0), a pure-Rust port of the Manifold kernel | Section 7.1; fallback `manifold3d`, the C++ original |
 | D4 | Coordinates: millimetres, Z-up, origin at plate centre, rot in degrees | Same as `model.rs`, `view3d.rs` |
 | D5 | Tab order: Design, Prepare, Preview, Device; default start tab stays Prepare | Existing behaviour preserved; optional `--design` flag opens Design |
 | D6 | Explicit "Send to Prepare" button; pressing Slice in Design sends first, then slices | Section 4.13 |
@@ -618,11 +618,26 @@ later edge treatments (fillet, chamfer, shell, offset) and exact B-rep
 
 ### 7.1 Phase 1-2 kernel (CSG)
 
-A spike task (M0.1) compares:
+**Decision (M0.1, 2026-12-24): `manifold-rust` 0.19.10.** Measured in the three-OS CI job
+(Linux / macOS / Windows, test builds, one run):
+
+| | `manifold-rust` 0.19.10 | `manifold3d` 0.5.1 |
+|---|---|---|
+| Cases passed, of 12 | 12 / 12 / 12 | 12 / 12 / 12 |
+| Two 89,400-triangle balls, cut | 0.53 / 0.50 / 0.74 s | 0.32 / 0.42 / 0.52 s |
+| 100 holes, cut one by one | 0.94 / 0.74 / 1.46 s | 0.07 / 0.09 / 0.11 s |
+| Build needs | Rust only | git, CMake, C++ compiler, a source download |
+
+`manifold-rust` is slower on many small cuts but needs no C++ build, so it was kept.
+`csgrs` 0.20.1 could not be tried: its dependency `core2` 0.4.0 was yanked. `manifold3d`
+is the fallback.
+
+The spike compared:
 
 | Candidate | Licence (verify) | Notes |
 |---|---|---|
-| `manifold3d` crate (safe bindings to Manifold) | Kernel Apache-2.0 | f64 booleans, 2D cross-sections, extrusion, hull, SDF; needs a C++ toolchain to build; the same kernel family Layerling uses |
+| `manifold3d` crate (safe bindings to Manifold) | Apache-2.0 | f64 booleans, 2D cross-sections, extrusion, hull, SDF; needs a C++ toolchain to build; the same kernel family Layerling uses |
+| `manifold-rust` (Manifold ported to Rust) | Apache-2.0 | Same algorithms as Manifold, no C++ build step, no unsafe code; found during the spike |
 | `csgrs` (pure Rust BSP CSG) | MIT (verify) | No C++ build step; slower and less robust on coincident faces |
 
 Selection criteria, in order: builds on Linux, macOS and Windows in CI; licence
@@ -708,7 +723,7 @@ unavailable rather than shipping broken geometry.
 | Risk | Impact | Mitigation |
 |---|---|---|
 | B-rep fillets/shell/STEP are much harder than CSG | M3/M6 scope slips | Kernel spike before M3; ship CSG-only shaping meanwhile; clearly report unavailable features |
-| C++ kernel build breaks a platform or CI | Cannot ship | Spike builds all three OS in CI; `csgrs` fallback behind the same trait |
+| C++ kernel build breaks a platform or CI | Cannot ship | Settled by the M0.1 spike: the chosen kernel is pure Rust and passes on all three OS |
 | Scope explosion (Layerling has 100+ tools) | Never ships | Milestone gates; M1 is independently useful; priority table in Appendix A |
 | Project format regression | Lost designs or old files break | Version 3 only when design present; fixtures; lenient load with the raw design block kept aside |
 | Performance of CPU-painted viewport with heavy meshes | Sluggish UI | Draw cache keyed by revision, tessellation tolerance settings, simplify, background evaluation |
