@@ -1,0 +1,7 @@
+[package]
+name="brep"
+version="0.1.0"
+edition="2021"
+[dependencies]
+brep_kernel={package="BREP_kernel",version="0.41"}
+[workspace]
