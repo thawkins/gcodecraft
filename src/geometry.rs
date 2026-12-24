@@ -30,6 +30,16 @@ impl Vec3 {
         self.dot(self).sqrt()
     }
 
+    /// Turned about the origin by these degrees about X, then Y, then Z.
+    pub fn turned(self, degrees: Self) -> Self {
+        let (sx, cx) = degrees.x.to_radians().sin_cos();
+        let (sy, cy) = degrees.y.to_radians().sin_cos();
+        let (sz, cz) = degrees.z.to_radians().sin_cos();
+        let v = Self::new(self.x, self.y * cx - self.z * sx, self.y * sx + self.z * cx);
+        let v = Self::new(v.x * cy + v.z * sy, v.y, -v.x * sy + v.z * cy);
+        Self::new(v.x * cz - v.y * sz, v.x * sz + v.y * cz, v.z)
+    }
+
     pub fn normalized(self) -> Self {
         let len = self.length();
         if len > 1e-12 {

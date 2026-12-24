@@ -306,12 +306,7 @@ impl PlacedObject {
     }
 
     fn rotate(&self, v: Vec3) -> Vec3 {
-        let (sx, cx) = self.rotation.x.to_radians().sin_cos();
-        let (sy, cy) = self.rotation.y.to_radians().sin_cos();
-        let (sz, cz) = self.rotation.z.to_radians().sin_cos();
-        let v = Vec3::new(v.x, v.y * cx - v.z * sx, v.y * sx + v.z * cx);
-        let v = Vec3::new(v.x * cy + v.z * sy, v.y, -v.x * sy + v.z * cy);
-        Vec3::new(v.x * cz - v.y * sz, v.x * sz + v.y * cz, v.z)
+        v.turned(self.rotation)
     }
 
     /// Triangles in plate coordinates; the object always rests on the plate (z = 0).
