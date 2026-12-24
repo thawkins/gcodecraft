@@ -266,6 +266,9 @@ fn step(
 /// width. When no numbers in range give that size, it stops at the nearest found.
 pub(super) fn sized(values: &mut Values, was: Vec3, size: Vec3) {
     const ROUNDS: u32 = 12;
+    // The least width or depth aimed for. Below 0.01 no part can be built, and the other
+    // side of a polygon or a cut shape can be smaller than the one asked.
+    const LEAST: f64 = 0.02;
     let sort = values.sort();
     if sort.family != FAMILY {
         return;
@@ -296,8 +299,8 @@ pub(super) fn sized(values: &mut Values, was: Vec3, size: Vec3) {
     };
     // By how much it is to change, so that a side left alone stays exactly as it is.
     let target = [
-        found[0] + f64::from(size.x - was.x),
-        found[1] + f64::from(size.y - was.y),
+        (found[0] + f64::from(size.x - was.x)).max(LEAST),
+        (found[1] + f64::from(size.y - was.y)).max(LEAST),
     ];
     let miss = |found: [f64; 2]| {
         let each = numbers.iter().map(|&(_, a)| (target[a] - found[a]).abs());
@@ -663,7 +666,7 @@ mod tests {
         let rectangle = Values::new(&RECTANGLE);
         let narrow = |was: Vec3| Vec3::new(0.001, was.y, was.z);
         let (values, _) = resized(rectangle.clone(), narrow);
-        is(&values, "x", 0.01);
+        is(&values, "x", 0.02);
         is(&values, "y", 20.0);
         let (values, _) = resized(rectangle, |was| Vec3::new(2000.0, was.y, was.z));
         is(&values, "x", 1000.0);
@@ -680,6 +683,34 @@ mod tests {
         let (values, _) = resized(line, |was| Vec3::new(1.0, was.y, was.z));
         is(&values, "length", 0.01);
         is(&values, "line", 2.0);
+    }
+
+    #[test]
+    fn test_squeezing_past_zero_leaves_a_sliver_that_follows_in_height() {
+        let cases = [
+            (&POLYGON, "sides", 3.0),
+            (&POLYGON, "sides", 5.0),
+            (&POLYGON, "sides", 6.0),
+            (&POLYGON, "sides", 256.0),
+            (&TRIANGLE, "fillet", 3.0),
+            (&TRIANGLE, "chamfer", 3.0),
+        ];
+        for (sort, key, value) in cases {
+            let mut values = Values::new(sort);
+            values.set(key, value);
+            let (_, size) = resized(values, |was| Vec3::new(-30.0, was.y, was.z + 2.0));
+            let id = sort.id;
+            assert!(size.x < 0.1, "{id} {key} {value}: {size:?}");
+            assert!((size.z - 12.0).abs() < 1e-3, "{id} {key} {value}: {size:?}");
+        }
+    }
+
+    #[test]
+    fn test_squeezing_further_past_zero_gives_the_same() {
+        let mut values = Values::new(&RECTANGLE);
+        values.set("offset", -8.0);
+        let asked = |x: f32| resized(values.clone(), |was| Vec3::new(x, was.y, was.z)).1;
+        assert!((asked(-5.0).x - asked(-50.0).x).abs() < 1e-3);
     }
 
     #[test]
