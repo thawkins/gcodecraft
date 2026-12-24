@@ -96,6 +96,22 @@ pub fn draw(painter: &egui::Painter, rect: Rect, tool: Tool, color: Color32) {
             painter.line_segment([at(-0.34, 0.34), at(0.32, 0.34)], stroke);
             painter.add(Shape::line(round, Stroke::new(stroke.width * 2.0, color)));
         }
+        Tool::Sketch => {
+            // A pencil on the end of a line it draws.
+            let at = |x: f32, y: f32| c + Vec2::new(x, y) * s;
+            let tip = at(-0.14, 0.14);
+            let pencil = [
+                tip,
+                at(-0.08, -0.04),
+                at(0.24, -0.36),
+                at(0.36, -0.24),
+                at(0.04, 0.08),
+            ];
+            painter.add(Shape::closed_line(pencil.to_vec(), stroke));
+            painter.line_segment([at(-0.08, -0.04), at(0.04, 0.08)], stroke);
+            let drawn = [tip, at(-0.36, 0.14), at(-0.36, 0.36), at(0.34, 0.36)];
+            painter.add(Shape::line(drawn.to_vec(), stroke));
+        }
         Tool::Measure => {
             // A ruler from corner to corner, with marks along one side.
             let (along, across) = (Vec2::new(0.72, -0.7) * s, Vec2::new(0.7, 0.72) * s);

@@ -655,6 +655,9 @@ impl DesignTab {
 
     /// Deletes the selected bodies that are not locked.
     pub(in crate::app) fn delete_selected(&mut self) {
+        if self.tool == Tool::Sketch {
+            return self.delete_curves();
+        }
         self.settle();
         let selection = self.selection.clone();
         self.change(|d| d.bodies.retain(|b| b.locked || !selection.contains(b.id)));

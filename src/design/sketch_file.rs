@@ -1,0 +1,179 @@
+//! How a sketch is written in a project file.
+
+use super::file::{list, number, text, vec3_from};
+use super::sketch::{Curve, Form, Rule, Sketch, Vec2};
+use super::workplane::Workplane;
+use serde_json::{json, Value};
+
+pub fn to_json(sketch: &Sketch) -> Value {
+    let plane = &sketch.plane;
+    let points = sketch.points.iter().map(|p| json!([p.x, p.y]));
+    json!({
+        "id": sketch.id.to_string(),
+        "name": sketch.name,
+        "plate": sketch.plate.to_string(),
+        "plane": {
+            "base": [plane.base.x, plane.base.y, plane.base.z],
+            "offset": plane.offset,
+            "rotation": [plane.rotation.x, plane.rotation.y, plane.rotation.z],
+        },
+        "points": points.collect::<Vec<_>>(),
+        "curves": sketch.curves.iter().map(curve_json).collect::<Vec<_>>(),
+        "rules": sketch.rules.iter().map(rule_json).collect::<Vec<_>>(),
+    })
+}
+
+fn curve_json(curve: &Curve) -> Value {
+    let mut v = match &curve.form {
+        Form::Line { .. } => json!({ "kind": "line" }),
+        Form::Arc { .. } => json!({ "kind": "arc" }),
+        Form::Circle { radius, .. } => json!({ "kind": "circle", "radius": radius }),
+        Form::Spline { .. } => json!({ "kind": "spline" }),
+    };
+    v["points"] = json!(curve.form.points());
+    if curve.guide {
+        v["guide"] = true.into();
+    }
+    v
+}
+
+fn rule_json(rule: &Rule) -> Value {
+    match rule {
+        Rule::Size { curve, mm } => json!({ "kind": "size", "of": [curve], "mm": mm }),
+        Rule::Angle {
+            line,
+            from,
+            degrees,
+        } => {
+            let of: Vec<usize> = std::iter::once(*line).chain(*from).collect();
+            json!({ "kind": "angle", "of": of, "degrees": degrees })
+        }
+        Rule::Together { points } => json!({ "kind": "together", "of": points }),
+        Rule::Equal { curves } => json!({ "kind": "equal", "of": curves }),
+    }
+}
+
+pub fn from_json(v: &Value) -> Result<Sketch, String> {
+    let plane = v.get("plane").ok_or("A sketch in it has no plane.")?;
+    let mut sketch = Sketch {
+        id: text(v, "id")?.parse()?,
+        name: text(v, "name")?.into(),
+        plate: text(v, "plate")?.parse()?,
+        plane: Workplane {
+            base: vec3_from(plane, "base", 0.0),
+            offset: number(plane, "offset"),
+            rotation: vec3_from(plane, "rotation", 0.0),
+        },
+        points: list(v, "points")
+            .map(|p| {
+                let at = |i: usize| p.get(i).and_then(Value::as_f64).unwrap_or_default();
+                Vec2::new(at(0), at(1))
+            })
+            .collect(),
+        curves: list(v, "curves")
+            .map(curve_from)
+            .collect::<Result<_, String>>()?,
+        rules: list(v, "rules")
+            .map(rule_from)
+            .collect::<Result<_, String>>()?,
+    };
+    sketch.clamp();
+    Ok(sketch)
+}
+
+/// The numbers of points or curves in a list.
+fn numbers(v: &Value, key: &str) -> Vec<usize> {
+    list(v, key)
+        .filter_map(|n| usize::try_from(n.as_u64()?).ok())
+        .collect()
+}
+
+fn curve_from(v: &Value) -> Result<Curve, String> {
+    let points = numbers(v, "points");
+    let form = match (text(v, "kind")?, points.as_slice()) {
+        ("line", &[from, to]) => Form::Line { from, to },
+        ("arc", &[middle, from, to]) => Form::Arc { middle, from, to },
+        ("circle", &[middle]) => Form::Circle {
+            middle,
+            radius: v.get("radius").and_then(Value::as_f64).unwrap_or(1.0),
+        },
+        ("spline", _) => Form::Spline { through: points },
+        (kind, _) => return Err(format!("A sketch in it has an unknown curve, \"{kind}\".")),
+    };
+    let guide = v.get("guide").and_then(Value::as_bool).unwrap_or(false);
+    Ok(Curve { form, guide })
+}
+
+fn rule_from(v: &Value) -> Result<Rule, String> {
+    let of = numbers(v, "of");
+    let value = |key: &str| v.get(key).and_then(Value::as_f64).unwrap_or_default();
+    Ok(match (text(v, "kind")?, of.as_slice()) {
+        ("size", &[curve]) => Rule::Size {
+            curve,
+            mm: value("mm"),
+        },
+        ("angle", &[line, ref from @ ..]) => Rule::Angle {
+            line,
+            from: from.first().copied(),
+            degrees: value("degrees"),
+        },
+        ("together", &[a, b]) => Rule::Together { points: [a, b] },
+        ("equal", &[a, b]) => Rule::Equal { curves: [a, b] },
+        (kind, _) => return Err(format!("A sketch in it has an unknown rule, \"{kind}\".")),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::workplane::BasePlane;
+    use super::super::{file, Design};
+    use super::*;
+
+    #[test]
+    fn test_a_sketch_comes_back_exactly_as_it_was() {
+        let mut design = Design {
+            workplane: Some(BasePlane::Side.into()),
+            ..Design::default()
+        };
+        let mut sketch = design.blank_sketch();
+        let lines = sketch.add_rectangle(Vec2::new(0.1, 0.2), Vec2::new(10.0 / 3.0, 7.0));
+        let [middle, from, to] =
+            [(0.0, 0.0), (5.0, 0.0), (0.0, 5.0)].map(|(x, y)| sketch.point(Vec2::new(x, y)));
+        let arc = sketch.add(Form::Arc { middle, from, to });
+        let radius = 2.0 / 7.0;
+        let circle = sketch.add(Form::Circle { middle, radius });
+        let through = vec![from, to, middle];
+        sketch.add(Form::Spline { through });
+        sketch.curves[lines[0]].guide = true;
+        sketch.rules = vec![
+            Rule::Size {
+                curve: arc,
+                mm: 5.0,
+            },
+            Rule::Angle {
+                line: lines[0],
+                from: None,
+                degrees: 0.1,
+            },
+            Rule::Angle {
+                line: lines[1],
+                from: Some(lines[2]),
+                degrees: 90.0,
+            },
+            Rule::Together {
+                points: [middle, to],
+            },
+            Rule::Equal {
+                curves: [arc, circle],
+            },
+        ];
+        design.put_sketch(sketch);
+        let text = file::to_json(&design).to_string();
+        let mut v = serde_json::from_str(&text).expect("valid JSON");
+        let back = file::from_json(&v).expect("a design");
+        assert_eq!(back.sketches, design.sketches);
+        assert_ne!(back.blank_sketch().id, design.sketches[0].id);
+        v["sketches"][0]["curves"][0]["kind"] = "knot".into();
+        assert!(file::from_json(&v).is_err_and(|e| e.contains("knot")));
+    }
+}

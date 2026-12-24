@@ -454,7 +454,7 @@ DesignDoc {
                                    // hole, visible, locked, pivot, bundle,
                                    // features
   bundles: Vec<Bundle>,            // id, name
-  sketches: Vec<Sketch>,           // id, workplane, curves, constraints
+  sketches: Vec<Sketch>,           // id, name, plate, plane, points, curves, rules
   workplane: Option<Workplane>,    // base, offset, rotation; none = the plate
   marks: Vec<Mark>,                // reference points and guide lines
   notes: Vec<Note>,
@@ -482,6 +482,9 @@ DesignDoc {
 - A body's `features` (`Fillet`, `Chamfer`, `Shell`, ...) are worked into its shape in
   order, and stay adjustable. Each names its edges or faces by a point on them, kept as a
   share of the body's size, so they are found again when the body is sized.
+- A sketch keeps the plane it was drawn on. Its curves name points of the sketch, so
+  curves that share a point are joined there. Rectangles and polygons are lines. Its
+  rules (sizes, angles, equal, together) are kept but not yet followed (M4.5).
 - Imported meshes are stored once in a design-level mesh table keyed by id.
 - Derived meshes are cached per body against a revision counter; they are not
   part of the document that is saved, except imported mesh assets.
@@ -515,7 +518,16 @@ Written inside the existing `.gcodecraft` JSON object (see `src/project.rs`):
       { "id": "b7", "name": "Solid", "plate": "p0", "kind": "mesh",
         "mesh": "m1", ... }
     ],
-    "sketches": [],
+    "sketches": [
+      {
+        "id": "s9", "name": "Sketch 1", "plate": "p0",
+        "plane": { "base": [0.0, 0.0, 0.0], "offset": 0.0, "rotation": [0.0, 0.0, 0.0] },
+        "points": [[0.0, 0.0], [20.0, 0.0]],
+        "curves": [ { "kind": "line", "points": [0, 1] },
+                    { "kind": "circle", "points": [0], "radius": 5.0 } ],
+        "rules": [ { "kind": "size", "of": [0], "mm": 20.0 } ]
+      }
+    ],
     "workplane": { "base": [0.0, -10.0, 5.0], "offset": 0.0, "rotation": [90.0, 0.0, 0.0] },
     "guides": [],
     "notes": [],
@@ -528,8 +540,8 @@ Written inside the existing `.gcodecraft` JSON object (see `src/project.rs`):
 - A project with no design omits `design` and keeps the version written today
   (`ONE_PLATE_VERSION` = 1 for one plate, `VERSION` = 2 for several plates) and
   the current JSON shape byte-for-byte.
-- `sketches` and `notes` are written from the milestone that adds them,
-  `guides` (the marks) when there are any, and `workplane` when it is not on the plate.
+- `notes` are written from the milestone that adds them,
+  `sketches` and `guides` (the marks) when there are any, and `workplane` when it is not on the plate.
 - A design that can't be read is reported, kept in the project and saved again as
   it was, until the user starts a new design. A group's shape is worked out again
   on opening.
@@ -563,7 +575,9 @@ Written inside the existing `.gcodecraft` JSON object (see `src/project.rs`):
 | `src/design/exact.rs` | Exact shapes for features (OpenCASCADE) |
 | `src/design/kernel.rs` | Geometry kernel trait and the selected implementation adapter |
 | `src/design/scene.rs` | Evaluation job (thread + mpsc + progress), derived mesh cache, bounds/volume |
-| `src/design/sketch.rs` | Sketch data, constraint solver, profile extraction |
+| `src/design/sketch.rs` | Sketch data and finding its closed outlines |
+| `src/design/sketch_file.rs` | Sketches in the project file |
+| `src/design/drawing.rs` | What each click in a sketch adds, snapping, typed sizes, trimming |
 | `src/design/workplane.rs` | Workplanes: face or base-plane placement, offset, shape alignment (UI-free) |
 | `src/design/snap.rs` | Grid, body-edge, centre, guide snapping and hit maths |
 | `src/design/tools.rs` | Design tools: handle sets, drag maths, edge/face picking |

@@ -87,6 +87,19 @@ impl Camera {
         self.target = self.target + right * (-delta.x * scale) + up * (delta.y * scale);
     }
 
+    /// Turns to look straight at a surface that faces `normal`, with `middle` in the centre.
+    pub fn look_at(&mut self, middle: Vec3, normal: Vec3) {
+        let level = normal.x.hypot(normal.y);
+        if level > 1e-3 {
+            self.yaw = normal.x.atan2(-normal.y).to_degrees();
+        } else {
+            self.yaw = 0.0;
+        }
+        // Not quite straight up or down, where there is no telling which way is up.
+        self.pitch = normal.z.atan2(level).to_degrees().clamp(-89.0, 89.0);
+        self.target = middle;
+    }
+
     pub fn zoom(&mut self, scroll: f32) {
         self.distance = (self.distance * (-scroll * 0.0015).exp()).clamp(40.0, 2000.0);
     }

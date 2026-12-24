@@ -1665,7 +1665,8 @@ impl GcodeCraftApp {
             gizmo::Tool::Workplane
             | gizmo::Tool::Align
             | gizmo::Tool::Measure
-            | gizmo::Tool::Edges => "",
+            | gizmo::Tool::Edges
+            | gizmo::Tool::Sketch => "",
         };
         if let Some(t) = tool_strip(ui, at, &gizmo::Tool::PREPARE, self.tool, hint) {
             self.tool = t;
@@ -2167,6 +2168,10 @@ impl GcodeCraftApp {
         match self.mode {
             Mode::Prepare if del => self.delete_selected(),
             Mode::Design => {
+                let events = ctx.input(|i| i.events.clone());
+                if let Some(why) = self.design.type_in_sketch(&events) {
+                    self.status = why;
+                }
                 let (duplicate, hole, group, ungroup) = ctx.input(|i| {
                     let ctrl = i.modifiers.command;
                     (
@@ -2208,6 +2213,7 @@ impl GcodeCraftApp {
                 (egui::Key::A, gizmo::Tool::Align),
                 (egui::Key::T, gizmo::Tool::Measure),
                 (egui::Key::E, gizmo::Tool::Edges),
+                (egui::Key::K, gizmo::Tool::Sketch),
             ]
             .into_iter()
             .find(|(k, _)| i.key_pressed(*k))

@@ -9,6 +9,7 @@ pub mod array;
 pub mod body;
 pub mod bundle;
 pub mod cut;
+pub mod drawing;
 pub mod exact;
 pub mod feature;
 pub mod file;
@@ -24,6 +25,8 @@ pub mod place;
 pub mod primitive;
 pub mod scene;
 pub mod shape_icon;
+pub mod sketch;
+mod sketch_file;
 pub mod snap;
 pub mod steps;
 pub mod tools;
@@ -34,10 +37,11 @@ use crate::geometry::Vec3;
 use body::{Body, BodyKind};
 use bundle::Bundle;
 use marks::{Mark, MarkKind};
+use sketch::Sketch;
 use std::collections::HashSet;
 use std::fmt;
 use std::sync::atomic::{AtomicU64, Ordering};
-use workplane::Workplane;
+use workplane::{BasePlane, Workplane};
 
 /// The most bodies a design may hold, counting those in groups.
 pub const MAX_BODIES: usize = 2000;
@@ -77,6 +81,7 @@ macro_rules! id_type {
 id_type!(PlateId, "p", "Names one design plate.");
 id_type!(BodyId, "b", "Names one body.");
 id_type!(BundleId, "u", "Names one bundle.");
+id_type!(SketchId, "s", "Names one sketch.");
 id_type!(MarkId, "g", "Names one reference point or guide line.");
 
 /// A design plate: bodies belong to the plate they stand on.
@@ -148,6 +153,7 @@ pub struct Design {
     pub workplane: Option<Workplane>,
     /// Reference points and guide lines.
     pub marks: Vec<Mark>,
+    pub sketches: Vec<Sketch>,
     /// The number for the next id. It only goes up, so a deleted item's id never comes
     /// back as something else.
     next_id: u32,
@@ -168,6 +174,7 @@ impl Default for Design {
             bundles: Vec::new(),
             workplane: None,
             marks: Vec::new(),
+            sketches: Vec::new(),
             next_id: 2,
         }
     }
@@ -206,6 +213,26 @@ impl Design {
         id
     }
 
+    /// An empty sketch on the workplane, or on the plate when there is none. It is not in the
+    /// design until it is put there.
+    pub fn blank_sketch(&self) -> Sketch {
+        let plane = self.workplane.unwrap_or(BasePlane::Plate.into());
+        let mut sketch = Sketch::new(SketchId(self.next_id), self.active_plate, plane);
+        sketch.name = format!("Sketch {}", self.sketches.len() + 1);
+        sketch
+    }
+
+    /// Puts a sketch in the design, in place of how it was before.
+    pub fn put_sketch(&mut self, sketch: Sketch) {
+        match self.sketches.iter_mut().find(|s| s.id == sketch.id) {
+            Some(was) => *was = sketch,
+            None => {
+                self.next_id = self.next_id.max(sketch.id.0.saturating_add(1));
+                self.sketches.push(sketch);
+            }
+        }
+    }
+
     /// Adds a reference point or guide line on the active plate.
     pub fn add_mark(&mut self, kind: MarkKind) {
         let id = MarkId(self.take_id());
@@ -218,7 +245,10 @@ impl Design {
 
     /// Whether there is nothing in it to save.
     pub fn is_empty(&self) -> bool {
-        self.bodies.is_empty() && self.marks.is_empty() && self.workplane.is_none()
+        self.bodies.is_empty()
+            && self.marks.is_empty()
+            && self.sketches.is_empty()
+            && self.workplane.is_none()
     }
 
     /// The body with this id, unless it is in a group.
@@ -245,9 +275,13 @@ impl Design {
         unique(bodies.iter().map(|(b, _)| b.id))?;
         let bundles = unique(self.bundles.iter().map(|b| b.id))?;
         unique(self.marks.iter().map(|m| m.id))?;
+        unique(self.sketches.iter().map(|s| s.id))?;
         require(&plates, self.active_plate, || "The design".into())?;
         for mark in &self.marks {
             require(&plates, mark.plate, || format!("Guide {}", mark.id))?;
+        }
+        for sketch in &self.sketches {
+            require(&plates, sketch.plate, || format!("Sketch {}", sketch.id))?;
         }
         for (b, depth) in bodies {
             require(&plates, b.plate, || format!("Body {}", b.id))?;
@@ -344,6 +378,7 @@ impl DesignDoc {
         design.tidy_bundles();
         design.workplane.iter_mut().for_each(Workplane::clamp);
         design.marks.iter_mut().for_each(|m| m.kind.clamp());
+        design.sketches.iter_mut().for_each(Sketch::clamp);
         design.validate()?;
         self.design = design;
         self.revision = next_revision();

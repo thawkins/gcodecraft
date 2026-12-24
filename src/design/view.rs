@@ -4,6 +4,7 @@ use super::body::Body;
 use super::marks::MarkKind;
 use super::measure::Measurement;
 use super::scene::{Evaluated, Scene};
+use super::sketch::Sketch;
 use super::snap::Guide;
 use super::workplane::Workplane;
 use super::{BodyId, DesignDoc, Selection};
@@ -343,6 +344,60 @@ pub fn draw_edge(painter: &egui::Painter, cam: &Camera, rect: Rect, edge: &[Vec3
     let color = pick_color(picked);
     let view = View::new(cam, rect);
     draw_line(painter, &view, edge, false, Stroke::new(4.0, color));
+}
+
+/// How much of a sketch to show.
+#[derive(Clone, Copy, Debug)]
+pub enum SketchLook<'a> {
+    /// Its lines only, faintly.
+    Closed,
+    /// Its lines and points, and which of its curves are picked.
+    Open { picked: &'a [usize] },
+}
+
+/// Draws a sketch on its sheet; guides are dashed.
+pub fn draw_sketch(
+    painter: &egui::Painter,
+    cam: &Camera,
+    rect: Rect,
+    sketch: &Sketch,
+    look: SketchLook,
+) {
+    /// How far off the true curve it is drawn, in mm.
+    const WITHIN: f64 = 0.02;
+    let view = View::new(cam, rect);
+    for (i, curve) in sketch.curves.iter().enumerate() {
+        let (width, color) = match look {
+            SketchLook::Closed => (1.5, theme::TEXT_DIM),
+            SketchLook::Open { picked } if picked.contains(&i) => (3.5, pick_color(true)),
+            SketchLook::Open { .. } => (2.0, pick_color(false)),
+        };
+        let line = sketch.flattened(i, WITHIN);
+        let line: Vec<Vec3> = line.into_iter().map(|p| sketch.placed(p)).collect();
+        draw_line(
+            painter,
+            &view,
+            &line,
+            curve.guide,
+            Stroke::new(width, color),
+        );
+    }
+    if let SketchLook::Open { .. } = look {
+        for p in &sketch.points {
+            if let Some((at, _)) = view.project(sketch.placed(*p)) {
+                painter.circle(at, 3.0, theme::BG, Stroke::new(1.5, Color32::WHITE));
+            }
+        }
+    }
+}
+
+/// Writes something beside the mouse.
+pub fn draw_note(painter: &egui::Painter, mouse: Pos2, note: &str) {
+    let font = egui::FontId::proportional(14.0);
+    let text = painter.layout_no_wrap(note.into(), font, Color32::WHITE);
+    let place = Rect::from_min_size(mouse + vec2(16.0, 14.0), text.size());
+    painter.rect_filled(place.expand(4.0), 3.0, theme::BG);
+    painter.galley(place.min, text, Color32::WHITE);
 }
 
 /// Draws a line in space, dashed or not.

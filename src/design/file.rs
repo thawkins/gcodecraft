@@ -11,6 +11,7 @@ use super::feature::Feature;
 use super::group::{Group, GroupOp, Surface};
 use super::marks::{Mark, MarkKind};
 use super::primitive::Primitive;
+use super::sketch_file;
 use super::workplane::Workplane;
 use super::{Design, Plate};
 use crate::codec::{base64, base64_decode};
@@ -62,6 +63,9 @@ pub fn to_json(design: &Design) -> Value {
             .map(|b| json!({ "id": b.id.to_string(), "name": b.name }))
             .collect();
     }
+    if !design.sketches.is_empty() {
+        v["sketches"] = design.sketches.iter().map(sketch_file::to_json).collect();
+    }
     if !design.marks.is_empty() {
         v["guides"] = design.marks.iter().map(mark_json).collect();
     }
@@ -109,7 +113,7 @@ fn mark_from(v: &Value) -> Result<Mark, String> {
 }
 
 /// A number, or 0 when it is missing.
-fn number(v: &Value, key: &str) -> f32 {
+pub(super) fn number(v: &Value, key: &str) -> f32 {
     v.get(key).and_then(Value::as_f64).unwrap_or(0.0) as f32
 }
 
@@ -343,6 +347,9 @@ pub fn from_json(v: &Value) -> Result<Design, String> {
     design.marks = list(v, "guides")
         .map(mark_from)
         .collect::<Result<_, String>>()?;
+    design.sketches = list(v, "sketches")
+        .map(sketch_file::from_json)
+        .collect::<Result<_, String>>()?;
     design.validate().map_err(|e| e.to_string())?;
     let mut last = design.plates.iter().map(|p| p.id.0).max().unwrap_or(0);
     for body in &design.bodies {
@@ -350,20 +357,24 @@ pub fn from_json(v: &Value) -> Result<Design, String> {
     }
     last = design.marks.iter().fold(last, |last, m| last.max(m.id.0));
     last = design.bundles.iter().fold(last, |last, b| last.max(b.id.0));
+    last = design
+        .sketches
+        .iter()
+        .fold(last, |last, s| last.max(s.id.0));
     design.next_id = last.saturating_add(1);
     Ok(design)
 }
 
-fn list<'a>(v: &'a Value, key: &str) -> impl Iterator<Item = &'a Value> {
+pub(super) fn list<'a>(v: &'a Value, key: &str) -> impl Iterator<Item = &'a Value> {
     v.get(key).and_then(Value::as_array).into_iter().flatten()
 }
 
-fn text<'a>(v: &'a Value, key: &str) -> Result<&'a str, String> {
+pub(super) fn text<'a>(v: &'a Value, key: &str) -> Result<&'a str, String> {
     let found = v.get(key).and_then(Value::as_str);
     found.ok_or_else(|| format!("Something in it has no \"{key}\"."))
 }
 
-fn vec3_from(v: &Value, key: &str, default: f32) -> Vec3 {
+pub(super) fn vec3_from(v: &Value, key: &str, default: f32) -> Vec3 {
     v.get(key)
         .map_or(Vec3::new(default, default, default), |a| {
             vec3_or(a, default)

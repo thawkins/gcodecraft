@@ -9,6 +9,7 @@ mod marks;
 mod measuring;
 mod pivot;
 mod properties;
+mod sketching;
 mod tree;
 
 use super::*;
@@ -88,6 +89,7 @@ pub(super) struct DesignTab {
     measuring: measuring::Measuring,
     edges: edges::Edges,
     cutting: cutting::Cutting,
+    sketching: sketching::Sketching,
     /// Where the right-click menu was opened.
     clicked: Option<marks::Clicked>,
     /// The gap the Align tool leaves, in mm, and whether it brings the middles together.
@@ -123,6 +125,7 @@ impl Default for DesignTab {
             measuring: Default::default(),
             edges: Default::default(),
             cutting: Default::default(),
+            sketching: Default::default(),
             clicked: None,
             align_gap: 0.0,
             align_centred: true,
@@ -227,6 +230,7 @@ impl DesignTab {
         self.drag.is_none()
             && self.mark_drag.is_none()
             && !self.pivot_drag
+            && !self.sketching.is_dragging()
             && (self.before.is_some() || self.history.can_undo())
     }
 
@@ -234,6 +238,7 @@ impl DesignTab {
         self.drag.is_none()
             && self.mark_drag.is_none()
             && !self.pivot_drag
+            && !self.sketching.is_dragging()
             && self.history.can_redo()
     }
 
@@ -255,6 +260,7 @@ impl DesignTab {
             self.tool = tool;
             self.first_face = None;
             self.measuring.start_over();
+            self.sketching.let_go();
         }
     }
 
@@ -355,6 +361,11 @@ impl DesignTab {
     /// Whether the mouse selects and drags whole shapes with this tool.
     fn picks_shapes(&self) -> bool {
         matches!(self.tool, Tool::Move | Tool::Scale | Tool::Rotate)
+    }
+
+    /// Whether the box around the selection is shown with this tool.
+    fn shows_handles(&self) -> bool {
+        !matches!(self.tool, Tool::Edges | Tool::Sketch)
     }
 
     /// Whether a click with this tool is on a face rather than on a whole shape.
@@ -503,6 +514,7 @@ impl DesignTab {
     fn restore(&mut self, doc: DesignDoc) {
         self.selection.keep_existing(doc.design());
         self.doc = doc;
+        self.sketching.let_go();
     }
 
     /// The Shapes card: a button for each shape. Gives the one that was clicked.
@@ -596,6 +608,10 @@ impl GcodeCraftApp {
             }
             if self.design.tool == Tool::Edges {
                 card(ui, "Edges and faces", |ui| self.design.edges_card(ui));
+            }
+            if self.design.shows_sketches() {
+                let cam = &mut self.camera;
+                card(ui, "Sketch", |ui| self.design.sketch_card(ui, cam));
             }
             card(ui, "Properties", |ui| self.design.properties(ui, bed));
             card(ui, "Shapes", |ui| {
@@ -832,6 +848,9 @@ impl GcodeCraftApp {
         if response.drag_started_by(egui::PointerButton::Primary) {
             // Where the button went down: the mouse has moved a little since.
             let at = ui.input(|i| i.pointer.press_origin());
+            if let Some(at) = at {
+                tab.begin_point_drag(cam, rect, at);
+            }
             if let Some(at) = at.filter(|_| tab.picks_shapes()) {
                 if !tab.begin_pivot_drag(cam, rect, at) && !tab.begin_mark_drag(cam, rect, at) {
                     tab.begin_drag(cam, rect, at, keys.alt);
@@ -855,6 +874,13 @@ impl GcodeCraftApp {
             if !response.dragged() {
                 tab.pivot_drag = false;
                 tab.settle();
+            }
+        } else if tab.sketching.is_dragging() {
+            if let Some(at) = pointer {
+                tab.drag_point_to(cam, rect, at, keys);
+            }
+            if !response.dragged() {
+                tab.end_point_drag();
             }
         } else if tab.mark_drag.is_some() {
             if let Some(at) = pointer {
@@ -926,10 +952,18 @@ impl GcodeCraftApp {
         if tab.edges_in_view(&painter, cam, rect, free, response.clicked()) {
             ui.ctx().request_repaint();
         }
+        let click = match (response.clicked(), response.double_clicked()) {
+            (_, true) => sketching::Click::Double,
+            (true, false) => sketching::Click::Single,
+            (false, false) => sketching::Click::None,
+        };
+        if let Some(why) = tab.sketch_in_view(&painter, cam, rect, free, click, keys) {
+            self.status = why;
+        }
         if handle.is_some() || tab.drag.is_some() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
         }
-        if let Some(held) = tab.handled().filter(|_| tab.tool != Tool::Edges) {
+        if let Some(held) = tab.handled().filter(|_| tab.shows_handles()) {
             let active = tab.drag.as_ref().and_then(|d| match d.drag.grip {
                 Grip::Handle(handle, _) => Some(handle),
                 Grip::Body { .. } => None,
@@ -960,10 +994,10 @@ impl GcodeCraftApp {
             self.design_buttons(ui);
         });
         view_hint(ui, rect, buttons.left() - 16.0, HINT);
-        let strip = egui::pos2(
-            rect.left() + 10.0,
-            rect.center().y - TOOL_STRIP_ABOVE_CENTRE,
-        );
+        // As high above the middle of the view as below it.
+        const ROOM_FOR_ONE: f32 = 50.0;
+        let above = tools::TOOLS.len() as f32 * ROOM_FOR_ONE / 2.0;
+        let strip = egui::pos2(rect.left() + 10.0, rect.center().y - above);
         let hint = |t| match t {
             Tool::Move => {
                 "Drag an arrow, or the shape itself, to move it; Alt leaves out the snapping"
@@ -985,6 +1019,7 @@ impl GcodeCraftApp {
             Tool::Edges => {
                 "Click edges and faces of the selected shape to round, bevel or hollow it"
             }
+            Tool::Sketch => "Draw lines and curves on the plate or the workplane",
         };
         if let Some(tool) = tool_strip(ui, strip, &tools::TOOLS, self.design.tool, hint) {
             self.design.pick_tool(tool);
