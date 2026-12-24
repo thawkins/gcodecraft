@@ -9,6 +9,7 @@
 pub mod body;
 pub mod kernel;
 pub mod primitive;
+pub mod scene;
 
 use body::Body;
 use std::collections::{HashMap, HashSet};

@@ -1,6 +1,8 @@
 //! The basic shapes a body can be: their measurements, and the ranges those are kept in.
 
 use crate::geometry::Vec3;
+use crate::model::Mesh;
+use std::f32::consts::{PI, TAU};
 
 /// The smallest size of a shape, in mm.
 pub const MIN_SIZE_MM: f32 = 0.01;
@@ -8,6 +10,8 @@ pub const MIN_SIZE_MM: f32 = 0.01;
 pub const MAX_SIZE_MM: f32 = 100_000.0;
 /// The fewest and most flat sides a round or many-sided shape can have.
 const SIDES: (u32, u32) = (3, 256);
+/// The flat sides standing in for a circle on shapes without a side count of their own.
+const ROUND_SIDES: u32 = 64;
 
 /// A basic shape with its measurements in mm.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -198,6 +202,130 @@ impl Primitive {
             Self::Tube { outer, height, .. } => round(outer, height),
             Self::Torus { outer, tube } => round(outer, 2.0 * tube),
         }
+    }
+}
+
+impl Primitive {
+    /// The shape's closed surface, with the middle of its height at the origin.
+    pub fn mesh(self) -> Mesh {
+        // From the middle of the underside, out and up, to the middle of the top.
+        let solid = |bottom: f32, top: f32, height: f32, sides: u32| {
+            let h = height / 2.0;
+            spin(&[(0.0, -h), (bottom, -h), (top, h), (0.0, h)], sides)
+        };
+        match self {
+            Self::Box { x, y, z } => moved(Mesh::cube(Vec3::new(x, y, z)), -z / 2.0),
+            Self::Cylinder {
+                radius,
+                height,
+                sides,
+            }
+            | Self::Prism {
+                radius,
+                sides,
+                height,
+            } => solid(radius, radius, height, sides),
+            Self::Cone {
+                bottom,
+                top,
+                height,
+            } => solid(bottom, top, height, ROUND_SIDES),
+            Self::Pyramid {
+                radius,
+                sides,
+                height,
+            } => solid(radius, 0.0, height, sides),
+            Self::Sphere { radius } => {
+                let steps = ROUND_SIDES / 2;
+                let outline: Vec<(f32, f32)> = (0..=steps)
+                    .map(|i| {
+                        let up = PI * i as f32 / steps as f32;
+                        // Exactly on the axis at both ends, so the ball closes.
+                        let r = if i == 0 || i == steps { 0.0 } else { up.sin() };
+                        (radius * r, -radius * up.cos())
+                    })
+                    .collect();
+                spin(&outline, ROUND_SIDES)
+            }
+            Self::Tube {
+                outer,
+                inner,
+                height,
+            } => {
+                let h = height / 2.0;
+                let outline = [
+                    (inner, -h),
+                    (outer, -h),
+                    (outer, h),
+                    (inner, h),
+                    (inner, -h),
+                ];
+                spin(&outline, ROUND_SIDES)
+            }
+            Self::Torus { outer, tube } => {
+                let outline: Vec<(f32, f32)> = (0..=ROUND_SIDES)
+                    .map(|i| {
+                        let a = TAU * (i % ROUND_SIDES) as f32 / ROUND_SIDES as f32;
+                        (outer - tube + tube * a.cos(), tube * a.sin())
+                    })
+                    .collect();
+                spin(&outline, ROUND_SIDES)
+            }
+            Self::Wedge { x, y, z } => wedge(x / 2.0, y / 2.0, z / 2.0),
+        }
+    }
+}
+
+/// The mesh moved up by `z`.
+fn moved(mut mesh: Mesh, z: f32) -> Mesh {
+    for v in mesh.triangles.iter_mut().flatten() {
+        v.z += z;
+    }
+    mesh
+}
+
+/// The surface made by spinning an outline of (radius, height) points about the upright
+/// axis in `sides` flat steps. The outline runs so that the outside is on its right, and
+/// either starts and ends on the axis or ends where it began.
+fn spin(outline: &[(f32, f32)], sides: u32) -> Mesh {
+    let turns: Vec<(f32, f32)> = (0..sides)
+        .map(|i| (TAU * i as f32 / sides as f32).sin_cos())
+        .collect();
+    let mut triangles = Vec::new();
+    for step in outline.windows(2) {
+        let (low, high) = (step[0], step[1]);
+        for (i, a) in turns.iter().enumerate() {
+            let b = &turns[(i + 1) % turns.len()];
+            let at = |(r, z): (f32, f32), turn: &(f32, f32)| Vec3::new(r * turn.1, r * turn.0, z);
+            // A point on the axis is the same all round: that triangle has no area.
+            if low.0 > 0.0 {
+                triangles.push([at(low, a), at(low, b), at(high, b)]);
+            }
+            if high.0 > 0.0 {
+                triangles.push([at(low, a), at(high, b), at(high, a)]);
+            }
+        }
+    }
+    Mesh { triangles }
+}
+
+/// A ramp reaching `x`, `y` and `z` each way from the origin, highest at the back.
+fn wedge(x: f32, y: f32, z: f32) -> Mesh {
+    let p = |sx: f32, sy: f32, sz: f32| Vec3::new(sx * x, sy * y, sz * z);
+    let (front_l, front_r) = (p(-1.0, -1.0, -1.0), p(1.0, -1.0, -1.0));
+    let (back_l, back_r) = (p(-1.0, 1.0, -1.0), p(1.0, 1.0, -1.0));
+    let (top_l, top_r) = (p(-1.0, 1.0, 1.0), p(1.0, 1.0, 1.0));
+    Mesh {
+        triangles: vec![
+            [front_l, back_l, back_r],
+            [front_l, back_r, front_r],
+            [back_l, top_l, top_r],
+            [back_l, top_r, back_r],
+            [front_l, front_r, top_r],
+            [front_l, top_r, top_l],
+            [front_l, top_l, back_l],
+            [front_r, back_r, top_r],
+        ],
     }
 }
 

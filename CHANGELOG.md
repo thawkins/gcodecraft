@@ -16,7 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   built in it yet. `--design` opens the program on it. The program still starts on
   Prepare.
 - The Design tab's data model (plates, bodies, groups and basic shapes) with its checks
-  and limits. Nothing in the program uses it yet.
+  and limits, and the background work that turns its shapes into meshes. Nothing in the
+  program uses them yet.
 
 ### Fixed
 
