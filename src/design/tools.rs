@@ -117,7 +117,7 @@ impl Drag {
             }
             Handle::ScaleCorner(_) if !keys.command && !keys.shift => {
                 let (center, _) = cam.project(frame.center, rect)?;
-                resize_evenly(&mut body, gizmo::scale_ratio(center, self.from, at));
+                body.resize(frame.size * gizmo::scale_ratio(center, self.from, at));
             }
             Handle::ScaleCorner(_) => {
                 let side = handle.direction();
@@ -137,7 +137,7 @@ impl Drag {
                 let grown = along(frame.point(side), side.turned(frame.rotation))?;
                 let length = frame.size.dot(side).abs();
                 if keys.command {
-                    resize_evenly(&mut body, (length + grown) / length);
+                    body.resize(frame.size * ((length + grown) / length));
                 } else {
                     let by = Vec3::new(side.x.abs(), side.y.abs(), side.z.abs()) * grown;
                     resize(&mut body, frame.size + by, side);
@@ -167,21 +167,6 @@ fn resize(body: &mut Body, size: Vec3, side: Vec3) {
     let grown = shape.size() - before;
     let shift = Vec3::new(grown.x * side.x, grown.y * side.y, grown.z * side.z) * 0.5;
     body.position = body.position + shift.turned(body.rotation);
-}
-
-/// Makes the body `ratio` times its size in every direction about its middle, then sets
-/// it back to the height its underside had, so that it stays on what it stands on.
-fn resize_evenly(body: &mut Body, ratio: f32) {
-    let BodyKind::Primitive(shape) = &mut body.kind;
-    let before = shape.mesh();
-    *shape = shape.with_size(shape.size() * ratio);
-    let lowest = |mesh: crate::model::Mesh| {
-        let heights = mesh.triangles.into_iter().flatten();
-        heights
-            .map(|v| v.turned(body.rotation).z)
-            .fold(f32::INFINITY, f32::min)
-    };
-    body.position.z += lowest(before) - lowest(shape.mesh());
 }
 
 #[cfg(test)]

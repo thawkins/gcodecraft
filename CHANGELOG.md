@@ -13,10 +13,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Chose the geometry kernel for the planned Design tab (`manifold-rust`) and added its
   test suite. Release downloads now carry its licence in a `licenses` folder.
 - A Design tab before Prepare, for building models from basic shapes. It is unfinished:
-  nine shapes can be added with one click, moved, sized, turned and copied with the
-  mouse, and every step can be undone, but a design can't be saved or printed yet. `--design` opens the program on it, and
-  `--design-fixture box` with a demo box in it, also for `--screenshot`. The program
-  still starts on Prepare.
+  nine shapes can be added with one click, and moved, sized, turned and copied with the
+  mouse or by typing exact numbers in the Properties card, which also has the name,
+  colour, hole, hide and lock settings. Every step can be undone, but holes don't cut
+  yet and a design can't be saved or printed yet. `--design` opens the program on it,
+  and `--design-fixture box` with a demo box in it, also for `--screenshot`. The
+  program still starts on Prepare.
 
 ### Fixed
 

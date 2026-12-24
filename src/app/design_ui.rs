@@ -3,26 +3,27 @@
 //!
 //! docs/DESIGN_TAB_PLAN.md lists what is still to come.
 
+mod properties;
+
 use super::*;
-use crate::design::body::Body;
+use crate::design::body::{Body, BodyKind};
 use crate::design::fixture::Build;
 use crate::design::primitive::Primitive;
 use crate::design::scene::Scene;
 use crate::design::shape_icon::ShapeIcon;
 use crate::design::tools::{self, Grip};
 use crate::design::view::{self, DesignView, ViewCache};
-use crate::design::{BodyId, DesignDoc, DesignError, Selection};
+use crate::design::{BodyId, Design, DesignDoc, DesignError, Selection};
 use crate::geometry::Bounds;
 use crate::gizmo::{Frame, Handle, Tool};
 use crate::history::History;
+use properties::MeasuredFrom;
 
 const HINT: &str = "Click a shape to select it · drag it or its handles to move (M), scale (S) or rotate (R) · Alt-drag to copy · drag empty space to turn the view · right-drag to pan · scroll to zoom";
 
 /// A body being moved, sized or turned with the mouse.
 struct BodyDrag {
     drag: tools::Drag,
-    /// The design as it was when the drag began, for undo.
-    before: DesignDoc,
     /// Where the mouse last was.
     at: egui::Pos2,
 }
@@ -35,6 +36,10 @@ pub(super) struct DesignTab {
     view_cache: ViewCache,
     /// The design as it was before each change.
     history: History<DesignDoc>,
+    /// The design as it was before the change going on now (a drag, a number being
+    /// typed), which becomes one undo step when it ends.
+    before: Option<DesignDoc>,
+    measured_from: MeasuredFrom,
     tool: Tool,
     drag: Option<BodyDrag>,
     /// The Shapes card's buttons.
@@ -49,6 +54,8 @@ impl Default for DesignTab {
             selection: Selection::default(),
             view_cache: ViewCache::default(),
             history: History::new(UNDO_STEPS),
+            before: None,
+            measured_from: MeasuredFrom::default(),
             tool: Tool::default(),
             drag: None,
             shapes: Primitive::DEFAULTS.map(|shape| (shape, ShapeIcon::of(shape))),
@@ -70,15 +77,37 @@ impl DesignTab {
     /// Adds a body of this shape at the middle of the plate and selects it, as one undo
     /// step.
     fn add_shape(&mut self, shape: Primitive) -> Result<(), DesignError> {
-        let before = self.doc.clone();
-        let id = self.doc.edit(|d| d.add_primitive(shape))?;
-        self.history.record(before);
+        self.settle();
+        let id = self.try_change(|d| d.add_primitive(shape))?;
+        self.settle();
         self.selection.set(Some(id));
         Ok(())
     }
 
+    /// Changes the design. Changes in a row are one undo step until `settle` is called.
+    fn try_change<T>(&mut self, change: impl FnOnce(&mut Design) -> T) -> Result<T, DesignError> {
+        let before = self.doc.clone();
+        let answer = self.doc.edit(change)?;
+        self.before.get_or_insert(before);
+        Ok(answer)
+    }
+
+    /// Changes the design, or leaves it as it was when the change breaks a rule.
+    fn change<T>(&mut self, change: impl FnOnce(&mut Design) -> T) -> Option<T> {
+        self.try_change(change).ok()
+    }
+
+    /// Ends the change going on, making it one undo step.
+    pub(super) fn settle(&mut self) {
+        if let Some(before) = self.before.take() {
+            if before.design() != self.doc.design() {
+                self.history.record(before);
+            }
+        }
+    }
+
     pub(super) fn can_undo(&self) -> bool {
-        self.drag.is_none() && self.history.can_undo()
+        self.drag.is_none() && (self.before.is_some() || self.history.can_undo())
     }
 
     pub(super) fn can_redo(&self) -> bool {
@@ -126,10 +155,10 @@ impl DesignTab {
         if self.doc.design().body(id).is_none_or(|b| b.locked) {
             return;
         }
-        let before = self.doc.clone();
+        self.settle();
         if copy && grip.moves() {
             // When the design is full, the body itself moves instead.
-            if let Ok(Some(new)) = self.doc.edit(|d| d.duplicate(id)) {
+            if let Some(Some(new)) = self.change(|d| d.duplicate(id)) {
                 id = new;
             }
         }
@@ -142,12 +171,12 @@ impl DesignTab {
             grip,
             from: at,
         };
-        self.drag = Some(BodyDrag { drag, before, at });
+        self.drag = Some(BodyDrag { drag, at });
     }
 
     /// Brings the dragged body to where the mouse is.
     fn drag_to(&mut self, cam: &Camera, rect: egui::Rect, keys: egui::Modifiers) {
-        let Some(BodyDrag { drag, at, .. }) = &self.drag else {
+        let Some(BodyDrag { drag, at }) = &self.drag else {
             return;
         };
         let Some(moved) = drag.to(cam, rect, *at, keys) else {
@@ -156,25 +185,22 @@ impl DesignTab {
         if self.doc.design().body(moved.id) == Some(&moved) {
             return;
         }
-        let edited = self.doc.edit(|d| {
+        self.change(|d| {
             if let Some(body) = d.body_mut(moved.id) {
                 *body = moved;
             }
         });
-        debug_assert!(edited.is_ok(), "moving a body breaks no rule: {edited:?}");
     }
 
     /// Ends the drag; whatever it changed is one undo step.
     fn end_drag(&mut self) {
-        if let Some(BodyDrag { before, .. }) = self.drag.take() {
-            if before.design() != self.doc.design() {
-                self.history.record(before);
-            }
-        }
+        self.drag = None;
+        self.settle();
     }
 
     /// Goes back one step.
     pub(super) fn undo(&mut self) {
+        self.settle();
         if let Some(back) = self.history.undo(self.doc.clone()) {
             self.restore(back);
         }
@@ -214,22 +240,42 @@ impl DesignTab {
         self.scene.progress().is_some()
     }
 
-    /// The objects' names, the selected ones highlighted, with any that failed marked.
-    fn object_list(&self, ui: &mut Ui) {
+    /// The objects' names, to click, with what sets each apart and any that failed marked.
+    fn object_list(&mut self, ui: &mut Ui) {
         let bodies = &self.doc.design().bodies;
         if bodies.is_empty() {
             dim(ui, "The design has no objects.");
         }
+        let mut clicked = None;
         for body in bodies {
-            let name = RichText::new(&body.name);
-            ui.label(if self.selection.contains(body.id) {
-                name.strong().color(theme::OBJECT_SELECTED)
-            } else {
-                name
+            let selected = self.selection.contains(body.id);
+            ui.horizontal(|ui| {
+                let BodyKind::Primitive(shape) = &body.kind;
+                let name = match body.name.trim() {
+                    "" => shape.label(),
+                    name => name,
+                };
+                if ui.selectable_label(selected, name).clicked() {
+                    clicked = Some(body.id);
+                }
+                let marks = [
+                    (body.hole, "hole"),
+                    (!body.visible, "hidden"),
+                    (body.locked, "locked"),
+                ];
+                for (_, mark) in marks.iter().filter(|(on, _)| *on) {
+                    dim(ui, mark);
+                }
             });
             if let Some(why) = self.scene.error(body.id) {
                 ui.label(RichText::new(why).color(theme::WARNING));
             }
+        }
+        if clicked.is_some() {
+            self.click(
+                clicked,
+                ui.input(|i| i.modifiers.command || i.modifiers.shift),
+            );
         }
     }
 
@@ -284,10 +330,8 @@ impl GcodeCraftApp {
     pub(super) fn design_panel(&mut self, ui: &mut Ui) {
         egui::ScrollArea::vertical().show(ui, |ui| {
             card(ui, "Objects", |ui| self.design.object_list(ui));
-            card(ui, "Properties", |ui| match self.design.selection.ids() {
-                [] => dim(ui, "Nothing is selected."),
-                _ => dim(ui, "There are no properties to change yet."),
-            });
+            let bed = (self.printer.bed_x, self.printer.bed_y);
+            card(ui, "Properties", |ui| self.design.properties(ui, bed));
             card(ui, "Shapes", |ui| {
                 if let Some(shape) = self.design.shape_buttons(ui) {
                     self.add_shape(shape);
@@ -501,7 +545,7 @@ mod tests {
     fn test_a_refused_shape_leaves_no_undo_step() {
         let mut tab = DesignTab::default();
         let shape = Primitive::DEFAULTS[0];
-        let fill = |d: &mut crate::design::Design| {
+        let fill = |d: &mut Design| {
             for _ in 0..crate::design::MAX_BODIES {
                 d.add_primitive(shape);
             }

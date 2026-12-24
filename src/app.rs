@@ -2124,8 +2124,27 @@ impl GcodeCraftApp {
         if redo && self.can_redo() {
             self.redo();
         }
-        if del && self.mode == Mode::Prepare {
-            self.delete_selected();
+        match self.mode {
+            Mode::Prepare if del => self.delete_selected(),
+            Mode::Design => {
+                let (duplicate, hole) = ctx.input(|i| {
+                    let ctrl = i.modifiers.command;
+                    (
+                        ctrl && i.key_pressed(egui::Key::D),
+                        !ctrl && i.key_pressed(egui::Key::H),
+                    )
+                });
+                if del {
+                    self.design.delete_selected();
+                }
+                if duplicate {
+                    self.design.duplicate_selected();
+                }
+                if hole {
+                    self.design.toggle_hole();
+                }
+            }
+            Mode::Prepare | Mode::Preview | Mode::Printer => {}
         }
         // M / S / R pick the selection tool, as in other slicers (not with Ctrl, so Ctrl+S saves).
         let tool_key = ctx.input(|i| {
@@ -2229,6 +2248,9 @@ impl eframe::App for GcodeCraftApp {
         // button held and no field being typed in.
         let idle = !ctx.input(|i| i.pointer.any_down()) && ctx.memory(|m| m.focused().is_none());
         self.note_changes(idle);
+        if idle {
+            self.design.settle();
+        }
         self.handle_keys_and_drops(&ctx);
         // Printer dialogs ("Print again?", confirmations) show on every page.
         self.device.overlay(&ctx);

@@ -548,6 +548,7 @@ Written inside the existing `.gcodecraft` JSON object (see `src/project.rs`):
 | `src/design/shape_icon.rs` | Line drawings of the shapes for the Shapes card |
 | `src/design/view.rs` | Design-specific drawing on top of `view3d` (holes, guides, workplane) |
 | `src/app/design_ui.rs` | Design tab UI: top-bar additions, right panel, tool strip, overlays |
+| `src/app/design_ui/properties.rs` | Properties card and the actions on the selected shapes |
 | `src/theme.rs` | New design colours added as constants |
 | `src/app.rs` | `Mode::Design`, design state, routing in `App::ui` |
 | `src/app/prepare_ui.rs` | Tab label array gets the Design entry |

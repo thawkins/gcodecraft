@@ -2,7 +2,7 @@
 
 use super::primitive::{within, Primitive, MAX_SIZE_MM};
 use super::{BodyId, GroupId, PlateId};
-use crate::geometry::Vec3;
+use crate::geometry::{Bounds, Vec3};
 
 /// The colour of a new body.
 const NEW_BODY_COLOUR: [u8; 3] = [0x4a, 0x90, 0xe2];
@@ -55,6 +55,22 @@ impl Body {
         }
     }
 
+    /// The box around the body where it stands.
+    pub fn bounds(&self) -> Bounds {
+        let BodyKind::Primitive(shape) = &self.kind;
+        let points = shape.mesh().triangles.into_iter().flatten();
+        Bounds::of(points.map(|v| v.turned(self.rotation) + self.position))
+    }
+
+    /// Gives the shape this size about its middle, then sets the body back to the height
+    /// its underside had, so that it stays on what it stands on.
+    pub fn resize(&mut self, size: Vec3) {
+        let underside = self.bounds().min.z;
+        let BodyKind::Primitive(shape) = &mut self.kind;
+        *shape = shape.with_size(size);
+        self.position.z += underside - self.bounds().min.z;
+    }
+
     /// Brings sizes, position and turns into their allowed ranges. A number that is not
     /// finite becomes 0 for a position or turn, and the shape's smallest size for a size.
     pub fn clamp(&mut self) {
@@ -80,6 +96,17 @@ mod tests {
         assert_eq!(b.position, Vec3::new(0.0, 0.0, 8.0));
         assert_eq!(b.name, "Sphere");
         assert!(b.visible && !b.hole && !b.locked);
+    }
+
+    #[test]
+    fn test_a_resized_body_stays_on_the_plate() {
+        let mut b = Body::new(BodyId(3), PlateId(1), Primitive::DEFAULTS[0]);
+        b.rotation = Vec3::new(45.0, 0.0, 0.0);
+        b.position.z -= b.bounds().min.z;
+        b.resize(Vec3::new(20.0, 50.0, 7.0));
+        assert!(b.bounds().min.z.abs() < 1e-4);
+        let BodyKind::Primitive(shape) = b.kind;
+        assert_eq!(shape.size(), Vec3::new(20.0, 50.0, 7.0));
     }
 
     #[test]
