@@ -18,7 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   colour, hole, hide and lock settings. Dragged shapes and sides snap to the grid and to
   other shapes, with a guide line; Alt leaves that out. A workplane can be put on the
   face of a shape, for adding and moving shapes there, and shapes can be set down on
-  each other's faces. Shapes can be grouped, with holes cut out,
+  each other's faces, brought in line, or put face to face. Shapes can be grouped, with holes cut out,
   intersected, merged and mirrored. Every step can be undone, and the Edit menu says
   what it was. The design is saved in the project, and New, Open and closing ask about
   unsaved changes to it. A project with a design has format version 3; other projects

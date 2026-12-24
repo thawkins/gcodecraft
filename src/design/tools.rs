@@ -10,12 +10,13 @@ use crate::view3d::Camera;
 use eframe::egui::{Modifiers, Pos2, Rect};
 
 /// The tools the Design view has so far.
-pub const TOOLS: [Tool; 5] = [
+pub const TOOLS: [Tool; 6] = [
     Tool::Move,
     Tool::Scale,
     Tool::Rotate,
     Tool::Face,
     Tool::Workplane,
+    Tool::Align,
 ];
 /// A ring turns a body in steps of this many degrees.
 const TURN_STEP: f32 = 15.0;
@@ -29,7 +30,7 @@ pub fn handles(tool: Tool) -> Vec<Handle> {
     match tool {
         Tool::Move => handles.push(Handle::MoveZ),
         Tool::Scale => handles.extend((0..6).map(Handle::ScaleSide)),
-        Tool::Rotate | Tool::Face | Tool::Workplane => {}
+        Tool::Rotate | Tool::Face | Tool::Workplane | Tool::Align => {}
     }
     handles
 }
@@ -39,7 +40,9 @@ pub fn handles(tool: Tool) -> Vec<Handle> {
 pub fn frame(tool: Tool, body: &Body, bounds: &Bounds) -> Frame {
     match tool {
         Tool::Scale => own_frame(body),
-        Tool::Move | Tool::Rotate | Tool::Face | Tool::Workplane => Frame::from(bounds),
+        Tool::Move | Tool::Rotate | Tool::Face | Tool::Workplane | Tool::Align => {
+            Frame::from(bounds)
+        }
     }
 }
 

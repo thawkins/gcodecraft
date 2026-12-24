@@ -59,6 +59,12 @@ pub(super) struct DesignTab {
     /// Whether to join shapes that overlap when exporting.
     export_joined: bool,
     tool: Tool,
+    /// With the Align tool: the face to put against the next one, and the design's
+    /// revision when it was clicked.
+    first_face: Option<(BodyId, Face, u64)>,
+    /// The gap the Align tool leaves, in mm, and whether it brings the middles together.
+    align_gap: f32,
+    align_centred: bool,
     drag: Option<BodyDrag>,
     /// The Shapes card's buttons.
     shapes: [(Primitive, ShapeIcon); Primitive::DEFAULTS.len()],
@@ -82,6 +88,9 @@ impl Default for DesignTab {
             export_selected: false,
             export_joined: true,
             tool: Tool::default(),
+            first_face: None,
+            align_gap: 0.0,
+            align_centred: true,
             drag: None,
             shapes: Primitive::DEFAULTS.map(|shape| (shape, ShapeIcon::of(shape))),
         }
@@ -203,6 +212,7 @@ impl DesignTab {
     pub(super) fn pick_tool(&mut self, tool: Tool) {
         if tools::TOOLS.contains(&tool) {
             self.tool = tool;
+            self.first_face = None;
         }
     }
 
@@ -272,7 +282,7 @@ impl DesignTab {
 
     /// Whether a click with this tool is on a face rather than on a whole shape.
     fn picks_faces(&self) -> bool {
-        matches!(self.tool, Tool::Face | Tool::Workplane)
+        matches!(self.tool, Tool::Face | Tool::Workplane | Tool::Align)
     }
 
     /// The face under the mouse, with a tool that needs one.
@@ -322,6 +332,42 @@ impl DesignTab {
         }
         self.settle();
         self.tool = Tool::Move;
+    }
+
+    /// The face clicked first with the Align tool, unless the design changed since.
+    fn first_face(&self) -> Option<(BodyId, &Face)> {
+        let (id, face, revision) = self.first_face.as_ref()?;
+        (*revision == self.doc.revision()).then_some((*id, face))
+    }
+
+    /// Notes the face to line up, or puts it against the one clicked now, as one undo
+    /// step. A click on nothing starts over.
+    fn align_face(&mut self, on: Option<(Hit, Face)>) {
+        self.settle();
+        let first = self.first_face().map(|(id, face)| (id, face.clone()));
+        let Some((hit, clicked)) = on else {
+            self.first_face = None;
+            return;
+        };
+        match first {
+            Some((id, face)) if id != hit.body => {
+                let (gap, centred) = (self.align_gap, self.align_centred);
+                self.change(|d| {
+                    if let Some(body) = d.body_mut(id) {
+                        place::face_to_face(body, &face, &clicked, gap, centred);
+                    }
+                });
+                self.settle();
+                self.pick_tool(Tool::Move);
+            }
+            _ => {
+                let body = self.doc.design().body(hit.body);
+                if body.is_some_and(|b| !b.locked) {
+                    self.selection.set(Some(hit.body));
+                    self.first_face = Some((hit.body, clicked, self.doc.revision()));
+                }
+            }
+        }
     }
 
     /// Puts the workplane on a face, or back on the plate when there is none, as one undo
@@ -786,6 +832,8 @@ impl GcodeCraftApp {
         } else if response.clicked() && tab.tool == Tool::Face {
             let plate = pointer.and_then(|at| cam.plate_point(at, rect));
             tab.set_down(face.clone(), plate, keys.shift);
+        } else if response.clicked() && tab.tool == Tool::Align {
+            tab.align_face(face.clone());
         } else if response.clicked() && handle.is_none() {
             tab.click(hovered, keys.command || keys.shift);
         }
@@ -799,7 +847,8 @@ impl GcodeCraftApp {
         if let Some(plane) = &tab.doc.design().workplane {
             view::draw_workplane(&painter, cam, rect, plane);
         }
-        if let Some((_, face)) = &face {
+        let first = tab.first_face().map(|(_, face)| face);
+        for face in face.iter().map(|(_, face)| face).chain(first) {
             view::draw_face(&painter, cam, rect, face);
         }
         if let Some(drag) = &tab.drag {
@@ -849,6 +898,7 @@ impl GcodeCraftApp {
                  (Shift: into it), or its own face to lay that on the plate"
             }
             Tool::Workplane => "Click a face to work on it, or the plate to go back to that",
+            Tool::Align => "Click a face, then the face of another shape to put it against",
         };
         if let Some(tool) = tool_strip(ui, strip, &tools::TOOLS, self.design.tool, hint) {
             self.design.pick_tool(tool);
@@ -961,6 +1011,39 @@ mod tests {
         // Its own top goes face down.
         click(&mut tab, Vec3::new(-40.0, 5.0, 20.0), false);
         assert!(tab.doc.design().bodies[1].rotation.x.abs() > 179.0);
+    }
+
+    #[test]
+    fn test_two_clicks_put_faces_against_each_other() {
+        let mut tab = DesignTab::default();
+        for _ in 0..2 {
+            tab.add_shape(Primitive::DEFAULTS[0]).expect("valid");
+        }
+        tab.change(|d| {
+            d.bodies[0].position.x = -40.0;
+            d.bodies[1].position = Vec3::new(40.0, 13.0, 10.0);
+        });
+        tab.settle();
+        tab.scene.settle(&tab.doc);
+        let cam = Camera::for_plate(220.0, 220.0);
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 800.0));
+        let click = |tab: &mut DesignTab, at: Vec3| {
+            let at = cam.project(at, rect).expect("in view").0;
+            let face = tab.face_at(&cam, rect, at);
+            tab.align_face(face);
+        };
+        tab.pick_tool(Tool::Align);
+        tab.align_gap = 2.0;
+        // The top of the right box goes against the front of the left one.
+        click(&mut tab, Vec3::new(40.0, 13.0, 20.0));
+        assert!(tab.first_face().is_some());
+        click(&mut tab, Vec3::new(-40.0, -10.0, 10.0));
+        assert_eq!(tab.tool, Tool::Move);
+        let place = tab.doc.design().bodies[1].position;
+        let expected = Vec3::new(-40.0, -22.0, 10.0);
+        assert!((place - expected).length() < 0.01, "{place:?}");
+        tab.undo();
+        assert_eq!(tab.doc.design().bodies[1].position.y, 13.0);
     }
 
     #[test]

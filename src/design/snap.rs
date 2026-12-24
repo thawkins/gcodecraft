@@ -37,6 +37,13 @@ impl Axis {
         }
     }
 
+    /// The direction of this axis.
+    pub fn unit(self) -> Vec3 {
+        let mut unit = Vec3::default();
+        self.set(&mut unit, 1.0);
+        unit
+    }
+
     /// Changes a point's place on this axis.
     fn set(self, p: &mut Vec3, to: f32) {
         match self {
