@@ -344,6 +344,20 @@ pub fn draw_measurement(
     }
 }
 
+/// Draws a note's text on a card above the place it is pinned to.
+pub fn draw_pinned(painter: &egui::Painter, at: Pos2, text: &str) {
+    const ABOVE: f32 = 26.0;
+    const WIDEST: f32 = 180.0;
+    let font = egui::FontId::proportional(13.0);
+    let text = painter.layout(text.into(), font, theme::DESIGN_NOTE_TEXT, WIDEST);
+    let foot = at - vec2(0.0, ABOVE);
+    let place = Rect::from_min_size(foot - vec2(0.0, text.size().y), text.size()).expand(5.0);
+    painter.line_segment([at, foot], Stroke::new(1.5, theme::DESIGN_NOTE));
+    painter.circle_filled(at, 3.0, theme::DESIGN_NOTE);
+    painter.rect_filled(place, 3.0, theme::DESIGN_NOTE);
+    painter.galley(place.min + vec2(5.0, 5.0), text, theme::DESIGN_NOTE_TEXT);
+}
+
 /// Draws the workplane as a sheet of 10 mm squares, with an arrow the way it faces.
 pub fn draw_workplane(painter: &egui::Painter, cam: &Camera, rect: Rect, plane: &Workplane) {
     const SQUARES: i32 = 5;

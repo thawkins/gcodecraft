@@ -8,6 +8,7 @@ mod cutting;
 mod edges;
 mod marks;
 mod measuring;
+mod notes;
 mod painting;
 mod parts;
 mod pivot;
@@ -87,6 +88,8 @@ pub(super) struct DesignTab {
     export_joined: bool,
     /// Where the 3D view was last drawn.
     view_rect: egui::Rect,
+    /// Whether notes are drawn in the view.
+    show_notes: bool,
     /// The paper of an exported drawing.
     paper: Paper,
     tool: Tool,
@@ -133,6 +136,7 @@ impl Default for DesignTab {
             export_selected: false,
             export_joined: true,
             view_rect: egui::Rect::ZERO,
+            show_notes: true,
             paper: Paper::default(),
             tool: Tool::default(),
             first_face: None,
@@ -671,6 +675,7 @@ impl GcodeCraftApp {
             });
             card(ui, "Workplane", |ui| self.design.workplane_fields(ui));
             card(ui, "Guides", |ui| self.design.mark_list(ui, bed));
+            card(ui, "Notes", |ui| self.design.note_list(ui));
             card(ui, "Export", |ui| self.export_buttons(ui));
         });
     }
@@ -1183,6 +1188,7 @@ impl GcodeCraftApp {
         tab.draw_finding(&painter, cam, rect);
         tab.draw_cut_plane(&painter, cam, rect);
         tab.draw_marks(&painter, cam, rect);
+        tab.draw_notes(&painter, cam, rect);
         let first = tab.first_face().map(|(_, face)| face);
         for face in face.iter().map(|(_, face)| face).chain(first) {
             view::draw_face(&painter, cam, rect, &face.triangles, true);

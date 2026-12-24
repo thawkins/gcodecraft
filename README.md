@@ -18,7 +18,7 @@ printer or slicer maker.
   on-screen handles or exact numbers.
 - Group shapes, with holes cut out of solids; intersect, merge and mirror them.
 - Import STL, OBJ, 3MF and STEP files as shapes, and export the design in the same formats,
-  its outline as SVG or DXF, and the view as SVG or PNG.
+  its outline as SVG or DXF, the view as SVG or PNG, and a 1:1 drawing as PDF or SVG.
 - One click sends the design to Prepare or slices it. The design is saved in the project.
 
 **Preparing models**
