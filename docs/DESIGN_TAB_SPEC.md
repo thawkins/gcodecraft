@@ -680,20 +680,50 @@ without touching the document model, UI or tests of the scene layer.
 
 ### 7.2 Edge treatments and B-rep
 
-Manifold does not provide fillet, chamfer, shell offset or STEP. M3 opens with a
-second spike comparing:
+**Trial (M3.1, 2026-12-24): OpenCASCADE, through the `cadrum` crate, is the recommended
+B-rep kernel. It is not a dependency yet: it is LGPL-2.1, which NFR-7 does not allow
+today, so the project owner decides first.** Until then, edge treatment features are not
+exposed in the UI.
 
-- OCCT bindings (e.g. `opencascade-rs`/`occt-sys`): complete fillet/chamfer/
-  shell/offset and STEP read/write, but a large C++ dependency and long build.
-- `truck` (`truck-modeling` and friends): pure-Rust B-rep, lighter, but edge
-  treatment coverage must be verified in the spike.
-- Mesh-side approximations for simple cases only (no general fillets).
+Manifold has no fillet, chamfer or STEP, and shells or offsets only by moving a ball
+over the whole surface (below). The trial ran 17 shapes and checked their volumes (fillets and
+chamfers on one edge, on all edges, at a corner, on a cylinder rim, hole rim, inner
+corner, boss root and pipe joint; three shells; three offsets), one fillet and one shell
+that cannot fit, and a STEP file written and read back. The pipe joint has no simple exact
+volume; there the first two libraries agree within 0.01 mm3:
 
-The outcome is recorded in this section before M3 starts. Until then, edge
-treatment features are not exposed in the UI. If no acceptable B-rep kernel is
-found, M3 delivers only the operations the CSG kernel supports (split, mirror,
-array, hull, boolean-based shell on primitives) and reports the rest as
-unavailable rather than shipping broken geometry.
+| | OpenCASCADE 8.0.2 (`cadrum` 0.9.3) | `BREP_kernel` 0.41.0 | `monstertruck` 0.4.3 (follows `truck`) |
+|---|---|---|---|
+| Licence | LGPL-2.1 with exception; `cadrum` itself MIT | Own terms, not open source as usual: changes must be handed over with their copyright | Apache-2.0 |
+| Shapes right, of 17, Linux / macOS / Windows | 17 / 17 / 17 | 17 / 17 / 17 | Linux only: wrong or refused for several edges together and poor on rims; no shell or solid offset |
+| 60 random parts, every edge rounded / hollowed (Linux) | 60 / 60 | 60 / 60 | not tried |
+| Meshes watertight | all | all | not all |
+| Fillet that cannot fit | error | error | error |
+| Shell that cannot fit | unchanged body, no error | unchanged body, no error | |
+| STEP written and read back | same volume | same volume, also reads the OpenCASCADE file | not tried |
+| Same result twice | yes; meshes differ slightly between systems | yes; meshes differ slightly between systems | not tried |
+| Clean build in CI, Linux / macOS / Windows | 0.9 / 1.3 / 1.9 min | 6.1 / 7.8 / 8.7 min | 0.6 min (local) |
+| Test program, stripped (Linux) | 28 MB | 28 MB | 3 MB |
+| Build needs | A C++ compiler and a 22 MB prebuilt OpenCASCADE download from the crate author's GitHub releases, or CMake to build it from source | Rust only | Rust only |
+
+`truck` itself was not run: its last release is from September 2024 and `monstertruck`
+continues it. `BREP_kernel` was first published in August 2026.
+
+What using OpenCASCADE would ask for: allow this LGPL dependency in NFR-7, ship its
+licence text and a notice with every download, and keep the source and build steps
+public so that anyone can link another OpenCASCADE version (GcodeCraft's own code stays
+MIT). The prebuilt download should be pinned by checksum or hosted by this project. The
+caller must check the volume after a shell, since one that does not fit is not reported.
+
+It works on exact shapes, so edge treatments would apply to bodies made in the Design
+tab, not to imported meshes.
+
+**Fallback without a new library.** `manifold-rust` can cut fillets and chamfers on
+single straight edges and round rims with ready-made cutters (within 0.1 % of the exact
+volume, about 10 ms). Offsets, closed shells and rounding of all edges work with a ball
+moved over the surface: under 0.5 s for a box, but 6 s for a cylinder and 26 to 54 s for a
+box with one hole. Edges that meet, pipe joints and STEP would be reported as
+unavailable rather than shipped broken.
 
 ## 8. Non-functional requirements
 

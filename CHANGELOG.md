@@ -12,6 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Added the MIT `LICENSE` file to the project root.
 - Chose the geometry kernel for the planned Design tab (`manifold-rust`) and added its
   test suite. Release downloads now carry its licence in a `licenses` folder.
+- Recorded a trial of geometry libraries for rounded and bevelled edges, hollowing and
+  STEP files in the Design tab specification. None has been added yet.
 - A Design tab before Prepare, for building models from basic shapes. It is unfinished:
   nine shapes can be added with one click, and moved, sized, turned and copied with the
   mouse or by typing exact numbers in the Properties card, which also has the name,

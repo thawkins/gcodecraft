@@ -64,7 +64,7 @@ below.
 | Crate | Licence (verify) | Used for | Added at | Verified on Linux/macOS/Windows |
 |---|---|---|---|---|
 | `manifold-rust` 0.19.10 | Apache-2.0 | CSG booleans, extrusion, hull | M0.1 (tests only until M0.5) | yes / yes / yes |
-| B-rep kernel candidate (OCCT bindings or `truck-*`) | verify | fillet, chamfer, shell, offset, STEP | M3.1 | pending |
+| B-rep kernel candidate: OpenCASCADE 8.0.2 through `cadrum` 0.9.3 | LGPL-2.1 with exception (`cadrum`: MIT); needs the owner's approval | fillet, chamfer, shell, offset, STEP | not added; trial in M3.1 | yes / yes / yes |
 
 ## Milestone overview
 
@@ -140,7 +140,7 @@ the B-rep kernel decision (spec section 7.2).
 
 | ID | Task | Done when | Est. |
 |---|---|---|---|
-| M3.1 | **B-rep kernel spike and decision.** Evaluate OCCT bindings and `truck-*` (plus mesh approximation as fallback) on: build on three OS, licence, fillet/chamfer on a box edge and cylinder rim, shell, offset, STEP write/read, determinism, size. Record the decision in spec section 7.2 and the dependency table. | Decision recorded; CI builds the selected dependency or the fallback path is confirmed; licence checked. | 4 |
+| M3.1 | **B-rep kernel spike and decision.** Trial done 2026-12-24; the licence decision is open. Evaluate OCCT bindings and `truck-*` (plus mesh approximation as fallback) on: build on three OS, licence, fillet/chamfer on a box edge and cylinder rim, shell, offset, STEP write/read, determinism, size. Record the decision in spec section 7.2 and the dependency table. | Decision recorded; CI builds the selected dependency or the fallback path is confirmed; licence checked. | 4 |
 | M3.2 | **Edge and face selection UI.** Hover highlight of the nearest edge/loop or face of the selected body, click to toggle in the selected set, Ctrl/Shift extends; drawn in the design view. | Tests: hit-test picks the expected edge of a box and rim of a cylinder; selection draws. Screenshot. | 2 |
 | M3.3 | **Fillet feature.** Radius, convex or concave, selected edges; stored as an editable/removable feature; recompute on parameter edit; failure reported on the body without losing the last good mesh. | Tests: box fillet volume within tolerance and watertight; edit radius changes result; remove restores original; concave case. | 4 |
 | M3.4 | **Chamfer feature.** Distance, convex or concave, editable and removable, same feature plumbing as fillet. | Tests: 45 degree chamfer volume; edit and remove. | 1.5 |
