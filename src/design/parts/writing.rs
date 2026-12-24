@@ -204,12 +204,21 @@ fn sources<'a>(v: &Values, installed: Option<&'a fonts::Font>) -> Vec<Source<'a>
 
 /// A space or the like, which has no shape.
 fn is_blank(letter: char) -> bool {
-    letter.is_whitespace() || letter.is_control()
+    letter.is_whitespace() || letter.is_control() || is_invisible(letter)
+}
+
+/// A sign that shows nothing and takes no room, such as a joiner or a mark of direction.
+fn is_invisible(letter: char) -> bool {
+    matches!(letter, '\u{ad}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}'
+        | '\u{2060}'..='\u{206f}' | '\u{fe00}'..='\u{fe0f}' | '\u{feff}')
 }
 
 /// What stands in for a letter that no font has, so that a text can always be built: a
 /// design with one in it has to open on every computer.
 fn stand_in(letter: char, height: f64) -> (f64, Vec<Vec<Vec2>>) {
+    if is_invisible(letter) {
+        return (0.0, Vec::new());
+    }
     if is_blank(letter) {
         return (0.4 * height, Vec::new());
     }
@@ -541,6 +550,12 @@ mod tests {
         assert!((mesh.bounds().size().y - 10.0).abs() < 1e-3);
         values.set_text("plain");
         assert_eq!(font_problem(&values), None);
+        // Signs that show nothing, as often come along with copied text.
+        let plain = (TEXT.build)(&values).expect("a text").bounds();
+        values.set_text("pl\u{200b}ain\u{fe0f}\u{2060}");
+        assert_eq!(font_problem(&values), None);
+        let copied = (TEXT.build)(&values).expect("a text").bounds();
+        assert!((copied.size() - plain.size()).length() < 1e-3);
         values.set_family("No Such Font");
         let why = font_problem(&values).expect("a problem");
         assert!(why.contains("not installed here"));
