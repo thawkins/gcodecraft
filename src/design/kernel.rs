@@ -25,7 +25,7 @@ pub trait Kernel: Sized {
 
 /// Turns loose triangles into shared points (x, y, z in a row) and three point numbers
 /// per triangle. Points are shared only when they are exactly equal.
-fn indexed(mesh: &Mesh) -> (Vec<f64>, Vec<u32>) {
+pub fn indexed(mesh: &Mesh) -> (Vec<f64>, Vec<u32>) {
     let mut seen: HashMap<[u32; 3], u32> = HashMap::new();
     let mut points = Vec::new();
     let mut corners = Vec::with_capacity(mesh.triangles.len() * 3);
@@ -53,6 +53,20 @@ fn soup(points: &[f64], stride: usize, corners: impl Iterator<Item = usize>) -> 
     Mesh {
         triangles: corners.as_chunks::<3>().0.to_vec(),
     }
+}
+
+/// Whether a mesh closes off a space: it is not empty, and every edge is walked as often
+/// one way as the other. (Solids that only touch along an edge share it between four
+/// triangles, so "exactly two triangles" would be too strict.)
+pub fn is_watertight(mesh: &Mesh) -> bool {
+    let (_, corners) = indexed(mesh);
+    let mut edges: HashMap<(u32, u32), i32> = HashMap::new();
+    for t in corners.as_chunks::<3>().0 {
+        for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+            *edges.entry((a.min(b), a.max(b))).or_default() += if a < b { 1 } else { -1 };
+        }
+    }
+    !edges.is_empty() && edges.values().all(|n| *n == 0)
 }
 
 /// `manifold-rust`: the Manifold kernel ported to Rust.
@@ -160,20 +174,9 @@ mod tests {
         Mesh { triangles }
     }
 
-    /// Checks that every edge is walked as often one way as the other, on the f32
-    /// triangles the slicer would get. (Solids that only touch along an edge share it
-    /// between four triangles, so "exactly two" would be too strict.)
+    /// Checks the f32 triangles the slicer would get.
     fn assert_watertight(mesh: &Mesh) {
-        assert!(!mesh.triangles.is_empty(), "the result is empty");
-        let (_, corners) = indexed(mesh);
-        let mut edges: HashMap<(u32, u32), i32> = HashMap::new();
-        for t in corners.as_chunks::<3>().0 {
-            for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
-                *edges.entry((a.min(b), a.max(b))).or_default() += if a < b { 1 } else { -1 };
-            }
-        }
-        let open = edges.values().filter(|n| **n != 0).count();
-        assert_eq!(open, 0, "{open} open edges");
+        assert!(is_watertight(mesh), "the result is empty or has open edges");
     }
 
     /// Checks a result is watertight and has the expected volume.

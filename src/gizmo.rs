@@ -5,6 +5,7 @@
 //! when it is within a few pixels of it.
 
 use crate::geometry::{Bounds, Vec3};
+use crate::model::rotation_turned_about;
 use crate::view3d::Camera;
 use eframe::egui::{self, Color32, Pos2, Rect, Shape, Stroke};
 
@@ -14,12 +15,20 @@ pub enum Tool {
     Move,
     Scale,
     Rotate,
-    /// Lay the part flat on the face clicked (no handles).
+    /// Lay the part flat on the face clicked; on the Design page, also put it down on
+    /// another shape's face (no handles).
     Face,
+    /// Put the Design view's workplane on the face clicked (no handles).
+    Workplane,
+    /// Put one face against another in the Design view (no handles).
+    Align,
+    /// Measure between points in the Design view (no handles).
+    Measure,
 }
 
 impl Tool {
-    pub const ALL: [Tool; 4] = [Self::Move, Self::Scale, Self::Rotate, Self::Face];
+    /// The tools Prepare has.
+    pub const PREPARE: [Tool; 4] = [Self::Move, Self::Scale, Self::Rotate, Self::Face];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -27,6 +36,9 @@ impl Tool {
             Self::Scale => "Scale",
             Self::Rotate => "Rotate",
             Self::Face => "Face",
+            Self::Workplane => "Workplane",
+            Self::Align => "Align faces",
+            Self::Measure => "Measure",
         }
     }
 
@@ -36,6 +48,9 @@ impl Tool {
             Self::Scale => "S",
             Self::Rotate => "R",
             Self::Face => "F",
+            Self::Workplane => "W",
+            Self::Align => "A",
+            Self::Measure => "T",
         }
     }
 }
@@ -45,11 +60,88 @@ impl Tool {
 pub enum Handle {
     MoveX,
     MoveY,
+    MoveZ,
     /// One of the 8 corners of the outline box (uniform scale).
     ScaleCorner(usize),
+    /// The middle of one of the box's 6 sides: left, right, front, back, bottom, top.
+    ScaleSide(usize),
     RotateX,
     RotateY,
     RotateZ,
+}
+
+impl Handle {
+    /// Which way the handle points from the middle of the box: 1, 0 or -1 in each
+    /// direction. For a ring, the line it turns about.
+    pub fn direction(self) -> Vec3 {
+        match self {
+            Self::MoveX | Self::RotateX => Vec3::new(1.0, 0.0, 0.0),
+            Self::MoveY | Self::RotateY => Vec3::new(0.0, 1.0, 0.0),
+            Self::MoveZ | Self::RotateZ => Vec3::new(0.0, 0.0, 1.0),
+            Self::ScaleSide(i) => {
+                let way = if i % 2 == 0 { -1.0 } else { 1.0 };
+                match i / 2 {
+                    0 => Vec3::new(way, 0.0, 0.0),
+                    1 => Vec3::new(0.0, way, 0.0),
+                    _ => Vec3::new(0.0, 0.0, way),
+                }
+            }
+            Self::ScaleCorner(i) => CORNERS[i],
+        }
+    }
+}
+
+/// The corners of a box, bottom four first, as directions from its middle.
+const CORNERS: [Vec3; 8] = [
+    Vec3::new(-1.0, -1.0, -1.0),
+    Vec3::new(1.0, -1.0, -1.0),
+    Vec3::new(1.0, 1.0, -1.0),
+    Vec3::new(-1.0, 1.0, -1.0),
+    Vec3::new(-1.0, -1.0, 1.0),
+    Vec3::new(1.0, -1.0, 1.0),
+    Vec3::new(1.0, 1.0, 1.0),
+    Vec3::new(-1.0, 1.0, 1.0),
+];
+
+/// The box the marks are drawn around, which may be turned.
+#[derive(Clone, Copy, Debug)]
+pub struct Frame {
+    pub center: Vec3,
+    pub size: Vec3,
+    /// Degrees about X, then Y, then Z.
+    pub rotation: Vec3,
+    /// What the rings go around.
+    pub pivot: Vec3,
+}
+
+impl From<&Bounds> for Frame {
+    fn from(b: &Bounds) -> Self {
+        Self {
+            center: b.center(),
+            size: b.size(),
+            rotation: Vec3::default(),
+            pivot: b.center(),
+        }
+    }
+}
+
+impl Frame {
+    /// The point on the box in a direction as `Handle::direction` gives it.
+    pub fn point(&self, side: Vec3) -> Vec3 {
+        let half = self.size * 0.5;
+        let p = Vec3::new(half.x * side.x, half.y * side.y, half.z * side.z);
+        self.center + p.turned(self.rotation)
+    }
+
+    /// The box's own X (0), Y (1) or Z (2) direction on the plate.
+    pub fn axis(&self, i: usize) -> Vec3 {
+        let axis = [
+            Vec3::new(1.0, 0.0, 0.0),
+            Vec3::new(0.0, 1.0, 0.0),
+            Vec3::new(0.0, 0.0, 1.0),
+        ];
+        axis[i].turned(self.rotation)
+    }
 }
 
 pub const RED: Color32 = Color32::from_rgb(220, 60, 60);
@@ -65,24 +157,10 @@ fn color_of(h: Handle) -> Color32 {
     match h {
         Handle::MoveX | Handle::RotateX => RED,
         Handle::MoveY | Handle::RotateY => GREEN,
-        Handle::RotateZ => BLUE,
+        Handle::MoveZ | Handle::RotateZ => BLUE,
         Handle::ScaleCorner(_) => ORANGE,
+        Handle::ScaleSide(i) => [RED, GREEN, BLUE][i / 2],
     }
-}
-
-/// The 8 corners of a box, bottom four first.
-pub fn corners(b: &Bounds) -> [Vec3; 8] {
-    let (a, c) = (b.min, b.max);
-    [
-        Vec3::new(a.x, a.y, a.z),
-        Vec3::new(c.x, a.y, a.z),
-        Vec3::new(c.x, c.y, a.z),
-        Vec3::new(a.x, c.y, a.z),
-        Vec3::new(a.x, a.y, c.z),
-        Vec3::new(c.x, a.y, c.z),
-        Vec3::new(c.x, c.y, c.z),
-        Vec3::new(a.x, c.y, c.z),
-    ]
 }
 
 /// Handles never shrink below these sizes on screen, however small the model or far away.
@@ -91,28 +169,23 @@ const MIN_RING_PX: f32 = 75.0;
 
 /// Move arrows start at the box centre and reach a little past the box. `px` is how many
 /// millimetres one pixel spans there (`Camera::world_per_pixel`).
-pub fn arrow_length(b: &Bounds, px: f32) -> f32 {
-    let s = b.size();
+pub fn arrow_length(b: &Frame, px: f32) -> f32 {
+    let s = b.size;
     (s.x.max(s.y).max(s.z) * 0.5 + 12.0).max(MIN_ARROW_PX * px)
 }
 
 /// Rings enclose the whole box.
-pub fn ring_radius(b: &Bounds, px: f32) -> f32 {
-    (b.size().length() * 0.5 + 6.0).max(MIN_RING_PX * px)
+pub fn ring_radius(b: &Frame, px: f32) -> f32 {
+    (b.size.length() * 0.5 + (b.pivot - b.center).length() + 6.0).max(MIN_RING_PX * px)
 }
 
-fn arrow_tip(b: &Bounds, h: Handle, px: f32) -> Vec3 {
-    let c = b.center();
-    let l = arrow_length(b, px);
-    match h {
-        Handle::MoveX => c + Vec3::new(l, 0.0, 0.0),
-        _ => c + Vec3::new(0.0, l, 0.0),
-    }
+fn arrow_tip(b: &Frame, h: Handle, px: f32) -> Vec3 {
+    b.center + h.direction() * arrow_length(b, px)
 }
 
 /// Points around a rotation ring, in plate coordinates.
-pub fn ring_points(b: &Bounds, h: Handle, px: f32) -> Vec<Vec3> {
-    let c = b.center();
+pub fn ring_points(b: &Frame, h: Handle, px: f32) -> Vec<Vec3> {
+    let c = b.pivot;
     let r = ring_radius(b, px);
     (0..=RING_SAMPLES)
         .map(|i| {
@@ -133,11 +206,12 @@ pub fn handles(tool: Tool) -> Vec<Handle> {
         Tool::Move => vec![Handle::MoveX, Handle::MoveY],
         Tool::Scale => (0..8).map(Handle::ScaleCorner).collect(),
         Tool::Rotate => vec![Handle::RotateX, Handle::RotateY, Handle::RotateZ],
-        Tool::Face => Vec::new(),
+        Tool::Face | Tool::Workplane | Tool::Align | Tool::Measure => Vec::new(),
     }
 }
 
-fn dist_to_segment(p: Pos2, a: Pos2, b: Pos2) -> f32 {
+/// How far `p` is from the line between `a` and `b` on the screen.
+pub fn dist_to_segment(p: Pos2, a: Pos2, b: Pos2) -> f32 {
     let ab = b - a;
     let t = ((p - a).dot(ab) / ab.length_sq().max(1e-6)).clamp(0.0, 1.0);
     (a + ab * t).distance(p)
@@ -165,20 +239,21 @@ fn visible_runs(cam: &Camera, rect: Rect, points: Vec<Vec3>) -> Vec<Vec<Pos2>> {
     runs
 }
 
-/// The handle under the mouse, nearest first.
-pub fn pick(cam: &Camera, rect: Rect, b: &Bounds, tool: Tool, at: Pos2) -> Option<Handle> {
-    let c = project(cam, rect, b.center())?;
-    let px = cam.world_per_pixel(b.center(), rect);
+/// The one of these handles that is under the mouse, nearest first.
+pub fn pick(cam: &Camera, rect: Rect, b: &Frame, handles: &[Handle], at: Pos2) -> Option<Handle> {
+    let c = project(cam, rect, b.center)?;
+    let px = cam.world_per_pixel(b.center, rect);
     let mut best: Option<(f32, Handle)> = None;
     let mut consider = |d: f32, h: Handle| {
         if d <= GRAB_PX && best.is_none_or(|(bd, _)| d < bd) {
             best = Some((d, h));
         }
     };
-    for h in handles(tool) {
+    for &h in handles {
         match h {
-            Handle::MoveX | Handle::MoveY => {
-                if let Some(t) = project(cam, rect, arrow_tip(b, h, px)) {
+            Handle::MoveX | Handle::MoveY | Handle::MoveZ => {
+                let tip = project(cam, rect, arrow_tip(b, h, px));
+                if let Some(t) = tip.filter(|t| !end_on(h, c, *t)) {
                     // Along the shaft, or a little more generous at the head. The shaft
                     // starts clear of the centre, which is over the model: pressing there
                     // moves the model freely rather than along one axis.
@@ -189,12 +264,12 @@ pub fn pick(cam: &Camera, rect: Rect, b: &Bounds, tool: Tool, at: Pos2) -> Optio
                     );
                 }
             }
-            Handle::ScaleCorner(i) => {
-                if let Some(p) = project(cam, rect, corners(b)[i]) {
+            Handle::ScaleCorner(_) | Handle::ScaleSide(_) => {
+                if let Some(p) = project(cam, rect, b.point(h.direction())) {
                     consider(p.distance(at), h);
                 }
             }
-            _ => {
+            Handle::RotateX | Handle::RotateY | Handle::RotateZ => {
                 let d = visible_runs(cam, rect, ring_points(b, h, px))
                     .iter()
                     .flat_map(|run| run.windows(2))
@@ -207,18 +282,23 @@ pub fn pick(cam: &Camera, rect: Rect, b: &Bounds, tool: Tool, at: Pos2) -> Optio
     best.map(|b| b.1)
 }
 
-/// Draws the selection marks and the current tool's handles.
+/// Whether the upright arrow points nearly at the eye (looking from above), where it can
+/// be neither seen nor dragged. `c` and `tip` are its ends on screen.
+fn end_on(h: Handle, c: Pos2, tip: Pos2) -> bool {
+    h == Handle::MoveZ && c.distance(tip) < 2.0 * GRAB_PX
+}
+
+/// Draws the selection marks and these handles.
 pub fn draw(
     painter: &egui::Painter,
     cam: &Camera,
     rect: Rect,
-    b: &Bounds,
-    tool: Tool,
+    b: &Frame,
+    handles: &[Handle],
     hovered: Option<Handle>,
     active: Option<Handle>,
 ) {
-    let cs = corners(b);
-    let p: Vec<Option<Pos2>> = cs.iter().map(|c| project(cam, rect, *c)).collect();
+    let p = CORNERS.map(|side| project(cam, rect, b.point(side)));
     // Outline box: the full box faintly, plus corner brackets (as in the screenshots).
     const EDGES: [(usize, usize); 12] = [
         (0, 1),
@@ -254,11 +334,11 @@ pub fn draw(
             1.0
         }
     };
-    let Some(c) = project(cam, rect, b.center()) else {
+    let Some(c) = project(cam, rect, b.center) else {
         return;
     };
-    let px = cam.world_per_pixel(b.center(), rect);
-    for h in handles(tool) {
+    let px = cam.world_per_pixel(b.center, rect);
+    for &h in handles {
         let color = color_of(h);
         let e = emphasis(h);
         let col = if e > 1.0 {
@@ -267,10 +347,13 @@ pub fn draw(
             color
         };
         match h {
-            Handle::MoveX | Handle::MoveY => {
+            Handle::MoveX | Handle::MoveY | Handle::MoveZ => {
                 let Some(t) = project(cam, rect, arrow_tip(b, h, px)) else {
                     continue;
                 };
+                if end_on(h, c, t) {
+                    continue;
+                }
                 painter.line_segment([c, t], Stroke::new(2.0 * e, col));
                 // Arrow head: a triangle pointing along the shaft, and a small cube near it.
                 let dir = (t - c).normalized();
@@ -289,8 +372,10 @@ pub fn draw(
                     egui::Rect::from_center_size(t - dir * 10.0, egui::vec2(9.0, 9.0) * e.min(1.4));
                 painter.rect_filled(cube, 1.0, col);
             }
-            Handle::ScaleCorner(i) => {
-                let Some(pc) = p[i] else { continue };
+            Handle::ScaleCorner(_) | Handle::ScaleSide(_) => {
+                let Some(pc) = project(cam, rect, b.point(h.direction())) else {
+                    continue;
+                };
                 painter.rect_filled(
                     egui::Rect::from_center_size(pc, egui::vec2(11.0, 11.0) * e.min(1.4)),
                     2.0,
@@ -303,7 +388,7 @@ pub fn draw(
                     egui::StrokeKind::Outside,
                 );
             }
-            _ => {
+            Handle::RotateX | Handle::RotateY | Handle::RotateZ => {
                 for run in visible_runs(cam, rect, ring_points(b, h, px)) {
                     painter.add(Shape::line(run, Stroke::new(1.6 * e, col)));
                 }
@@ -311,8 +396,8 @@ pub fn draw(
         }
     }
     // Centre lines, as the reference shows for the move tool.
-    if tool == Tool::Move {
-        let base = Vec3::new(b.center().x, b.center().y, b.min.z);
+    if handles.contains(&Handle::MoveX) {
+        let base = b.center - Vec3::new(0.0, 0.0, b.size.z / 2.0);
         if let Some(pb) = project(cam, rect, base) {
             painter.line_segment([c, pb], Stroke::new(1.0, BLUE.gamma_multiply(0.8)));
         }
@@ -335,17 +420,53 @@ pub fn ring_turn(cam: &Camera, h: Handle, start_angle: f32, now_angle: f32) -> f
     while d < -std::f32::consts::PI {
         d += std::f32::consts::TAU;
     }
-    let axis = match h {
-        Handle::RotateX => Vec3::new(1.0, 0.0, 0.0),
-        Handle::RotateY => Vec3::new(0.0, 1.0, 0.0),
-        _ => Vec3::new(0.0, 0.0, 1.0),
-    };
-    let sign = if axis.dot(cam.toward_eye()) >= 0.0 {
+    let sign = if h.direction().dot(cam.toward_eye()) >= 0.0 {
         1.0
     } else {
         -1.0
     };
     d.to_degrees() * sign
+}
+
+/// The rotation angles after a ring drag turned them by `turn` degrees: within half a turn
+/// either way, to a tenth of a degree. The rings are drawn about the plate's directions,
+/// so they turn about those.
+pub fn turned_by(rotation: Vec3, h: Handle, turn: f32) -> Vec3 {
+    let wrap = |a: f32| {
+        let a = (a + 180.0).rem_euclid(360.0) - 180.0;
+        (a * 10.0).round() / 10.0
+    };
+    let r = match h {
+        Handle::RotateX => rotation_turned_about(rotation, 0, turn),
+        Handle::RotateY => rotation_turned_about(rotation, 1, turn),
+        _ => rotation + Vec3::new(0.0, 0.0, turn),
+    };
+    Vec3::new(wrap(r.x), wrap(r.y), wrap(r.z))
+}
+
+/// How far along the line through `origin` the mouse is, in lengths of `dir` (1 long):
+/// the point of the line nearest to the mouse ray. `None` when they run side by side.
+pub fn along_line(cam: &Camera, rect: Rect, origin: Vec3, dir: Vec3, at: Pos2) -> Option<f32> {
+    let (eye, ray) = cam.ray(at, rect);
+    let ray = ray.normalized();
+    let slant = ray.dot(dir);
+    let apart = 1.0 - slant * slant;
+    if apart < 1e-3 {
+        return None;
+    }
+    let from_eye = origin - eye;
+    Some((ray.dot(from_eye) * slant - dir.dot(from_eye)) / apart)
+}
+
+/// Where the mouse ray meets the plane through `origin` that `normal` stands on.
+pub fn plane_point(cam: &Camera, rect: Rect, origin: Vec3, normal: Vec3, at: Pos2) -> Option<Vec3> {
+    let (eye, ray) = cam.ray(at, rect);
+    let slant = ray.normalized().dot(normal);
+    if slant.abs() < 1e-3 {
+        return None;
+    }
+    let along = (origin - eye).dot(normal) / ray.dot(normal);
+    (along > 0.0).then(|| eye + ray * along)
 }
 
 /// Uniform scale from dragging a corner: how far the mouse is from the centre now,
@@ -359,11 +480,11 @@ pub fn scale_ratio(center: Pos2, start: Pos2, now: Pos2) -> f32 {
 mod tests {
     use super::*;
 
-    fn cube_bounds() -> Bounds {
-        Bounds {
+    fn cube_bounds() -> Frame {
+        Frame::from(&Bounds {
             min: Vec3::new(-10.0, -10.0, 0.0),
             max: Vec3::new(10.0, 10.0, 20.0),
-        }
+        })
     }
 
     fn view() -> (Camera, Rect) {
@@ -377,8 +498,8 @@ mod tests {
     fn pressing_the_centre_moves_freely_not_along_one_axis() {
         let (cam, rect) = view();
         let b = cube_bounds();
-        let centre = cam.project(b.center(), rect).unwrap().0;
-        assert_eq!(pick(&cam, rect, &b, Tool::Move, centre), None);
+        let centre = cam.project(b.center, rect).unwrap().0;
+        assert_eq!(pick(&cam, rect, &b, &handles(Tool::Move), centre), None);
     }
 
     #[test]
@@ -408,20 +529,26 @@ mod tests {
     fn each_tool_grabs_its_own_handles() {
         let (cam, rect) = view();
         let b = cube_bounds();
-        let px = cam.world_per_pixel(b.center(), rect);
+        let px = cam.world_per_pixel(b.center, rect);
         let tip = cam
             .project(arrow_tip(&b, Handle::MoveX, px), rect)
             .unwrap()
             .0;
-        assert_eq!(pick(&cam, rect, &b, Tool::Move, tip), Some(Handle::MoveX));
+        assert_eq!(
+            pick(&cam, rect, &b, &handles(Tool::Move), tip),
+            Some(Handle::MoveX)
+        );
         let ytip = cam
             .project(arrow_tip(&b, Handle::MoveY, px), rect)
             .unwrap()
             .0;
-        assert_eq!(pick(&cam, rect, &b, Tool::Move, ytip), Some(Handle::MoveY));
-        let corner = cam.project(corners(&b)[6], rect).unwrap().0;
         assert_eq!(
-            pick(&cam, rect, &b, Tool::Scale, corner),
+            pick(&cam, rect, &b, &handles(Tool::Move), ytip),
+            Some(Handle::MoveY)
+        );
+        let corner = cam.project(b.point(CORNERS[6]), rect).unwrap().0;
+        assert_eq!(
+            pick(&cam, rect, &b, &handles(Tool::Scale), corner),
             Some(Handle::ScaleCorner(6))
         );
         assert_eq!(
@@ -429,7 +556,7 @@ mod tests {
                 &cam,
                 rect,
                 &b,
-                Tool::Move,
+                &handles(Tool::Move),
                 corner + egui::vec2(200.0, 200.0)
             ),
             None
@@ -441,7 +568,7 @@ mod tests {
             .unwrap()
             .0;
         assert_eq!(
-            pick(&cam, rect, &b, Tool::Rotate, on_z),
+            pick(&cam, rect, &b, &handles(Tool::Rotate), on_z),
             Some(Handle::RotateZ)
         );
     }

@@ -15,7 +15,6 @@ mod bgcode;
 mod codec;
 mod contour;
 mod cut;
-#[cfg(test)]
 mod design;
 mod device_ui;
 mod formats;
@@ -38,6 +37,7 @@ mod presets;
 mod printer;
 mod profiles;
 mod project;
+mod raster;
 mod recent;
 mod repair;
 mod sequential;
@@ -66,6 +66,9 @@ Usage:
                                               (a serial port such as /dev/ttyUSB0 or COM3
                                               connects over USB at 115200 baud)
   gcodecraft --device                         open on the Device page (known printers)
+  gcodecraft --design                         open on the Design page (build models from shapes)
+  gcodecraft --design-fixture box             open on the Design page with a demo design
+                                              (box or bracket; add --preview to slice it)
   gcodecraft --tool move|scale|rotate MODEL   start with this selection tool
   gcodecraft --file-menu                      open with the File menu showing
   gcodecraft --connect ADDRESS --camera big|max
@@ -116,6 +119,8 @@ struct Args {
     preview: bool,
     connect: Option<String>,
     device: bool,
+    design: bool,
+    design_fixture: Option<design::fixture::Build>,
     tool: Option<String>,
     file_menu: bool,
     camera: Option<bool>,
@@ -162,6 +167,11 @@ fn parse_args(raw: impl Iterator<Item = String>) -> Result<Option<Args>, String>
             "--preview" => a.preview = true,
             "--connect" => a.connect = Some(value("--connect")?),
             "--device" => a.device = true,
+            "--design" => a.design = true,
+            "--design-fixture" => {
+                a.design_fixture = Some(design::fixture::named(&value("--design-fixture")?)?);
+                a.design = true;
+            }
             "--tool" => a.tool = Some(value("--tool")?),
             "--file-menu" => a.file_menu = true,
             "--camera" => {
@@ -260,6 +270,8 @@ fn run_window(args: Args) -> ExitCode {
         slice_on_start: args.preview,
         connect: args.connect,
         device_page: args.device,
+        design_page: args.design,
+        design_fixture: args.design_fixture,
         tool: args.tool.clone(),
         file_menu: args.file_menu,
         camera: args.camera,

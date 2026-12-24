@@ -198,6 +198,7 @@ Left floating tool strip, styled like Prepare's `tool_bar`
 | Workplane | W | place the workplane on a face or base plane, offset it |
 | Hole | H | toggle the selection to hole (or solid) |
 | Group / Ungroup | G / Ctrl+Shift+G | boolean group (solid + holes), dissolve a group |
+| Measure | T | tape, framing square and protractor between picked points |
 | Align | A | align bounds/centres on X/Y/Z, align faces (M2) |
 | Mirror | - | mirror the selection (copy or flip) |
 | Undo / Redo | Ctrl+Z / Ctrl+Y | named steps in the tooltip |
@@ -233,13 +234,15 @@ ordinary Prepare plate objects:
 4. Any Prepare objects previously produced from the same design plate are
    replaced. Their Prepare-side per-object overrides, height ranges and
    modifier volumes are carried over to the replacement when counts match by
-   source body id; manually imported objects are never touched.
+   source body id; manually imported objects, and copies made in Prepare, are
+   never touched.
 5. Handoff is all-or-nothing per plate. If evaluation is still running, a body
    failed, or a result is not watertight, the Prepare plate is left as it was
    and the Design tab reports why.
 6. Each prepared object records its source (`design plate`, `body id`) in the
    project, so a later send updates the same object.
-7. The status bar reports the number of objects sent and the time taken.
+7. The status bar reports the number of objects sent, and which of them were set
+   down on the plate because they floated above or reached below it.
 8. In Prepare the objects are ordinary plate objects: movable, rotatable,
    scalable, splittable, with overrides and modifiers. Editing them in Prepare
    does not change the design.
@@ -273,14 +276,14 @@ Priority is the milestone in the plan (M0-M7). "M7+" means polish or deferred.
 | FR-1.3 | Existing tabs, their order and their default (Prepare) are unchanged; `--design` opens on Design. | M0 |
 | FR-1.4 | Design edits survive tab switches, are included in the unsaved-changes check, and are saved, discarded or cancelled through the existing New/Open/close prompts. | M1 |
 | FR-1.5 | Design keyboard shortcuts act only while the Design tab is active and the pointer is not in a text field. | M1 |
-| FR-1.6 | `--screenshot OUT.png --design [--design-fixture NAME]` loads a built-in demo design, draws the Design tab and saves a PNG, so UI checks are scriptable. | M0 |
+| FR-1.6 | `--screenshot OUT.png --design [--design-fixture NAME]` loads a built-in demo design, draws the Design tab and saves a PNG, so UI checks are scriptable. With `--preview` the demo is also sent to Prepare and sliced. | M0 |
 
 ### 4.2 Document model
 
 | ID | Requirement | Phase |
 |---|---|---|
 | FR-2.1 | A design holds plates, bodies, groups, features, sketches, workplanes, guides, reference points and notes, each with stable ids. | M0 |
-| FR-2.2 | Every body has: id, name, kind, parameters, transform (position, rotation, scale as required by kind), colour, hole flag, visible flag, locked flag, group reference. | M0 |
+| FR-2.2 | Every body has: id, name, kind, parameters, transform (position, rotation, scale as required by kind), colour, hole flag, visible flag, locked flag. | M0 |
 | FR-2.3 | Body kinds: primitive, imported mesh, sketch-derived solid and generated part. | M0/M4/M5 |
 | FR-2.4 | Loading or editing rejects duplicate ids, dangling references and feature cycles without panicking; the offending item is reported. | M0 |
 | FR-2.5 | Limits: at most 2000 bodies per design, group nesting depth 32, 2 million triangles per evaluated body; exceeding a limit gives an error, not a hang. | M1 |
@@ -304,7 +307,7 @@ Priority is the milestone in the plan (M0-M7). "M7+" means polish or deferred.
 | FR-4.1 | The design viewport draws the printer plate, grid, volume outline, axis arrows, bodies, holes, selection, hover, workplane, guides and measurement overlays. | M0 |
 | FR-4.2 | Orbit, pan and zoom behave exactly as in Prepare (same `Camera`, same mouse and wheel handling). | M0 |
 | FR-4.3 | Clicking selects the front-most visible body under the pointer, with a small pick tolerance; holes are pickable when visible. | M0 |
-| FR-4.4 | The viewport redraws from a cached projected face list keyed by camera and document revision, as Prepare does. | M0 |
+| FR-4.4 | The viewport redraws the bodies from a cached picture keyed by camera, view size, document revision and finished shapes. | M0 |
 | FR-4.5 | When a body's evaluation changes, its mesh is updated without blocking the UI thread. | M0 |
 
 ### 4.5 Transforms and interaction
@@ -328,10 +331,10 @@ Priority is the milestone in the plan (M0-M7). "M7+" means polish or deferred.
 |---|---|---|
 | FR-6.1 | Toggling a body to a hole makes it subtract from solids in the same group instead of appearing as a solid; holes outside a group do not print and are hidden at handoff. | M1 |
 | FR-6.2 | Group combines its members by boolean operations: solid members union, hole members subtract; nested groups are evaluated inside-out. | M1 |
-| FR-6.3 | Ungroup dissolves a group: boolean groups bake their result into a single body; bundles dissolve into their members. | M1 |
+| FR-6.3 | Ungroup dissolves a group into its members, placed as they were seen in it; Merge bakes a boolean group's result into a single body. | M1 |
 | FR-6.4 | A bundle (non-boolean group) moves, copies and deletes as one unit and keeps its children editable. | M2 |
 | FR-6.5 | Intersect keeps only the overlap of the selected bodies. | M1 |
-| FR-6.6 | Mirror duplicates or flips the selection about the X, Y or Z plane of the plate or workplane. | M1 |
+| FR-6.6 | Mirror flips the selection in place along X, Y or Z, or adds a mirrored copy against its right, back or top side. | M1 |
 | FR-6.7 | Array creates linear, grid and circular copies with count and spacing; the copies stay editable as a pattern feature. | M2 |
 | FR-6.8 | Booleans are robust for coincident faces, tangent bodies, fully enclosed holes and non-manifold input (rejected with a message); results are watertight and deterministic. | M1 |
 
@@ -413,7 +416,7 @@ Priority is the milestone in the plan (M0-M7). "M7+" means polish or deferred.
 
 | ID | Requirement | Phase |
 |---|---|---|
-| FR-13.1 | A "Send to Prepare" button on the Design top bar performs the handoff; pressing Slice on the Design tab sends first and then slices. | M1 |
+| FR-13.1 | A "Send to Prepare" button at the bottom right of the Design view, below "Slice plate", performs the handoff; pressing Slice on the Design tab sends first and then slices. | M1 |
 | FR-13.2 | Handoff evaluates the active design plate (or all plates when chosen), turns each solid into a `Mesh` and a `PlacedObject`, and maps design plate n to Prepare plate n, creating missing Prepare plates at the current printer bed. | M1 |
 | FR-13.3 | Objects previously sent from the same design plate are replaced, carrying over their Prepare-side overrides, height ranges and modifiers; other Prepare objects are untouched. The whole handoff is recorded as one step in the Prepare undo history, so Ctrl+Z in Prepare restores the previous objects. | M1 |
 | FR-13.4 | Handoff is refused, with a reason shown in Design and nothing changed in Prepare, when evaluation is incomplete, a body is invalid, or a result mesh is not watertight. | M1 |
@@ -449,25 +452,34 @@ DesignDoc {
   name, units, active_plate: PlateId,
   plates: Vec<DesignPlate>,        // id, name
   bodies: Vec<Body>,               // id, name, plate, kind, transform, colour,
-                                   // hole, visible, locked, group
-  groups: Vec<Group>,              // id, kind: Boolean | Bundle, op, members
+                                   // hole, visible, locked, pivot, bundle
+  bundles: Vec<Bundle>,            // id, name
   features: Vec<Feature>,          // id, kind, target, params, operands
   sketches: Vec<Sketch>,           // id, workplane, curves, constraints
-  workplanes: Vec<Workplane>,      // id, base, origin, normal
-  guides: Vec<Guide>,              // reference points and guide lines
+  workplane: Option<Workplane>,    // base, offset, rotation; none = the plate
+  marks: Vec<Mark>,                // reference points and guide lines
   notes: Vec<Note>,
 }
 ```
 
-- `BodyId`, `GroupId`, `FeatureId`, `SketchId` and `PlateId` are opaque ids
+- `BodyId`, `FeatureId`, `SketchId` and `PlateId` are opaque ids
   serialised as short strings; references are by id, never by array position,
   including the document's `active_plate`. The design-plate-to-Prepare-plate
   mapping at handoff (FR-13.2) is an ordering rule between the two plate lists,
   not a reference inside the document.
-- `BodyKind`: `Primitive(Primitive)`, `Mesh(MeshRef)`, `SketchSolid { sketch,
-  feature }`, `Generated(Generator)`. Imported meshes are stored once in a
-  design-level mesh table keyed by id.
-- `Feature`: `Group`, `Fillet`, `Chamfer`, `Shell`, `Mirror`, `Array`, `Split`,
+- `BodyKind`: `Primitive(Primitive)`, `Mesh(Surface)`, `Group(Group)`,
+  `SketchSolid { sketch, feature }`, `Generated(Generator)`.
+- A group is itself a body, so it is moved, sized, coloured, copied and made a
+  hole like any other. It owns its member bodies, placed from its middle, and
+  their finished shape, so nothing can be in two groups or inside itself. An
+  array is a group with one member and a `Pattern` that says where the copies go.
+- A body's `pivot`, the point it turns about, is kept as a share of its size, so
+  it stays at its corner or middle when the body is sized.
+- A bundle (non-boolean group) is only a name: its bodies stay in the document's
+  list, next to each other, and each says which bundle it is in. A bundle can't
+  hold another bundle.
+- Imported meshes are stored once in a design-level mesh table keyed by id.
+- `Feature`: `Fillet`, `Chamfer`, `Shell`, `Mirror`, `Split`,
   `Offset`, `DeleteFace`, `Extrude`, `Revolve`, `Sweep`, `Loft`,
   `Simplify`, `MakeExact`, `Thread`, `Gear`, `Pulley`, ... Each feature names
   its target body and its operands by id; evaluation order is a topological
@@ -495,16 +507,20 @@ Written inside the existing `.gcodecraft` JSON object (see `src/project.rs`):
         "shape": "box", "params": { "x": 20.0, "y": 20.0, "z": 10.0 },
         "position": [0.0, 0.0, 5.0], "rotation": [0.0, 0.0, 0.0],
         "colour": "#4a90e2", "hole": false, "visible": true, "locked": false
-      }
+      },
+      {
+        "id": "b4", "name": "Group", "plate": "p0", "kind": "group",
+        "op": "join", "scale": [1.0, 1.0, 1.0], "members": [ ... ], ...
+      },
+      { "id": "b7", "name": "Solid", "plate": "p0", "kind": "mesh",
+        "mesh": "m1", ... }
     ],
-    "groups": [ { "id": "g1", "kind": "boolean", "op": "union",
-                  "members": ["b1", "b2"] } ],
     "features": [],
     "sketches": [],
-    "workplanes": [],
+    "workplane": { "base": [0.0, -10.0, 5.0], "offset": 0.0, "rotation": [90.0, 0.0, 0.0] },
     "guides": [],
     "notes": [],
-    "meshes": []
+    "meshes": [ { "id": "m1", "mesh": "<base64 f32 triangles>" } ]
   },
   "objects": [ ... ]
 }
@@ -513,6 +529,11 @@ Written inside the existing `.gcodecraft` JSON object (see `src/project.rs`):
 - A project with no design omits `design` and keeps the version written today
   (`ONE_PLATE_VERSION` = 1 for one plate, `VERSION` = 2 for several plates) and
   the current JSON shape byte-for-byte.
+- `features`, `sketches` and `notes` are written from the milestone that adds them,
+  `guides` (the marks) when there are any, and `workplane` when it is not on the plate.
+- A design that can't be read is reported, kept in the project and saved again as
+  it was, until the user starts a new design. A group's shape is worked out again
+  on opening.
 - The design block has its own `"version"` for future migrations, independent
   of the project version.
 - `PlacedObject` in `objects` gains an optional `source_design` object
@@ -523,8 +544,8 @@ Written inside the existing `.gcodecraft` JSON object (see `src/project.rs`):
 - Ids are unique and references resolve; a feature tree is acyclic.
 - Numbers are clamped on load (sizes above 0 and at most 100000 mm, rotation
   finite, radii positive).
-- Limits: 2000 bodies, 32 nesting depth, 2M triangles per evaluated body,
-  64 MB design block. Exceeding gives a clear message and refuses the action.
+- Limits: 2000 bodies, 32 nesting depth, 2M triangles per evaluated body.
+  Exceeding one gives a clear message and refuses the action.
 
 ## 6. Architecture
 
@@ -535,7 +556,11 @@ Written inside the existing `.gcodecraft` JSON object (see `src/project.rs`):
 | `src/design/mod.rs` | `DesignDoc`, ids, plates, selection, validation, revision counter |
 | `src/design/primitive.rs` | Primitive parameter types and default sizes |
 | `src/design/body.rs` | `Body`, `BodyKind`, transforms, hole/visibility rules |
-| `src/design/feature.rs` | Groups, features, dependency order, evaluation graph |
+| `src/design/group.rs` | Groups: joining, cutting and intersecting bodies, ungrouping, mirroring |
+| `src/design/file.rs` | Writes and reads the project file's `design` block |
+| `src/design/steps.rs` | Names undo steps from how the design changed |
+| `src/design/handoff.rs` | Sends finished solids to Prepare as plate objects |
+| `src/design/feature.rs` | Features, dependency order, evaluation graph |
 | `src/design/kernel.rs` | Geometry kernel trait and the selected implementation adapter |
 | `src/design/scene.rs` | Evaluation job (thread + mpsc + progress), derived mesh cache, bounds/volume |
 | `src/design/sketch.rs` | Sketch data, constraint solver, profile extraction |
@@ -544,9 +569,13 @@ Written inside the existing `.gcodecraft` JSON object (see `src/project.rs`):
 | `src/design/tools.rs` | Design tools: handle sets, drag maths, edge/face picking |
 | `src/design/parts.rs` | Parametric generators (threads, gears, pulleys, lids, helpers) |
 | `src/design/check.rs` | Print check, print analysis, overhang classification, estimates |
-| `src/design/io.rs` | Design import/export (STL/OBJ/3MF/SVG/DXF/STEP/PNG/PDF) |
+| `src/design/io.rs` | Design import/export (STL/OBJ/3MF; later SVG/DXF/STEP/PNG/PDF); the file formats themselves are in `src/formats.rs` |
+| `src/raster.rs` | Paints solids into a picture with a depth per pixel, so overlapping bodies hide each other correctly |
+| `src/design/outline.rs` | A body's outline as seen from the eye |
+| `src/design/shape_icon.rs` | Line drawings of the shapes for the Shapes card |
 | `src/design/view.rs` | Design-specific drawing on top of `view3d` (holes, guides, workplane) |
 | `src/app/design_ui.rs` | Design tab UI: top-bar additions, right panel, tool strip, overlays |
+| `src/app/design_ui/properties.rs` | Properties card and the actions on the selected shapes |
 | `src/theme.rs` | New design colours added as constants |
 | `src/app.rs` | `Mode::Design`, design state, routing in `App::ui` |
 | `src/app/prepare_ui.rs` | Tab label array gets the Design entry |

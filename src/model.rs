@@ -132,8 +132,7 @@ impl Mesh {
         Ok(Mesh { triangles })
     }
 
-    /// Writes the mesh as a binary STL (tests only).
-    #[cfg(test)]
+    /// The mesh as a binary STL file.
     pub fn to_binary_stl(&self) -> Vec<u8> {
         let mut out = vec![0u8; 80];
         out.extend_from_slice(&(self.triangles.len() as u32).to_le_bytes());
@@ -287,6 +286,9 @@ pub struct PlacedObject {
     pub ranges: Vec<crate::overrides::HeightRange>,
     /// Volumes inside which its infill differs.
     pub modifiers: Vec<crate::modifier::Modifier>,
+    /// The design's body it was made from, if it was sent from the Design tab. Pieces
+    /// keep it; copies don't.
+    pub source: Option<crate::design::handoff::Source>,
 }
 
 impl PlacedObject {
@@ -302,16 +304,12 @@ impl PlacedObject {
             overrides: Default::default(),
             ranges: Vec::new(),
             modifiers: Vec::new(),
+            source: None,
         }
     }
 
     fn rotate(&self, v: Vec3) -> Vec3 {
-        let (sx, cx) = self.rotation.x.to_radians().sin_cos();
-        let (sy, cy) = self.rotation.y.to_radians().sin_cos();
-        let (sz, cz) = self.rotation.z.to_radians().sin_cos();
-        let v = Vec3::new(v.x, v.y * cx - v.z * sx, v.y * sx + v.z * cx);
-        let v = Vec3::new(v.x * cy + v.z * sy, v.y, -v.x * sy + v.z * cy);
-        Vec3::new(v.x * cz - v.y * sz, v.x * sz + v.y * cz, v.z)
+        v.turned(self.rotation)
     }
 
     /// Triangles in plate coordinates; the object always rests on the plate (z = 0).
@@ -518,6 +516,7 @@ impl PlacedObject {
                 o.overrides = self.overrides.clone();
                 o.ranges = self.ranges.clone();
                 o.modifiers = self.modifiers.clone();
+                o.source = self.source;
                 o
             })
             .collect()
@@ -549,6 +548,7 @@ impl PlacedObject {
                 let mut o = PlacedObject::new(format!("{} ({side})", self.name), m);
                 (o.x, o.y, o.extruder) = (self.x, self.y, self.extruder);
                 o.overrides = self.overrides.clone();
+                o.source = self.source;
                 // The lower part keeps its heights; the upper one is turned over.
                 if side == "lower" {
                     o.ranges = self.ranges.clone();
@@ -588,6 +588,60 @@ fn triangle_normal(triangle: Option<&Triangle>) -> Option<Vec3> {
 pub fn rotation_turned_about(rotation: Vec3, axis: usize, degrees: f32) -> Vec3 {
     let turn = axis_matrix(axis, (degrees as f64).to_radians());
     angles_of(&mat_mul(&turn, &rotation_matrix(rotation)))
+}
+
+/// The angles of a turn by `inner` followed by a turn by `outer`.
+pub fn rotation_inside(outer: Vec3, inner: Vec3) -> Vec3 {
+    tidy(angles_of(&mat_mul(
+        &rotation_matrix(outer),
+        &rotation_matrix(inner),
+    )))
+}
+
+/// The angles after turning further, the shortest way, so that what pointed along `from`
+/// points along `to` (both of length 1).
+pub fn rotation_towards(rotation: Vec3, from: Vec3, to: Vec3) -> Vec3 {
+    let wide = |v: Vec3| [v.x as f64, v.y as f64, v.z as f64];
+    let (cos, axis) = (from.dot(to) as f64, wide(from.cross(to)));
+    let turn: Mat3 = if cos > -0.999_999 {
+        // Rodrigues' formula, with the axis as long as the turn's sine.
+        let [x, y, z] = axis;
+        let k = 1.0 / (1.0 + cos);
+        [
+            [cos + x * x * k, x * y * k - z, x * z * k + y],
+            [x * y * k + z, cos + y * y * k, y * z * k - x],
+            [x * z * k - y, y * z * k + x, cos + z * z * k],
+        ]
+    } else {
+        // Half a turn about any line square to `from`; a level one keeps shapes upright.
+        let level = Vec3::new(-from.y, from.x, 0.0);
+        let [x, y, z] = wide(match level.length() > 1e-3 {
+            true => level.normalized(),
+            false => Vec3::new(1.0, 0.0, 0.0),
+        });
+        [
+            [2.0 * x * x - 1.0, 2.0 * x * y, 2.0 * x * z],
+            [2.0 * x * y, 2.0 * y * y - 1.0, 2.0 * y * z],
+            [2.0 * x * z, 2.0 * y * z, 2.0 * z * z - 1.0],
+        ]
+    };
+    tidy(angles_of(&mat_mul(&turn, &rotation_matrix(rotation))))
+}
+
+/// The angles that show a turned shape's mirror image across world axis `axis`, when the
+/// shape itself was mirrored along its `own` axis (0 = X, 1 = Y, 2 = Z).
+pub fn rotation_mirrored(rotation: Vec3, axis: usize, own: usize) -> Vec3 {
+    let mut m = rotation_matrix(rotation);
+    m[axis].iter_mut().for_each(|v| *v = -*v);
+    m.iter_mut().for_each(|row| row[own] = -row[own]);
+    tidy(angles_of(&m))
+}
+
+/// Takes out the last digits that working with a matrix leaves, so that 90 stays 90.
+fn tidy(angles: Vec3) -> Vec3 {
+    // Adding zero turns -0 into 0.
+    let round = |a: f32| (a * 1000.0).round() / 1000.0 + 0.0;
+    Vec3::new(round(angles.x), round(angles.y), round(angles.z))
 }
 
 type Mat3 = [[f64; 3]; 3];

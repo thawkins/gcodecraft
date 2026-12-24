@@ -1,7 +1,8 @@
-//! Line icons for the selection tool strip (Move, Scale, Rotate, Face), drawn with the
+//! Line icons for the selection tool strip (Move, Scale, Rotate, Face, Workplane, Align, Measure), drawn with the
 //! painter so they stay sharp at any size and need no image files. Original drawings using
 //! common symbols: a four-way arrow, a small box growing into a large one, a curved arrow,
-//! and a tilted face with an arrow down to a plate line.
+//! a tilted face with an arrow down to a plate line, a sheet of squares, two boxes
+//! meeting at a line, and a ruler.
 
 use crate::gizmo::Tool;
 use eframe::egui::{self, Color32, Pos2, Rect, Shape, Stroke, Vec2};
@@ -79,6 +80,44 @@ pub fn draw(painter: &egui::Painter, rect: Rect, tool: Tool, color: Color32) {
                 stroke,
             );
             arrow_head(painter, tip, d, head, color);
+        }
+        Tool::Measure => {
+            // A ruler from corner to corner, with marks along one side.
+            let (along, across) = (Vec2::new(0.72, -0.7) * s, Vec2::new(0.7, 0.72) * s);
+            let at = |a: f32, b: f32| c + along * (a - 0.5) * 0.9 + across * (b - 0.5) * 0.36;
+            let edge = [at(0.0, 0.0), at(1.0, 0.0), at(1.0, 1.0), at(0.0, 1.0)];
+            painter.add(Shape::closed_line(edge.to_vec(), stroke));
+            for i in 1..6 {
+                let (a, deep) = (i as f32 / 6.0, if i % 2 == 0 { 0.6 } else { 0.4 });
+                painter.line_segment([at(a, 0.0), at(a, deep)], stroke);
+            }
+        }
+        Tool::Align => {
+            // Two boxes against the line where they meet.
+            let x = c.x + s * 0.04;
+            let line = [c.y - s * 0.38, c.y + s * 0.38].map(|y| Pos2::new(x, y));
+            painter.extend(Shape::dashed_line(&line, stroke, s * 0.1, s * 0.07));
+            for (left, half_height) in [(x - s * 0.38, 0.2), (x + s * 0.06, 0.3)] {
+                let box_ = Rect::from_min_max(
+                    Pos2::new(left, c.y - s * half_height),
+                    Pos2::new(left + s * 0.32, c.y + s * half_height),
+                );
+                painter.rect_stroke(box_, 1.0, stroke, egui::StrokeKind::Middle);
+            }
+        }
+        Tool::Workplane => {
+            // A sheet lying flat, with lines across it.
+            let sheet = |across: f32, deep: f32| {
+                c + Vec2::new((across + deep * 0.35) * s * 0.36, -deep * s * 0.24)
+            };
+            let corners = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)];
+            let edge = corners.map(|(x, y)| sheet(x, y)).to_vec();
+            painter.add(Shape::closed_line(edge, stroke));
+            let thin = Stroke::new(stroke.width * 0.6, color);
+            for at in [-0.33, 0.33] {
+                painter.line_segment([sheet(at, -1.0), sheet(at, 1.0)], thin);
+                painter.line_segment([sheet(-1.0, at), sheet(1.0, at)], thin);
+            }
         }
     }
 }

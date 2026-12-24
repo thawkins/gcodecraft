@@ -11,6 +11,29 @@ Status:
 * **Simpler**: a smaller version of the same idea.
 * **Not yet**: left out this round.
 
+## Designing models (src/design/, src/app/design_ui.rs)
+
+The Design tab is GcodeCraft's own. It is being built in steps, listed in
+[docs/DESIGN_TAB_PLAN.md](docs/DESIGN_TAB_PLAN.md).
+
+| Feature | GcodeCraft |
+|---|---|
+| Basic shapes | **Yes (new)**: box, cylinder, cone, sphere, tube, torus, wedge, prism and pyramid, added with one click |
+| Move, size and turn | **Yes (new)**: handles in the view (M, S, R), or exact numbers on the Properties card; also name, colour, hide, lock, duplicate and mirror |
+| Holes and groups | **Yes (new)**: a shape marked as a hole (H) is cut out of the solids it is grouped with (Ctrl+G). Intersect keeps only what the shapes share; Merge makes one fixed shape; Ungroup (Ctrl+Shift+G) gives the parts back |
+| Undo / redo | **Yes (new)**: the Design tab has its own steps, and the Edit menu names each one |
+| Import and export | **Yes (new)**: STL, OBJ and 3MF, the whole design or the selection. Exported 3MF files carry names and colours; colours are not read back in |
+| Send to Prepare, Slice plate | **Yes (new)**: puts each solid on the plate as an object. Sending again replaces it and keeps its own print settings |
+| Snapping | **Yes (new)**: while moving or pulling a side, to the grid, the plate's middle, and other shapes' sides, inner walls and middles, with a dashed guide line; hold Alt to leave it out |
+| Workplane | **Yes (new)**: work on the face of a shape (W), or on an upright plane, with an offset; new shapes stand on it and dragged ones slide along it |
+| Set down on a face | **Yes (new)**: with the Face tool (F), click another shape's face to rest the selection on it, sloping or not; Shift sinks it in until its top is level. Clicking its own face lays that on the plate |
+| Align | **Yes (new)**: bring selected shapes in line by their sides or middles; or, with the Align faces tool (A), put a face of one shape against a face of another, with an optional gap |
+| Reference points and guide lines | **Yes (new)**: right-click a shape to mark a corner, an edge's or face's middle, or any place, or to add a line beside an edge; drag them or type their numbers; shapes snap to them |
+| Measure | **Yes (new)**: the Measure tool (T) shows the distance, the width, depth and height, or the angle between points; it picks corners and edges |
+| Moving several shapes, arrays, pivot | **Yes (new)**: selected shapes move, turn and size together; a shape can be repeated in a line, grid or circle whose count and spacing stay adjustable; the point a shape turns about can be dragged or typed |
+| Bundles and the object list | **Yes (new)**: a bundle keeps shapes together without joining them; the Objects card shows bundles, groups and their parts, hides or locks each row, and rows can be dragged into another order |
+| Sketches, text, rounded edges | Not yet |
+
 ## Preparing models
 
 | Feature | GcodeCraft |
@@ -42,6 +65,7 @@ and Save project as… (Ctrl+Shift+S), plus Add model and Export G-code. A proje
 (`.gcodecraft`, JSON) holds:
 * every object on the plate: name, shape (stored in the file, so the original STL/3MF
   may move), position, rotation and scale
+* the design on the Design tab, if there is one
 * all process settings, the quality preset and the filament with its temperatures
 * the printer profile with all its edited values (plate size, nozzle, retraction, purge,
   Klipper)

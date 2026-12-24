@@ -22,6 +22,16 @@ pub(super) enum ProcessTab {
 /// Nozzle sizes offered in the Printer box.
 const NOZZLES: [f32; 4] = [0.2, 0.4, 0.6, 0.8];
 
+/// The page tabs in the top bar, in the order shown.
+pub(super) const TABS: [(Mode, &str); 4] = [
+    (Mode::Design, "Design"),
+    (Mode::Prepare, "Prepare"),
+    (Mode::Preview, "Preview"),
+    (Mode::Printer, "Device"),
+];
+/// Room for the four tabs: 104 wide each, with gaps of 10.
+const TABS_WIDTH: f32 = 460.0;
+
 impl GcodeCraftApp {
     pub(super) fn top_bar(&mut self, ui: &mut Ui) {
         let full = ui.max_rect();
@@ -43,15 +53,12 @@ impl GcodeCraftApp {
             }
         });
         // Page tabs in the middle of the bar.
-        let tabs = egui::Rect::from_center_size(full.center(), egui::vec2(360.0, full.height()));
+        let tabs =
+            egui::Rect::from_center_size(full.center(), egui::vec2(TABS_WIDTH, full.height()));
         ui.scope_builder(egui::UiBuilder::new().max_rect(tabs), |ui| {
             ui.horizontal_centered(|ui| {
                 ui.spacing_mut().item_spacing.x = 10.0;
-                for (mode, label) in [
-                    (Mode::Prepare, "Prepare"),
-                    (Mode::Preview, "Preview"),
-                    (Mode::Printer, "Device"),
-                ] {
+                for (mode, label) in TABS {
                     let on = self.mode == mode;
                     let text = RichText::new(label).size(16.0).strong();
                     let button = if on {
@@ -88,7 +95,12 @@ impl GcodeCraftApp {
                 }
                 if ui
                     .button("Open model")
-                    .on_hover_text("Add STL, OBJ or 3MF files to the plate (Ctrl+O)")
+                    .on_hover_text(match self.mode {
+                        Mode::Design => "Add STL, OBJ or 3MF files to the design (Ctrl+O)",
+                        Mode::Prepare | Mode::Preview | Mode::Printer => {
+                            "Add STL, OBJ or 3MF files to the plate (Ctrl+O)"
+                        }
+                    })
                     .clicked()
                 {
                     self.open_dialog();

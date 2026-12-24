@@ -7,7 +7,7 @@ use crate::slicer::{PathKind, SliceResult};
 use crate::theme;
 use eframe::egui::{self, Color32, Pos2, Rect, Shape, Stroke};
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Camera {
     /// Degrees around the vertical axis; 0 looks at the plate from the front.
     pub yaw: f32,
@@ -18,6 +18,8 @@ pub struct Camera {
 }
 
 const FOV_DEG: f32 = 40.0;
+/// Points nearer to the eye than this (mm) are not drawn.
+pub const NEAREST: f32 = 1.0;
 
 impl Camera {
     pub fn for_plate(bed_x: f32, bed_y: f32) -> Self {
@@ -61,11 +63,16 @@ impl Camera {
 
     /// Where the mouse ray meets the plate (z = 0).
     pub fn plate_point(&self, screen: Pos2, rect: Rect) -> Option<Vec3> {
+        self.level_point(screen, rect, 0.0)
+    }
+
+    /// Where the mouse ray meets the level plane at `height`.
+    pub fn level_point(&self, screen: Pos2, rect: Rect, height: f32) -> Option<Vec3> {
         let (eye, dir) = self.ray(screen, rect);
         if dir.z.abs() < 1e-6 {
             return None;
         }
-        let t = -eye.z / dir.z;
+        let t = (height - eye.z) / dir.z;
         (t > 0.0).then(|| eye + dir * t)
     }
 
@@ -96,7 +103,8 @@ impl Camera {
         forward * -1.0
     }
 
-    fn light_dir(&self) -> Vec3 {
+    /// Where the light on the models comes from: over the viewer's shoulder.
+    pub fn light_dir(&self) -> Vec3 {
         let (_, forward, right, up) = self.basis();
         (forward * -1.0 + up * 0.6 + right * 0.3).normalized()
     }
@@ -104,9 +112,10 @@ impl Camera {
 
 /// A camera's view basis and screen mapping for one rect, worked out once so that
 /// projecting many points (a whole mesh or toolpath) does not redo the trigonometry.
-struct View {
-    eye: Vec3,
-    forward: Vec3,
+pub struct View {
+    pub eye: Vec3,
+    /// Unit vector from the eye into the picture.
+    pub forward: Vec3,
     right: Vec3,
     up: Vec3,
     focal: f32,
@@ -114,7 +123,7 @@ struct View {
 }
 
 impl View {
-    fn new(cam: &Camera, rect: Rect) -> Self {
+    pub fn new(cam: &Camera, rect: Rect) -> Self {
         let (eye, forward, right, up) = cam.basis();
         Self {
             eye,
@@ -127,10 +136,10 @@ impl View {
     }
 
     /// Same result as `Camera::project` for the camera and rect this view was built from.
-    fn project(&self, p: Vec3) -> Option<(Pos2, f32)> {
+    pub fn project(&self, p: Vec3) -> Option<(Pos2, f32)> {
         let v = p - self.eye;
         let depth = v.dot(self.forward);
-        if depth < 1.0 {
+        if depth < NEAREST {
             return None;
         }
         let f = self.focal / depth;
@@ -287,7 +296,7 @@ impl ObjectDrawCache {
                     object,
                     depth: (a.1 + b.1 + c.1) / 3.0,
                     points: [a.0, b.0, c.0],
-                    shade: 0.35 + 0.65 * n.dot(light).max(0.0),
+                    shade: brightness(n, light),
                 });
             }
         }
@@ -311,12 +320,7 @@ pub fn draw_objects_cached(
     let mut mesh = egui::Mesh::default();
     for face in &cache.faces {
         let color = objects[face.object].color;
-        let col = Color32::from_rgba_premultiplied(
-            (color.r() as f32 * face.shade) as u8,
-            (color.g() as f32 * face.shade) as u8,
-            (color.b() as f32 * face.shade) as u8,
-            color.a(),
-        );
+        let col = shaded(color, face.shade);
         let base = mesh.vertices.len() as u32;
         for v in face.points {
             mesh.colored_vertex(v, col);
@@ -327,6 +331,24 @@ pub fn draw_objects_cached(
         }
     }
     painter.add(Shape::mesh(mesh));
+}
+
+/// A face's colour, given the way it faces and where the light comes from.
+pub fn shade(color: Color32, normal: Vec3, light: Vec3) -> Color32 {
+    shaded(color, brightness(normal, light))
+}
+
+/// How bright a face is, from 0 to 1.
+fn brightness(normal: Vec3, light: Vec3) -> f32 {
+    0.35 + 0.65 * normal.dot(light).max(0.0)
+}
+
+/// `color` at this brightness. It is premultiplied, so changing the red, green and blue
+/// keeps a see-through colour (a modifier volume) valid; opaque ones stay opaque.
+fn shaded(color: Color32, brightness: f32) -> Color32 {
+    let [r, g, b, a] = color.to_array();
+    let dim = |c: u8| (f32::from(c) * brightness) as u8;
+    Color32::from_rgba_premultiplied(dim(r), dim(g), dim(b), a)
 }
 
 /// Flat-shaded triangles of all objects, sorted back to front.
@@ -346,15 +368,7 @@ pub fn draw_objects(painter: &egui::Painter, cam: &Camera, rect: Rect, objects: 
             else {
                 continue;
             };
-            let shade = 0.35 + 0.65 * n.dot(light).max(0.0);
-            // The colour is premultiplied, so shading the red, green and blue keeps a
-            // see-through colour (a modifier volume) valid; opaque ones are unchanged.
-            let col = Color32::from_rgba_premultiplied(
-                (obj.color.r() as f32 * shade) as u8,
-                (obj.color.g() as f32 * shade) as u8,
-                (obj.color.b() as f32 * shade) as u8,
-                obj.color.a(),
-            );
+            let col = shade(obj.color, n, light);
             faces.push(((a.1 + b.1 + c.1) / 3.0, [a.0, b.0, c.0], col));
         }
     }

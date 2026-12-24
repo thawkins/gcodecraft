@@ -1,0 +1,1556 @@
+//! The Design screen's layout: the design's bodies on a plate in the 3D view, with cards
+//! for its objects, properties and shapes on the right.
+//!
+//! docs/DESIGN_TAB_PLAN.md lists what is still to come.
+
+mod marks;
+mod measuring;
+mod pivot;
+mod properties;
+mod tree;
+
+use super::*;
+use crate::design::body::{Body, BodyKind};
+use crate::design::fixture::Build;
+use crate::design::io;
+use crate::design::place;
+use crate::design::primitive::Primitive;
+use crate::design::scene::Scene;
+use crate::design::shape_icon::ShapeIcon;
+use crate::design::snap::{Guide, Targets};
+use crate::design::tools::{self, Grip};
+use crate::design::view::{self, DesignView, Hit, ViewCache};
+use crate::design::workplane::{BasePlane, Face, Workplane};
+use crate::design::{
+    file, handoff, steps, BodyId, BundleId, Design, DesignDoc, DesignError, Selection,
+};
+use crate::geometry::Bounds;
+use crate::gizmo::{Frame, Handle, Tool};
+use crate::history::History;
+use properties::{Grouping, MeasuredFrom};
+
+const HINT: &str = "Click a shape to select it · drag it or its handles to move (M), scale (S) or rotate (R) · Alt-drag to copy · drag empty space to turn the view · right-drag to pan · scroll to zoom";
+
+/// Bodies being moved, sized or turned with the mouse.
+struct BodyDrag {
+    drag: tools::Drag,
+    /// Where the mouse last was.
+    at: egui::Pos2,
+    /// Lines through what they snapped to.
+    guides: Vec<Guide>,
+}
+
+/// Bodies the mouse can take hold of.
+struct Held {
+    /// The body, or a box standing in for several.
+    body: Body,
+    /// The bodies in that box; none when there is one body.
+    several: Vec<Body>,
+    /// The box around the finished shapes.
+    bounds: Bounds,
+}
+
+/// What the Design screen works with.
+pub(super) struct DesignTab {
+    doc: DesignDoc,
+    scene: Scene,
+    selection: Selection,
+    view_cache: ViewCache,
+    /// The design's revision when the project was last saved or opened.
+    saved: u64,
+    /// A project's design that could not be read, and why. It is kept, and saved again as
+    /// it was, until the user lets it go.
+    unread: Option<(serde_json::Value, String)>,
+    /// The design as it was before each change.
+    history: History<DesignDoc>,
+    /// The design as it was before the change going on now (a drag, a number being
+    /// typed), which becomes one undo step when it ends.
+    before: Option<DesignDoc>,
+    measured_from: MeasuredFrom,
+    /// Whether mirroring adds a copy.
+    mirror_copy: bool,
+    grouping: Option<Grouping>,
+    /// Whether to export only what is selected.
+    export_selected: bool,
+    /// Whether to join shapes that overlap when exporting.
+    export_joined: bool,
+    tool: Tool,
+    /// With the Align tool: the face to put against the next one, and the design's
+    /// revision when it was clicked.
+    first_face: Option<(BodyId, Face, u64)>,
+    mark_drag: Option<marks::MarkDrag>,
+    /// Whether the pivot is being dragged.
+    pivot_drag: bool,
+    /// The rows being dragged in the Objects card.
+    row_drag: Option<Vec<BodyId>>,
+    measuring: measuring::Measuring,
+    /// Where the right-click menu was opened.
+    clicked: Option<marks::Clicked>,
+    /// The gap the Align tool leaves, in mm, and whether it brings the middles together.
+    align_gap: f32,
+    align_centred: bool,
+    drag: Option<BodyDrag>,
+    /// The Shapes card's buttons.
+    shapes: [(Primitive, ShapeIcon); Primitive::DEFAULTS.len()],
+}
+
+impl Default for DesignTab {
+    fn default() -> Self {
+        let doc = DesignDoc::default();
+        Self {
+            saved: doc.revision(),
+            doc,
+            unread: None,
+            scene: Scene::default(),
+            selection: Selection::default(),
+            view_cache: ViewCache::default(),
+            history: History::new(UNDO_STEPS),
+            before: None,
+            measured_from: MeasuredFrom::default(),
+            mirror_copy: false,
+            grouping: None,
+            export_selected: false,
+            export_joined: true,
+            tool: Tool::default(),
+            first_face: None,
+            mark_drag: None,
+            pivot_drag: false,
+            row_drag: None,
+            measuring: Default::default(),
+            clicked: None,
+            align_gap: 0.0,
+            align_centred: true,
+            drag: None,
+            shapes: Primitive::DEFAULTS.map(|shape| (shape, ShapeIcon::of(shape))),
+        }
+    }
+}
+
+impl DesignTab {
+    /// The tab for a project's design, if it has one.
+    pub(super) fn open(saved: Option<serde_json::Value>) -> Self {
+        let mut tab = Self::default();
+        if let Some(raw) = saved {
+            let read = file::from_json(&raw)
+                .and_then(|design| DesignDoc::new(design).map_err(|e| e.to_string()));
+            match read {
+                Ok(doc) => {
+                    tab.saved = doc.revision();
+                    tab.doc = doc;
+                }
+                Err(why) => tab.unread = Some((raw, why)),
+            }
+        }
+        tab
+    }
+
+    /// Why the project's design could not be read, if it could not.
+    pub(super) fn unread(&self) -> Option<&str> {
+        self.unread.as_ref().map(|(_, why)| why.as_str())
+    }
+
+    /// Lets go of a design that could not be read. The next save drops it from the file.
+    fn start_over(&mut self) {
+        self.unread = None;
+        // No design has this number, so the project counts as changed.
+        self.saved = 0;
+    }
+
+    /// What to put in the project file; `None` when there is no design.
+    pub(super) fn to_save(&self) -> Option<serde_json::Value> {
+        if let Some((raw, _)) = &self.unread {
+            return Some(raw.clone());
+        }
+        let design = self.doc.design();
+        (!design.is_empty()).then(|| file::to_json(design))
+    }
+
+    /// Notes that the design is in the project file as it is now.
+    pub(super) fn mark_saved(&mut self) {
+        self.saved = self.doc.revision();
+    }
+
+    /// Whether the design changed since the project was last saved or opened.
+    pub(super) fn is_changed(&self) -> bool {
+        self.doc.revision() != self.saved
+    }
+
+    /// Fills the empty design with a demo and selects its bodies.
+    pub(super) fn open_fixture(&mut self, build: Build) {
+        if let Err(e) = self.doc.edit(build) {
+            eprintln!("Could not open the demo design: {e}");
+        }
+        for body in &self.doc.design().bodies {
+            self.selection.toggle(body.id);
+        }
+    }
+
+    /// Adds a body of this shape at the middle of the plate and selects it, as one undo
+    /// step.
+    fn add_shape(&mut self, shape: Primitive) -> Result<(), DesignError> {
+        self.settle();
+        let id = self.try_change(|d| d.add_primitive(shape))?;
+        self.settle();
+        self.selection.set(Some(id));
+        Ok(())
+    }
+
+    /// Changes the design. Changes in a row are one undo step until `settle` is called.
+    fn try_change<T>(&mut self, change: impl FnOnce(&mut Design) -> T) -> Result<T, DesignError> {
+        let before = self.doc.clone();
+        let answer = self.doc.edit(change)?;
+        self.before.get_or_insert(before);
+        Ok(answer)
+    }
+
+    /// Changes the design, or leaves it as it was when the change breaks a rule.
+    fn change<T>(&mut self, change: impl FnOnce(&mut Design) -> T) -> Option<T> {
+        self.try_change(change).ok()
+    }
+
+    /// Ends the change going on, making it one undo step.
+    pub(super) fn settle(&mut self) {
+        if let Some(before) = self.before.take() {
+            if before.design() != self.doc.design() {
+                self.history.record(before);
+            }
+        }
+    }
+
+    pub(super) fn can_undo(&self) -> bool {
+        self.drag.is_none()
+            && self.mark_drag.is_none()
+            && !self.pivot_drag
+            && (self.before.is_some() || self.history.can_undo())
+    }
+
+    pub(super) fn can_redo(&self) -> bool {
+        self.drag.is_none()
+            && self.mark_drag.is_none()
+            && !self.pivot_drag
+            && self.history.can_redo()
+    }
+
+    /// What undo would take back, such as "Moved Box".
+    pub(super) fn undo_name(&self) -> Option<String> {
+        let back = self.before.as_ref().or(self.history.undo_state())?;
+        Some(steps::describe(back.design(), self.doc.design()))
+    }
+
+    /// What redo would do again.
+    pub(super) fn redo_name(&self) -> Option<String> {
+        let forward = self.history.redo_state()?;
+        Some(steps::describe(self.doc.design(), forward.design()))
+    }
+
+    /// Changes to this tool, if the Design view has it.
+    pub(super) fn pick_tool(&mut self, tool: Tool) {
+        if tools::TOOLS.contains(&tool) {
+            self.tool = tool;
+            self.first_face = None;
+            self.measuring.start_over();
+        }
+    }
+
+    /// These bodies, ready to be changed with the mouse, with the box around their
+    /// finished shapes; `None` when one can't be or its shape is not known yet.
+    fn held(&self, ids: &[BodyId]) -> Option<Held> {
+        let design = self.doc.design();
+        let free = |b: &&Body| !b.locked && b.plate == design.active_plate;
+        let mut bodies = Vec::new();
+        let mut corners = Vec::new();
+        for id in ids {
+            bodies.push(design.body(*id).filter(free)?.clone());
+            let bounds = self.scene.body(*id)?.bounds;
+            corners.extend([bounds.min, bounds.max]);
+        }
+        if !bodies.iter().any(|b| b.visible) {
+            return None;
+        }
+        let bounds = Bounds::of(corners);
+        let (body, several) = match bodies.len() {
+            1 => (bodies.remove(0), Vec::new()),
+            _ => (tools::stand_in(&bodies, &bounds)?, bodies),
+        };
+        Some(Held {
+            body,
+            several,
+            bounds,
+        })
+    }
+
+    /// What is selected, if all of it can be changed.
+    fn handled(&self) -> Option<Held> {
+        self.held(self.selection.ids())
+    }
+
+    /// The handle under the mouse, and the box it is on.
+    fn handle_at(&self, cam: &Camera, rect: egui::Rect, at: egui::Pos2) -> Option<(Handle, Frame)> {
+        let held = self.handled()?;
+        let frame = tools::frame(self.tool, &held.body, &held.bounds);
+        let handles = tools::handles(self.tool, !held.several.is_empty());
+        Some((gizmo::pick(cam, rect, &frame, &handles, at)?, frame))
+    }
+
+    /// Takes hold of the handle or the body at `at`, if there is one; with `copy`, of a
+    /// copy when it is about to be moved. A selected body brings the whole selection.
+    fn begin_drag(&mut self, cam: &Camera, rect: egui::Rect, at: egui::Pos2, copy: bool) {
+        let mut ids = self.selection.ids().to_vec();
+        let grip = if let Some((handle, frame)) = self.handle_at(cam, rect, at) {
+            Grip::Handle(handle, frame)
+        } else if let Some(hit) = view::pick(cam, rect, &self.doc, &self.scene, at) {
+            if !ids.contains(&hit.body) {
+                ids = self.doc.design().together_with(hit.body);
+            }
+            let plane = self.doc.design().workplane;
+            let up = plane.map_or(Vec3::new(0.0, 0.0, 1.0), |p| p.normal());
+            Grip::Body { at: hit.point, up }
+        } else {
+            return;
+        };
+        let Some(mut held) = self.held(&ids) else {
+            return;
+        };
+        self.settle();
+        if copy && grip.moves() {
+            // When the design is full, the bodies themselves move instead.
+            let copied = self.change(|d| d.duplicate(&ids));
+            if let Some(copied) = copied {
+                ids = copied;
+                let design = self.doc.design();
+                let copies: Vec<Body> = ids
+                    .iter()
+                    .filter_map(|i| design.body(*i))
+                    .cloned()
+                    .collect();
+                match &copies[..] {
+                    [one] => held.body = one.clone(),
+                    _ => held.several = copies,
+                }
+            }
+        }
+        self.selection.set(None);
+        ids.iter().for_each(|id| self.selection.toggle(*id));
+        let drag = tools::Drag {
+            body: held.body,
+            several: held.several,
+            grip,
+            from: at,
+            bounds: held.bounds,
+            targets: Targets::around(self.doc.design(), &self.scene, &ids, None),
+        };
+        self.drag = Some(BodyDrag {
+            drag,
+            at,
+            guides: Vec::new(),
+        });
+    }
+
+    /// Whether the mouse selects and drags whole shapes with this tool.
+    fn picks_shapes(&self) -> bool {
+        matches!(self.tool, Tool::Move | Tool::Scale | Tool::Rotate)
+    }
+
+    /// Whether a click with this tool is on a face rather than on a whole shape.
+    fn picks_faces(&self) -> bool {
+        matches!(self.tool, Tool::Face | Tool::Workplane | Tool::Align)
+    }
+
+    /// The face under the mouse, with a tool that needs one.
+    fn face_at(&self, cam: &Camera, rect: egui::Rect, at: egui::Pos2) -> Option<(Hit, Face)> {
+        if !self.picks_faces() {
+            return None;
+        }
+        let hit = view::pick(cam, rect, &self.doc, &self.scene, at)?;
+        let shape = &self.scene.body(hit.body)?.mesh.triangles;
+        Some((hit, Face::of(shape, hit.triangle)?))
+    }
+
+    /// Sets the selected bodies down where another shape's face, or the plate, was
+    /// clicked; with `sink`, into it. A face of a selected body is laid on the plate
+    /// instead. One undo step, after which the Move tool is back.
+    fn set_down(&mut self, on: Option<(Hit, Face)>, plate: Option<Vec3>, sink: bool) {
+        self.settle();
+        let selected = self.selection.ids().to_vec();
+        match on {
+            Some((hit, _)) if selected.is_empty() => return self.selection.set(Some(hit.body)),
+            Some((hit, face)) if selected.contains(&hit.body) => {
+                self.change(|d| {
+                    if let Some(body) = d.body_mut(hit.body).filter(|b| !b.locked) {
+                        place::lay_down(body, face.normal);
+                    }
+                });
+            }
+            on => {
+                let up = Vec3::new(0.0, 0.0, 1.0);
+                let Some((point, normal)) = on
+                    .map(|(hit, face)| (hit.point, face.normal))
+                    .or(plate.map(|p| (p, up)))
+                else {
+                    return;
+                };
+                if !self.all_selected(|b| !b.locked) {
+                    return;
+                }
+                let shapes: Vec<&[Triangle]> = selected
+                    .iter()
+                    .filter_map(|id| Some(self.scene.body(*id)?.mesh.triangles.as_slice()))
+                    .collect();
+                if let Some(by) = place::set_down(&shapes, point, normal, sink) {
+                    self.change_selected(|b| b.position = b.position + by);
+                }
+            }
+        }
+        self.settle();
+        self.tool = Tool::Move;
+    }
+
+    /// The face clicked first with the Align tool, unless the design changed since.
+    fn first_face(&self) -> Option<(BodyId, &Face)> {
+        let (id, face, revision) = self.first_face.as_ref()?;
+        (*revision == self.doc.revision()).then_some((*id, face))
+    }
+
+    /// Notes the face to line up, or puts it against the one clicked now, as one undo
+    /// step. A click on nothing starts over.
+    fn align_face(&mut self, on: Option<(Hit, Face)>) {
+        self.settle();
+        let first = self.first_face().map(|(id, face)| (id, face.clone()));
+        let Some((hit, clicked)) = on else {
+            self.first_face = None;
+            return;
+        };
+        match first {
+            Some((id, face)) if id != hit.body => {
+                let (gap, centred) = (self.align_gap, self.align_centred);
+                self.change(|d| {
+                    if let Some(body) = d.body_mut(id) {
+                        place::face_to_face(body, &face, &clicked, gap, centred);
+                    }
+                });
+                self.settle();
+                self.pick_tool(Tool::Move);
+            }
+            _ => {
+                let body = self.doc.design().body(hit.body);
+                if body.is_some_and(|b| !b.locked) {
+                    self.selection.set(Some(hit.body));
+                    self.first_face = Some((hit.body, clicked, self.doc.revision()));
+                }
+            }
+        }
+    }
+
+    /// Puts the workplane on a face, or back on the plate when there is none, as one undo
+    /// step, and goes back to the Move tool.
+    fn put_workplane(&mut self, face: Option<Face>) {
+        self.settle();
+        self.change(|d| d.workplane = face.map(|f| Workplane::facing(f.middle, f.normal)));
+        self.settle();
+        self.tool = Tool::Move;
+    }
+
+    /// Brings what is dragged to where the mouse is.
+    fn drag_to(&mut self, cam: &Camera, rect: egui::Rect, keys: egui::Modifiers) {
+        let Some(BodyDrag { drag, at, guides }) = &mut self.drag else {
+            return;
+        };
+        let Some(dragged) = drag.to(cam, rect, *at, keys) else {
+            return;
+        };
+        *guides = dragged.guides;
+        let design = self.doc.design();
+        let still = |b: &Body| design.body(b.id) == Some(b);
+        if dragged.bodies.iter().all(still) {
+            return;
+        }
+        self.change(|d| {
+            for moved in dragged.bodies {
+                if let Some(body) = d.body_mut(moved.id) {
+                    *body = moved;
+                }
+            }
+        });
+    }
+
+    /// Ends the drag; whatever it changed is one undo step.
+    fn end_drag(&mut self) {
+        self.drag = None;
+        self.settle();
+    }
+
+    /// Goes back one step.
+    pub(super) fn undo(&mut self) {
+        self.settle();
+        if let Some(back) = self.history.undo(self.doc.clone()) {
+            self.restore(back);
+        }
+    }
+
+    /// Goes forward again one undone step.
+    pub(super) fn redo(&mut self) {
+        if let Some(forward) = self.history.redo(self.doc.clone()) {
+            self.restore(forward);
+        }
+    }
+
+    fn restore(&mut self, doc: DesignDoc) {
+        self.selection.keep_existing(doc.design());
+        self.doc = doc;
+    }
+
+    /// The Shapes card: a button for each shape. Gives the one that was clicked.
+    fn shape_buttons(&self, ui: &mut Ui) -> Option<Primitive> {
+        const COLUMNS: usize = 3;
+        const HEIGHT: f32 = 76.0;
+        let mut clicked = None;
+        for shapes in self.shapes.chunks(COLUMNS) {
+            ui.columns(COLUMNS, |columns| {
+                for (ui, (shape, icon)) in columns.iter_mut().zip(shapes) {
+                    if shape_button(ui, *shape, icon, HEIGHT).clicked() {
+                        clicked = Some(*shape);
+                    }
+                }
+            });
+        }
+        clicked
+    }
+
+    /// Whether every shape of the design as it is now has been worked out.
+    pub(super) fn is_ready(&self) -> bool {
+        self.scene.is_current(&self.doc)
+    }
+
+    /// Whether shapes are still being worked out.
+    pub(super) fn is_working(&self) -> bool {
+        self.scene.progress().is_some() || self.grouping.is_some()
+    }
+
+    /// Selects the clicked bodies alone (or nothing); with `extend`, adds them to the
+    /// selection or takes them out, and a click on nothing changes nothing.
+    fn click(&mut self, bodies: &[BodyId], extend: bool) {
+        if !extend {
+            self.selection.set(None);
+        }
+        let out = !bodies.is_empty() && bodies.iter().all(|id| self.selection.contains(*id));
+        for id in bodies {
+            if self.selection.contains(*id) == out {
+                self.selection.toggle(*id);
+            }
+        }
+    }
+}
+
+/// A button showing a shape's drawing above its name.
+fn shape_button(ui: &mut Ui, shape: Primitive, icon: &ShapeIcon, height: f32) -> egui::Response {
+    const NAME_HEIGHT: f32 = 20.0;
+    let size = egui::vec2(ui.available_width(), height);
+    let response = ui.add_sized(size, egui::Button::new(""));
+    let color = if response.hovered() {
+        Color32::WHITE
+    } else {
+        theme::TEXT
+    };
+    let (mut above, mut below) = (response.rect.shrink(6.0), response.rect.shrink(4.0));
+    above.max.y -= NAME_HEIGHT;
+    below.min.y = above.max.y;
+    icon.draw(ui.painter(), above, egui::Stroke::new(1.5, color));
+    ui.painter().text(
+        below.center(),
+        egui::Align2::CENTER_CENTER,
+        shape.label(),
+        egui::FontId::proportional(13.0),
+        color,
+    );
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), shape.label())
+    });
+    response.on_hover_text(format!(
+        "Add a {} in the middle of the plate, or of the workplane when there is one",
+        shape.label().to_lowercase()
+    ))
+}
+
+/// A card's quiet text, for when it has nothing to show.
+fn dim(ui: &mut Ui, text: &str) {
+    ui.label(RichText::new(text).color(theme::TEXT_DIM));
+}
+
+impl GcodeCraftApp {
+    /// The panel to the right of the Design view.
+    pub(super) fn design_panel(&mut self, ui: &mut Ui) {
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            card(ui, "Objects", |ui| self.design.object_list(ui));
+            let bed = (self.printer.bed_x, self.printer.bed_y);
+            if self.design.unread().is_some() {
+                return;
+            }
+            if self.design.tool == Tool::Measure {
+                card(ui, "Measure", |ui| self.design.measure_card(ui));
+            }
+            card(ui, "Properties", |ui| self.design.properties(ui, bed));
+            card(ui, "Shapes", |ui| {
+                if let Some(shape) = self.design.shape_buttons(ui) {
+                    self.add_shape(shape);
+                }
+            });
+            card(ui, "Workplane", |ui| self.design.workplane_fields(ui));
+            card(ui, "Guides", |ui| self.design.mark_list(ui, bed));
+            card(ui, "Export", |ui| self.export_buttons(ui));
+        });
+    }
+
+    /// The Export card: what to write, and a button for each kind of file.
+    fn export_buttons(&mut self, ui: &mut Ui) {
+        let tab = &mut self.design;
+        ui.checkbox(&mut tab.export_selected, "Only what is selected");
+        ui.checkbox(&mut tab.export_joined, "Join shapes that overlap");
+        ui.horizontal(|ui| {
+            for format in io::Format::ALL {
+                let hint = match format {
+                    io::Format::Stl => "The shapes only",
+                    io::Format::Obj | io::Format::ThreeMf => "With names and colours",
+                };
+                if ui.button(format.label()).on_hover_text(hint).clicked() {
+                    self.export_design(format);
+                }
+            }
+        });
+    }
+
+    /// Asks where to write the design's solids, then writes them there.
+    fn export_design(&mut self, format: io::Format) {
+        if self.screenshot.is_some() {
+            return;
+        }
+        let tab = &mut self.design;
+        tab.settle();
+        tab.scene.update(&tab.doc);
+        let only = tab.export_selected.then_some(&tab.selection);
+        let parts = match io::parts(&tab.doc, &tab.scene, only) {
+            Ok(parts) => parts,
+            Err(why) => {
+                self.status = why;
+                return;
+            }
+        };
+        let joined = tab.export_joined;
+        let name = parts.first().map_or("design", |p| &p.name);
+        let name = format!("{name}.{}", format.extension());
+        // Files have the plate's front left corner at zero, as slicers do.
+        let origin = Vec3::new(self.printer.bed_x / 2.0, self.printer.bed_y / 2.0, 0.0);
+        self.ask_file(move || {
+            let path = rfd::FileDialog::new()
+                .add_filter(format.label(), &[format.extension()])
+                .set_file_name(name)
+                .save_file()?;
+            let parts = if joined {
+                io::join_overlapping(parts)
+            } else {
+                Ok(parts)
+            };
+            Some(match parts.and_then(|p| io::write(format, p, origin)) {
+                Ok(bytes) => dialogs::Picked::Export {
+                    path,
+                    bytes,
+                    notes: Vec::new(),
+                },
+                Err(why) => dialogs::Picked::Failed(format!("Could not export: {why}")),
+            })
+        });
+    }
+
+    /// Adds models read from files to the design, as one undo step, and selects them.
+    pub(super) fn add_imported(&mut self, mut imported: io::Imported) {
+        let repaired = std::mem::take(&mut imported.repaired);
+        let problems = std::mem::take(&mut imported.problems);
+        let tab = &mut self.design;
+        if tab.unread.is_some() {
+            self.status = "Start a new design first: this one could not be read.".into();
+            return;
+        }
+        tab.settle();
+        let added = match tab.try_change(|d| d.add_imported(imported)) {
+            Ok(ids) => ids,
+            Err(why) => {
+                self.status = why.to_string();
+                return;
+            }
+        };
+        tab.settle();
+        let mut status = Vec::new();
+        if !added.is_empty() {
+            let s = if added.len() == 1 { "" } else { "s" };
+            status.push(format!("Added {} object{s} to the design.", added.len()));
+            tab.selection.set(None);
+            added.into_iter().for_each(|id| tab.selection.toggle(id));
+        }
+        if !repaired.is_empty() {
+            status.push(format!("Repaired {}.", repaired.join("; ")));
+        }
+        if !problems.is_empty() {
+            status.push(format!("Could not use {}", problems.join("; ")));
+        }
+        self.status = status.join(" ");
+    }
+
+    /// Adds a shape to the design, or says why it can't be.
+    pub(super) fn add_shape(&mut self, shape: Primitive) {
+        self.status = match self.design.add_shape(shape) {
+            Ok(()) => format!("{} added to the design.", shape.label()),
+            Err(why) => why.to_string(),
+        };
+    }
+
+    /// Puts the design's solids on Prepare's plate as one undo step there, replacing what
+    /// was sent before. Whether it did; the status bar says why not.
+    pub(super) fn send_design(&mut self) -> bool {
+        let tab = &mut self.design;
+        tab.settle();
+        tab.scene.update(&tab.doc);
+        let sent = if tab.is_working() {
+            Err("The design is still being worked out. Try again in a moment.".into())
+        } else {
+            handoff::objects(&tab.doc, &tab.scene)
+        };
+        let sent = match sent {
+            Ok(sent) => sent,
+            Err(why) => {
+                self.status = why;
+                return false;
+            }
+        };
+        let design = tab.doc.design();
+        let plate = design.active_plate;
+        // The first design plate goes to the first plate in Prepare, and so on.
+        let index = design.plates.iter().position(|p| p.id == plate);
+        let index = index.unwrap_or(0);
+        while self.plates.len() <= index {
+            self.plates.push(plates_ui::StoredPlate::default());
+        }
+        self.switch_plate(index);
+        self.note_changes(true);
+        self.cancel_slice();
+        let count = sent.objects.len();
+        handoff::replace(plate, &mut self.objects, sent.objects);
+        self.selected = None;
+        self.drag = Drag::None;
+        self.face_hover = None;
+        self.refresh_plate();
+        self.note_changes(true);
+        self.mode = Mode::Prepare;
+        let objects = |n: usize| match n {
+            1 => "1 object".to_string(),
+            n => format!("{n} objects"),
+        };
+        let mut status = format!("Sent {} to Prepare.", objects(count));
+        if sent.lowered > 0 {
+            status += &format!(
+                " {} set down on the plate; group shapes that belong together.",
+                objects(sent.lowered)
+            );
+        }
+        if let Some(i) = (0..self.objects.len()).find(|&i| !self.fits_on_plate(i)) {
+            status += &format!(" \"{}\" doesn't fit on the plate.", self.objects[i].name);
+        }
+        self.status = status;
+        true
+    }
+
+    /// Sends the design to Prepare and slices the plate.
+    pub(super) fn slice_design(&mut self) {
+        if self.send_design() {
+            self.start_slice();
+        }
+    }
+
+    /// "Slice plate" and "Send to Prepare", where Prepare has its own buttons.
+    fn design_buttons(&mut self, ui: &mut Ui) {
+        ui.spacing_mut().item_spacing.y = 8.0;
+        let size = egui::vec2(220.0, 36.0);
+        let ready = self.job.is_none() && !self.design.doc.design().bodies.is_empty();
+        let label = |text: &str| RichText::new(text).size(15.0).strong();
+        ui.add_enabled_ui(ready, |ui| {
+            let slice = egui::Button::new(label("Slice plate").color(Color32::WHITE))
+                .fill(theme::ACCENT_DARK);
+            let slice = ui.add_sized(size, slice);
+            if slice
+                .on_hover_text("Send the design to Prepare and slice the plate")
+                .clicked()
+            {
+                self.slice_design();
+            }
+            let send = ui.add_sized(size, egui::Button::new(label("Send to Prepare")));
+            if send
+                .on_hover_text("Put the design's solids on the plate, replacing those sent before")
+                .clicked()
+            {
+                self.send_design();
+            }
+        });
+    }
+
+    /// The Design 3D view: the plate and the design's bodies. It shares the camera with
+    /// Prepare and turns, pans and zooms the same way, but never shows or touches
+    /// Prepare's models.
+    pub(super) fn design_viewport(&mut self, ui: &mut Ui) {
+        let (rect, response) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
+        let painter = ui.painter_at(rect);
+        paint_background(&painter, rect);
+        view3d::draw_plate(
+            &painter,
+            &self.camera,
+            rect,
+            self.printer.bed_x,
+            self.printer.bed_y,
+            self.printer.max_z,
+        );
+        view::draw_axes(
+            &painter,
+            &self.camera,
+            rect,
+            self.printer.bed_x,
+            self.printer.bed_y,
+        );
+        let pointer = response.interact_pointer_pos().or(response.hover_pos());
+        let keys = ui.input(|i| i.modifiers);
+        if let Some(why) = self.design.take_group() {
+            self.status = why;
+        }
+        let (cam, tab) = (&mut self.camera, &mut self.design);
+        tab.scene.update(&tab.doc);
+        if response.drag_started_by(egui::PointerButton::Primary) {
+            // Where the button went down: the mouse has moved a little since.
+            let at = ui.input(|i| i.pointer.press_origin());
+            if let Some(at) = at.filter(|_| tab.picks_shapes()) {
+                if !tab.begin_pivot_drag(cam, rect, at) && !tab.begin_mark_drag(cam, rect, at) {
+                    tab.begin_drag(cam, rect, at, keys.alt);
+                }
+            }
+        }
+        if let Some(drag) = &mut tab.drag {
+            drag.at = pointer.unwrap_or(drag.at);
+            // A step waits until the last one is drawn; otherwise a shape that takes long
+            // to work out would not be seen moving at all.
+            if response.drag_stopped() || !tab.is_working() {
+                tab.drag_to(cam, rect, keys);
+            }
+            if !response.dragged() {
+                tab.end_drag();
+            }
+        } else if tab.pivot_drag {
+            if let Some(at) = pointer {
+                tab.drag_pivot_to(cam, rect, at, keys);
+            }
+            if !response.dragged() {
+                tab.pivot_drag = false;
+                tab.settle();
+            }
+        } else if tab.mark_drag.is_some() {
+            if let Some(at) = pointer {
+                tab.drag_mark_to(cam, rect, at, keys);
+            }
+            if !response.dragged() {
+                tab.mark_drag = None;
+                tab.settle();
+            }
+        } else if response.dragged_by(egui::PointerButton::Primary) {
+            cam.orbit(response.drag_delta());
+        } else if response.dragged() {
+            cam.pan(response.drag_delta(), rect);
+        }
+        tab.scene.update(&tab.doc);
+        if tab.is_working() {
+            ui.ctx().request_repaint();
+        }
+        let free = response.hover_pos().filter(|_| !response.dragged());
+        let handle = free
+            .and_then(|at| tab.handle_at(cam, rect, at))
+            .map(|(h, _)| h);
+        let hovered = free
+            .filter(|_| handle.is_none() && tab.picks_shapes())
+            .and_then(|at| view::pick(cam, rect, &tab.doc, &tab.scene, at))
+            .map(|hit| hit.body);
+        let face = free.and_then(|at| tab.face_at(cam, rect, at));
+        if response.clicked() && tab.tool == Tool::Workplane {
+            tab.put_workplane(face.clone().map(|(_, face)| face));
+        } else if response.clicked() && tab.tool == Tool::Face {
+            let plate = pointer.and_then(|at| cam.plate_point(at, rect));
+            tab.set_down(face.clone(), plate, keys.shift);
+        } else if response.clicked() && tab.tool == Tool::Align {
+            tab.align_face(face.clone());
+        } else if response.clicked() && handle.is_none() && tab.picks_shapes() {
+            // The whole bundle first; a double click picks the one shape.
+            let ids = match hovered {
+                Some(id) if !response.double_clicked() => tab.doc.design().together_with(id),
+                one => one.into_iter().collect(),
+            };
+            tab.click(&ids, keys.command || keys.shift);
+        }
+        if response.secondary_clicked() {
+            if let Some(at) = pointer {
+                tab.note_clicked(cam, rect, at);
+            }
+        }
+        response.context_menu(|ui| tab.mark_menu(ui));
+        let shown = DesignView {
+            doc: &tab.doc,
+            scene: &tab.scene,
+            selection: &tab.selection,
+            hovered,
+        };
+        view::draw(&painter, cam, rect, &shown, &mut tab.view_cache);
+        if let Some(plane) = &tab.doc.design().workplane {
+            view::draw_workplane(&painter, cam, rect, plane);
+        }
+        tab.draw_marks(&painter, cam, rect);
+        let first = tab.first_face().map(|(_, face)| face);
+        for face in face.iter().map(|(_, face)| face).chain(first) {
+            view::draw_face(&painter, cam, rect, face);
+        }
+        if let Some(drag) = &tab.drag {
+            view::draw_guides(&painter, cam, rect, &drag.guides);
+        }
+        let measured = tab.measure_in_view(&painter, cam, rect, free, response.clicked(), keys);
+        if handle.is_some() || tab.drag.is_some() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+        }
+        if let Some(held) = tab.handled() {
+            let active = tab.drag.as_ref().and_then(|d| match d.drag.grip {
+                Grip::Handle(handle, _) => Some(handle),
+                Grip::Body { .. } => None,
+            });
+            let frame = tools::frame(tab.tool, &held.body, &held.bounds);
+            let handles = tools::handles(tab.tool, !held.several.is_empty());
+            gizmo::draw(&painter, cam, rect, &frame, &handles, handle, active);
+            size_label(&painter, cam, rect, &held.bounds);
+            if let Some(pivot) = tab.pivot() {
+                view::draw_pivot(&painter, cam, rect, pivot.pivot_point());
+            }
+        }
+        if let Some(text) = measured {
+            self.status = text;
+        }
+        if response.hovered() {
+            let scroll = ui.input(|i| i.smooth_scroll_delta.y);
+            if scroll != 0.0 {
+                self.camera.zoom(scroll);
+            }
+        }
+        self.view_buttons(ui, rect, 0.0);
+        let buttons = egui::Rect::from_min_size(
+            egui::pos2(rect.right() - 240.0, rect.bottom() - 96.0),
+            egui::vec2(222.0, 90.0),
+        );
+        ui.scope_builder(egui::UiBuilder::new().max_rect(buttons), |ui| {
+            self.design_buttons(ui);
+        });
+        view_hint(ui, rect, buttons.left() - 16.0, HINT);
+        let strip = egui::pos2(
+            rect.left() + 10.0,
+            rect.center().y - TOOL_STRIP_ABOVE_CENTRE,
+        );
+        let hint = |t| match t {
+            Tool::Move => {
+                "Drag an arrow, or the shape itself, to move it; Alt leaves out the snapping"
+            }
+            Tool::Scale => {
+                "Drag a corner to size the shape evenly, or a side for one direction (Ctrl swaps)"
+            }
+            Tool::Rotate => {
+                "Drag a ring to turn the shape in 15 degree steps (Ctrl: any angle), or the \
+                 dot to set the point it turns about"
+            }
+            Tool::Face => {
+                "Click another shape's face, or the plate, to set the selection down there \
+                 (Shift: into it), or its own face to lay that on the plate"
+            }
+            Tool::Workplane => "Click a face to work on it, or the plate to go back to that",
+            Tool::Align => "Click a face, then the face of another shape to put it against",
+            Tool::Measure => "Click points to measure the distance or angle between them",
+        };
+        if let Some(tool) = tool_strip(ui, strip, &tools::TOOLS, self.design.tool, hint) {
+            self.design.pick_tool(tool);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_adding_a_shape_selects_it_and_undo_removes_it() {
+        let mut tab = DesignTab::default();
+        let names = |tab: &DesignTab| -> Vec<String> {
+            let bodies = &tab.doc.design().bodies;
+            bodies.iter().map(|b| b.name.clone()).collect()
+        };
+        tab.add_shape(Primitive::DEFAULTS[0]).expect("valid");
+        tab.add_shape(Primitive::DEFAULTS[3]).expect("valid");
+        assert_eq!(names(&tab), ["Box", "Sphere"]);
+        let sphere = tab.doc.design().bodies[1].id;
+        assert_eq!(tab.selection.ids(), [sphere]);
+        tab.undo();
+        assert_eq!(names(&tab), ["Box"]);
+        assert!(tab.selection.ids().is_empty());
+        tab.redo();
+        assert_eq!(names(&tab), ["Box", "Sphere"]);
+        tab.undo();
+        tab.undo();
+        assert!(names(&tab).is_empty() && !tab.can_undo());
+    }
+
+    #[test]
+    fn test_a_selected_shape_brings_the_whole_selection() {
+        let mut tab = DesignTab::default();
+        for _ in 0..2 {
+            tab.add_shape(Primitive::DEFAULTS[0]).expect("valid");
+        }
+        tab.change(|d| d.bodies[1].position = Vec3::new(-60.0, 40.0, 10.0));
+        tab.settle();
+        let ids: Vec<BodyId> = tab.doc.design().bodies.iter().map(|b| b.id).collect();
+        tab.selection.set(None);
+        ids.iter().for_each(|id| tab.selection.toggle(*id));
+        tab.scene.settle(&tab.doc);
+        drag_box(&mut tab, false);
+        assert_eq!(places(&tab), [30.0, -30.0]);
+        assert_eq!(tab.selection.ids(), ids);
+        tab.undo();
+        assert_eq!(places(&tab), [0.0, -60.0]);
+        drag_box(&mut tab, true);
+        assert_eq!(places(&tab), [0.0, -60.0, 30.0, -30.0]);
+        // A shape that is not selected goes alone.
+        tab.undo();
+        tab.selection.set(Some(ids[1]));
+        drag_box(&mut tab, false);
+        assert_eq!(places(&tab), [30.0, -60.0]);
+    }
+
+    /// Drags the only box by its top, 30 mm to the right.
+    fn drag_box(tab: &mut DesignTab, copy: bool) {
+        let cam = Camera::for_plate(220.0, 220.0);
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 800.0));
+        // Clear of the arrows, which start at the box's middle.
+        let at = |x: f32| {
+            let top = Vec3::new(x - 7.0, -7.0, 20.0);
+            cam.project(top, rect).expect("in view").0
+        };
+        tab.begin_drag(&cam, rect, at(0.0), copy);
+        for x in [10.0, 20.0, 30.0] {
+            tab.drag.as_mut().expect("a drag").at = at(x);
+            tab.drag_to(&cam, rect, egui::Modifiers::NONE);
+        }
+        assert!(!tab.can_undo(), "not in the middle of a drag");
+        tab.end_drag();
+    }
+
+    fn places(tab: &DesignTab) -> Vec<f32> {
+        let bodies = &tab.doc.design().bodies;
+        bodies.iter().map(|b| b.position.x.round()).collect()
+    }
+
+    #[test]
+    fn test_a_drag_is_one_undo_step() {
+        let mut tab = DesignTab::default();
+        tab.add_shape(Primitive::DEFAULTS[0]).expect("valid");
+        tab.scene.settle(&tab.doc);
+        drag_box(&mut tab, false);
+        assert_eq!(places(&tab), [30.0]);
+        tab.undo();
+        assert_eq!(places(&tab), [0.0]);
+    }
+
+    #[test]
+    fn test_alt_drag_moves_a_copy() {
+        let mut tab = DesignTab::default();
+        tab.add_shape(Primitive::DEFAULTS[0]).expect("valid");
+        tab.scene.settle(&tab.doc);
+        drag_box(&mut tab, true);
+        assert_eq!(places(&tab), [0.0, 30.0]);
+        let copy = tab.doc.design().bodies[1].id;
+        assert_eq!(tab.selection.ids(), [copy]);
+        tab.undo();
+        assert_eq!(places(&tab), [0.0]);
+    }
+
+    #[test]
+    fn test_the_selection_is_set_down_on_the_face_clicked() {
+        let mut tab = DesignTab::default();
+        for shape in [Primitive::DEFAULTS[0], Primitive::DEFAULTS[1]] {
+            tab.add_shape(shape).expect("valid");
+        }
+        let place = |tab: &DesignTab, i: usize| tab.doc.design().bodies[i].position;
+        // The box stands beside the cylinder, which is selected.
+        tab.change(|d| d.bodies[0].position.x = 50.0);
+        tab.settle();
+        tab.scene.settle(&tab.doc);
+        let cam = Camera::for_plate(220.0, 220.0);
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 800.0));
+        let click = |tab: &mut DesignTab, at: Vec3, sink| {
+            tab.pick_tool(Tool::Face);
+            let at = cam.project(at, rect).expect("in view").0;
+            let face = tab.face_at(&cam, rect, at);
+            tab.set_down(face, cam.plate_point(at, rect), sink);
+            tab.scene.settle(&tab.doc);
+        };
+        let top = Vec3::new(52.0, -1.0, 20.0);
+        click(&mut tab, top, false);
+        assert!((place(&tab, 1) - Vec3::new(52.0, -1.0, 30.0)).length() < 0.01);
+        tab.undo();
+        tab.scene.settle(&tab.doc);
+        click(&mut tab, top, true);
+        assert!((place(&tab, 1) - Vec3::new(52.0, -1.0, 10.0)).length() < 0.01);
+        click(&mut tab, Vec3::new(-40.0, 5.0, 0.0), false);
+        assert!((place(&tab, 1) - Vec3::new(-40.0, 5.0, 10.0)).length() < 0.01);
+        // Its own top goes face down.
+        click(&mut tab, Vec3::new(-40.0, 5.0, 20.0), false);
+        assert!(tab.doc.design().bodies[1].rotation.x.abs() > 179.0);
+    }
+
+    #[test]
+    fn test_two_clicks_put_faces_against_each_other() {
+        let mut tab = DesignTab::default();
+        for _ in 0..2 {
+            tab.add_shape(Primitive::DEFAULTS[0]).expect("valid");
+        }
+        tab.change(|d| {
+            d.bodies[0].position.x = -40.0;
+            d.bodies[1].position = Vec3::new(40.0, 13.0, 10.0);
+        });
+        tab.settle();
+        tab.scene.settle(&tab.doc);
+        let cam = Camera::for_plate(220.0, 220.0);
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 800.0));
+        let click = |tab: &mut DesignTab, at: Vec3| {
+            let at = cam.project(at, rect).expect("in view").0;
+            let face = tab.face_at(&cam, rect, at);
+            tab.align_face(face);
+        };
+        tab.pick_tool(Tool::Align);
+        tab.align_gap = 2.0;
+        // The top of the right box goes against the front of the left one.
+        click(&mut tab, Vec3::new(40.0, 13.0, 20.0));
+        assert!(tab.first_face().is_some());
+        click(&mut tab, Vec3::new(-40.0, -10.0, 10.0));
+        assert_eq!(tab.tool, Tool::Move);
+        let place = tab.doc.design().bodies[1].position;
+        let expected = Vec3::new(-40.0, -22.0, 10.0);
+        assert!((place - expected).length() < 0.01, "{place:?}");
+        tab.undo();
+        assert_eq!(tab.doc.design().bodies[1].position.y, 13.0);
+    }
+
+    #[test]
+    fn test_the_workplane_goes_on_the_face_under_the_mouse() {
+        let mut tab = DesignTab::default();
+        tab.add_shape(Primitive::DEFAULTS[0]).expect("valid");
+        tab.scene.settle(&tab.doc);
+        let cam = Camera::for_plate(220.0, 220.0);
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 800.0));
+        let front = Vec3::new(3.0, -10.0, 6.0);
+        let at = cam.project(front, rect).expect("in view").0;
+        assert!(tab.face_at(&cam, rect, at).is_none(), "only with its tool");
+        tab.pick_tool(Tool::Workplane);
+        let face = tab.face_at(&cam, rect, at).map(|(_, face)| face);
+        tab.put_workplane(face);
+        assert_eq!(tab.tool, Tool::Move);
+        assert_eq!(tab.undo_name().as_deref(), Some("Moved the workplane"));
+        // A new box stands on the middle of that face.
+        tab.add_shape(Primitive::DEFAULTS[0]).expect("valid");
+        let place = tab.doc.design().bodies[1].position;
+        assert!((place - Vec3::new(0.0, -20.0, 10.0)).length() < 1e-3);
+        tab.put_workplane(None);
+        assert_eq!(tab.doc.design().workplane, None);
+        tab.undo();
+        assert!(tab.doc.design().workplane.is_some());
+    }
+
+    /// The spec's acceptance scenario A2.
+    #[test]
+    fn test_parts_sit_flush_and_stay_so_after_reopening() {
+        use crate::design::place::Part;
+        use crate::design::snap::Axis;
+        let mut tab = DesignTab::default();
+        let shapes = [0, 6, 1].map(|i| Primitive::DEFAULTS[i]);
+        for shape in shapes {
+            tab.add_shape(shape).expect("valid");
+        }
+        let ids: Vec<BodyId> = tab.doc.design().bodies.iter().map(|b| b.id).collect();
+        tab.change(|d| {
+            d.bodies[0].position.x = -50.0;
+            d.bodies[1].position = Vec3::new(40.0, 20.0, 30.0);
+        });
+        tab.settle();
+        tab.scene.settle(&tab.doc);
+        // The wedge goes level with the box, and the cylinder down on the wedge's slope.
+        tab.click(&ids[..2], false);
+        tab.align_selected(Axis::Z, Part::Low);
+        tab.align_selected(Axis::Y, Part::High);
+        tab.scene.settle(&tab.doc);
+        let wedge = tab.scene.body(ids[1]).expect("a shape").clone();
+        let slope = (0..wedge.mesh.triangles.len())
+            .filter_map(|i| Some((i, Face::of(&wedge.mesh.triangles, i)?)))
+            .find(|(_, f)| f.normal.z > 0.1 && f.normal.z < 0.9)
+            .expect("a slope");
+        let hit = |(triangle, face): &(usize, Face)| Hit {
+            body: ids[1],
+            point: face.middle,
+            triangle: *triangle,
+        };
+        tab.click(&ids[2..], false);
+        tab.set_down(Some((hit(&slope), slope.1.clone())), None, false);
+        tab.put_workplane(Some(slope.1.clone()));
+        tab.scene.settle(&tab.doc);
+
+        let saved = tab.to_save().expect("a design");
+        let mut back = DesignTab::open(Some(saved));
+        assert_eq!(back.unread(), None);
+        back.scene.settle(&back.doc);
+        let bounds = |i: usize| back.scene.body(ids[i]).expect("a shape").bounds;
+        assert!((bounds(1).min.z - bounds(0).min.z).abs() < 0.01);
+        assert!((bounds(1).max.y - bounds(0).max.y).abs() < 0.01);
+        // The cylinder touches the slope and does not go into it.
+        let triangles = &back.scene.body(ids[2]).expect("a shape").mesh.triangles;
+        let above = |p: &Vec3| (*p - slope.1.middle).dot(slope.1.normal);
+        let lowest = triangles
+            .iter()
+            .flatten()
+            .map(above)
+            .fold(f32::MAX, f32::min);
+        assert!(lowest.abs() < 0.01, "{lowest}");
+        let plane = back.doc.design().workplane.expect("a workplane");
+        assert!(above(&plane.point(Vec3::default())).abs() < 0.01);
+        assert!((plane.normal() - slope.1.normal).length() < 1e-3);
+    }
+
+    #[test]
+    fn test_a_locked_body_does_not_move() {
+        let mut tab = DesignTab::default();
+        tab.add_shape(Primitive::DEFAULTS[0]).expect("valid");
+        tab.doc.edit(|d| d.bodies[0].locked = true).expect("valid");
+        tab.scene.settle(&tab.doc);
+        let cam = Camera::for_plate(220.0, 220.0);
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 800.0));
+        let (at, _) = cam
+            .project(Vec3::new(0.0, 0.0, 20.0), rect)
+            .expect("in view");
+        tab.begin_drag(&cam, rect, at, false);
+        assert!(tab.drag.is_none() && tab.handled().is_none());
+    }
+
+    #[test]
+    fn test_a_refused_shape_leaves_no_undo_step() {
+        let mut tab = DesignTab::default();
+        let shape = Primitive::DEFAULTS[0];
+        let fill = |d: &mut Design| {
+            for _ in 0..crate::design::MAX_BODIES {
+                d.add_primitive(shape);
+            }
+        };
+        tab.doc.edit(fill).expect("just within the limit");
+        assert!(tab.add_shape(shape).is_err());
+        assert!(!tab.can_undo());
+    }
+    /// A temporary project file, deleted when the test ends.
+    struct TempProject(PathBuf);
+
+    impl TempProject {
+        fn new(name: &str) -> Self {
+            let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/temp/design");
+            std::fs::create_dir_all(&dir).expect("a folder");
+            Self(dir.join(format!("{name}.gcodecraft")))
+        }
+    }
+
+    impl Drop for TempProject {
+        fn drop(&mut self) {
+            // INTENTIONAL: the test may have failed before writing it.
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+
+    type Edit = fn(&mut DesignTab);
+
+    #[test]
+    fn test_every_edit_undoes_and_redoes() {
+        let mut tab = DesignTab::default();
+        tab.add_shape(Primitive::DEFAULTS[0]).expect("valid");
+        tab.add_shape(Primitive::DEFAULTS[6]).expect("valid");
+        let edits: [(&str, Edit); 5] = [
+            ("Made a hole of Wedge", |t| t.toggle_hole()),
+            ("Added Wedge", |t| t.duplicate_selected()),
+            ("Deleted Wedge", |t| t.delete_selected()),
+            ("Moved Box", |t| {
+                t.change(|d| d.bodies[0].position.x = 4.0);
+                t.settle();
+            }),
+            ("Sized Box", |t| {
+                t.change(|d| d.bodies[0].resize(Vec3::new(5.0, 6.0, 7.0)));
+                t.settle();
+            }),
+        ];
+        let mut states = vec![tab.doc.design().clone()];
+        for (name, edit) in &edits {
+            edit(&mut tab);
+            assert_eq!(tab.undo_name().as_deref(), Some(*name));
+            states.push(tab.doc.design().clone());
+        }
+        for (state, (name, _)) in states.iter().rev().skip(1).zip(edits.iter().rev()) {
+            tab.undo();
+            assert_eq!(tab.redo_name().as_deref(), Some(*name));
+            // Ids given out by an undone step are given out again.
+            assert_eq!(tab.doc.design(), state);
+        }
+        for state in &states[1..] {
+            tab.redo();
+            assert_eq!(tab.doc.design(), state);
+        }
+        assert!(!tab.can_redo() && tab.redo_name().is_none());
+    }
+
+    #[test]
+    fn test_an_unsaved_design_asks_before_it_is_replaced() {
+        let mut app = GcodeCraftApp::for_tests();
+        assert!(!app.has_work_to_lose());
+        app.add_shape(Primitive::DEFAULTS[0]);
+        app.request(project_ui::ProjectAction::New);
+        assert!(app.pending_project.is_some());
+        assert_eq!(app.design.doc.design().bodies.len(), 1);
+        app.design.undo();
+        assert!(!app.has_work_to_lose());
+        app.design.redo();
+        let file = TempProject::new("asks");
+        app.save_to(&file.0);
+        assert!(!app.has_unsaved_changes());
+        app.run(project_ui::ProjectAction::New);
+        assert!(app.design.doc.design().bodies.is_empty() && !app.design.can_undo());
+        assert!(!app.has_unsaved_changes());
+        app.open_project(&file.0);
+        assert_eq!(app.design.doc.design().bodies.len(), 1);
+        assert!(!app.has_unsaved_changes());
+        // A new shape does not take an id that is in use.
+        app.add_shape(Primitive::DEFAULTS[1]);
+        assert_eq!(app.design.doc.design().bodies.len(), 2);
+    }
+
+    #[test]
+    fn test_an_unreadable_design_stays_in_the_project_until_it_is_let_go() {
+        let file = TempProject::new("unreadable");
+        let raw = serde_json::json!({ "version": 99, "bodies": "?" });
+        let mut app = GcodeCraftApp::for_tests();
+        let mut project = app.current_project();
+        project.design = Some(raw.clone());
+        crate::project::save(&file.0, &project).expect("saved");
+        app.open_project(&file.0);
+        assert!(app.design.unread().is_some());
+        assert!(app.design.doc.design().bodies.is_empty());
+        assert!(!app.has_unsaved_changes());
+        app.save_to(&file.0);
+        let again = crate::project::open(&file.0).expect("opened");
+        assert_eq!(again.project.design, Some(raw));
+        app.design.start_over();
+        assert!(app.has_unsaved_changes());
+        app.save_to(&file.0);
+        let again = crate::project::open(&file.0).expect("opened");
+        assert_eq!(again.project.design, None);
+    }
+
+    #[test]
+    fn test_design_keys_do_nothing_on_other_pages() {
+        let mut app = GcodeCraftApp::for_tests();
+        app.add_shape(Primitive::DEFAULTS[0]);
+        let mut press = |mode, key, modifiers| {
+            app.mode = mode;
+            let input = egui::RawInput {
+                events: vec![
+                    egui::Event::ModifiersChanged(modifiers),
+                    egui::Event::Key {
+                        key,
+                        physical_key: None,
+                        pressed: true,
+                        repeat: false,
+                        modifiers,
+                    },
+                ],
+                ..Default::default()
+            };
+            let ctx = egui::Context::default();
+            let mut frame = ctx.run_ui(input, |ui| app.handle_keys_and_drops(ui.ctx()));
+            frame.textures_delta.clear();
+            let bodies = &app.design.doc.design().bodies;
+            (bodies.len(), bodies.first().is_some_and(|b| b.hole))
+        };
+        let ctrl = egui::Modifiers::COMMAND;
+        for (key, modifiers) in [
+            (egui::Key::H, egui::Modifiers::NONE),
+            (egui::Key::Delete, egui::Modifiers::NONE),
+            (egui::Key::D, ctrl),
+            (egui::Key::Z, ctrl),
+        ] {
+            assert_eq!(press(Mode::Prepare, key, modifiers), (1, false));
+        }
+        let none = egui::Modifiers::NONE;
+        assert_eq!(press(Mode::Design, egui::Key::H, none), (1, true));
+        assert_eq!(press(Mode::Design, egui::Key::D, ctrl), (2, true));
+        assert_eq!(press(Mode::Design, egui::Key::Delete, none), (1, true));
+        assert_eq!(press(Mode::Design, egui::Key::Z, ctrl), (2, true));
+        assert_eq!(press(Mode::Design, egui::Key::Y, ctrl), (1, true));
+    }
+    /// Waits for the design's shapes, as the page does while it is shown.
+    fn work_out(app: &mut GcodeCraftApp) {
+        app.design.settle();
+        app.design.scene.settle(&app.design.doc);
+    }
+
+    fn finish_slice(app: &mut GcodeCraftApp) {
+        let start = std::time::Instant::now();
+        while app.job.is_some() {
+            app.poll_slice(&egui::Context::default());
+            assert!(start.elapsed().as_secs() < 60, "still slicing");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
+    /// The specification's scenario A1: a box with a hole through it, sent and sliced.
+    #[test]
+    fn test_a_drilled_box_is_sent_and_sliced() {
+        use crate::design::group::{combine, GroupOp};
+        let mut app = GcodeCraftApp::for_tests();
+        app.add_shape(Primitive::DEFAULTS[0]);
+        app.add_shape(Primitive::DEFAULTS[1]);
+        app.design.toggle_hole();
+        app.design.change(|d| {
+            d.bodies[0].resize(Vec3::new(40.0, 40.0, 20.0));
+            let made = combine(GroupOp::Join, &d.bodies).expect("a shape");
+            let ids: Vec<BodyId> = d.bodies.iter().map(|b| b.id).collect();
+            d.group(&ids, made);
+        });
+        assert!(!app.send_design(), "not worked out yet");
+        assert!(app.objects.is_empty());
+        work_out(&mut app);
+        assert!(app.send_design(), "{}", app.status);
+        assert_eq!((app.mode, app.objects.len()), (Mode::Prepare, 1));
+        app.start_slice();
+        finish_slice(&mut app);
+        assert!(app.slice_is_current(), "{}", app.status);
+        let sliced = app.sliced.as_ref().expect("a slice");
+        assert!(sliced.gcode.estimate.layers > 50);
+        assert!(sliced.shared_text.contains("G1"));
+        // Nothing is printed inside the hole, which is 10 mm in radius.
+        let centre = (app.printer.bed_x / 2.0, app.printer.bed_y / 2.0);
+        let printed = |l: &str| {
+            let at = |axis: char| {
+                let mut words = l.split(' ');
+                words
+                    .find_map(|w| w.strip_prefix(axis))?
+                    .parse::<f32>()
+                    .ok()
+            };
+            let forward = l.starts_with("G1") && at('E')? > 0.0;
+            forward.then_some((at('X')? - centre.0, at('Y')? - centre.1))
+        };
+        let from_centre: Vec<f32> = sliced
+            .shared_text
+            .lines()
+            .filter_map(printed)
+            .map(|(x, y)| x.hypot(y))
+            .collect();
+        assert!(from_centre.len() > 1000);
+        let nearest = from_centre.iter().copied().fold(f32::MAX, f32::min);
+        assert!((9.9..11.0).contains(&nearest), "{nearest}");
+    }
+
+    #[test]
+    fn test_the_demo_bracket_is_sliced_as_one_object() {
+        let mut app = GcodeCraftApp::for_tests();
+        let build = crate::design::fixture::named("bracket").expect("a demo");
+        app.design.open_fixture(build);
+        assert!(!app.design.is_ready(), "not worked out yet");
+        work_out(&mut app);
+        assert!(app.design.is_ready());
+        app.slice_design();
+        assert_eq!(app.objects.len(), 1, "{}", app.status);
+        assert_eq!(app.objects[0].name, "Bracket");
+        finish_slice(&mut app);
+        assert!(app.slice_is_current(), "{}", app.status);
+    }
+
+    #[test]
+    fn test_sending_is_one_undo_step_and_outdates_the_slice() {
+        let mut app = GcodeCraftApp::for_tests();
+        app.add_shape(Primitive::DEFAULTS[0]);
+        work_out(&mut app);
+        assert!(app.send_design());
+        app.start_slice();
+        finish_slice(&mut app);
+        assert!(app.slice_is_current());
+        // The same design again changes nothing.
+        assert!(app.send_design());
+        assert!(app.slice_is_current());
+        // A new shape with as many triangles and the same place does.
+        app.design
+            .change(|d| d.bodies[0].resize(Vec3::new(12.0, 12.0, 12.0)));
+        work_out(&mut app);
+        app.sliced.as_mut().expect("a slice").fingerprint.clear();
+        app.start_slice();
+        assert!(app.job.is_some());
+        assert!(app.send_design());
+        assert!(app.job.is_none(), "the running slice is dropped");
+        assert!(!app.slice_is_current() && app.sliced.is_some());
+        let width = |app: &GcodeCraftApp| app.objects[0].world_bounds().size().x.round();
+        assert_eq!(width(&app), 12.0);
+        app.undo();
+        assert_eq!(width(&app), 20.0);
+        app.undo();
+        assert!(app.objects.is_empty());
+        assert_eq!(app.design.doc.design().bodies.len(), 1, "the design stays");
+    }
+
+    #[test]
+    fn test_sent_objects_are_found_again_after_saving() {
+        let mut app = GcodeCraftApp::for_tests();
+        app.add_shape(Primitive::DEFAULTS[0]);
+        work_out(&mut app);
+        assert!(app.send_design());
+        app.selected = Some(0);
+        app.duplicate_selected();
+        let file = TempProject::new("sent");
+        app.save_to(&file.0);
+        let mut app = GcodeCraftApp::for_tests();
+        app.open_project(&file.0);
+        work_out(&mut app);
+        assert!(app.send_design());
+        // The copy made in Prepare stays; the object itself is not added twice.
+        let names: Vec<&str> = app.objects.iter().map(|o| o.name.as_str()).collect();
+        assert_eq!(names, ["Box", "Box copy"]);
+    }
+    #[test]
+    fn test_models_dropped_on_the_design_page_become_one_undo_step() {
+        let part = crate::formats::Part {
+            name: "Lid".into(),
+            colour: [0; 3],
+            mesh: Primitive::DEFAULTS[0].mesh(),
+        };
+        let file = TempProject::new("dropped");
+        let path = file.0.with_extension("3mf");
+        let bytes = crate::formats::write_3mf(&[part.clone(), part]).expect("a file");
+        std::fs::write(&path, bytes).expect("written");
+        let mut app = GcodeCraftApp::for_tests();
+        app.mode = Mode::Design;
+        app.load_paths(std::slice::from_ref(&path));
+        let start = std::time::Instant::now();
+        while app.file_dialog.is_some() {
+            app.poll_file_dialog();
+            assert!(start.elapsed().as_secs() < 20, "still reading");
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        std::fs::remove_file(&path).expect("deleted");
+        assert!(app.objects.is_empty() && app.mode == Mode::Design);
+        assert_eq!(app.status, "Added 2 objects to the design.");
+        assert_eq!(app.design.selection.ids().len(), 2);
+        assert_eq!(app.design.undo_name().as_deref(), Some("Added 2 objects"));
+        app.design.undo();
+        assert!(app.design.doc.design().bodies.is_empty());
+    }
+}

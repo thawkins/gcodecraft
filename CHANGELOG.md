@@ -11,7 +11,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Added the MIT `LICENSE` file to the project root.
 - Chose the geometry kernel for the planned Design tab (`manifold-rust`) and added its
-  test suite. It is used by tests only, so the program itself is unchanged.
+  test suite. Release downloads now carry its licence in a `licenses` folder.
+- A Design tab before Prepare, for building models from basic shapes. It is unfinished:
+  nine shapes can be added with one click, and moved, sized, turned and copied with the
+  mouse or by typing exact numbers in the Properties card, which also has the name,
+  colour, hole, hide and lock settings. Dragged shapes and sides snap to the grid and to
+  other shapes, with a guide line; Alt leaves that out. A workplane can be put on the
+  face of a shape, for adding and moving shapes there, and shapes can be set down on
+  each other's faces, brought in line, or put face to face. Reference points
+  and guide lines can be added to line shapes up with, and distances and angles
+  measured. Several shapes can be moved, turned and sized together, a shape can be
+  repeated in a line, grid or circle that stays adjustable, and the point a shape turns
+  about can be set. Shapes can be grouped, with holes cut out, intersected, merged and
+  mirrored, or kept together as a bundle without being joined. The Objects card shows
+  them as a tree, with buttons to hide and lock, and its rows can be dragged. Every step can be undone, and the Edit menu says
+  what it was. The design is saved in the project, and New, Open and closing ask about
+  unsaved changes to it. A project with a design has format version 3; other projects
+  are written as before. "Send to Prepare" puts the solids on the plate, and sending
+  again replaces them but keeps their print settings; "Slice plate" also slices.
+  STL, OBJ and 3MF files opened or dropped on the Design page become shapes, and the
+  design can be exported as STL, OBJ or 3MF.
+  `--design` opens the program on it, and `--design-fixture box` or `bracket` with a
+  demo in it, also for `--screenshot`; adding `--preview` slices the demo. The program still starts on Prepare.
 
 ### Fixed
 
