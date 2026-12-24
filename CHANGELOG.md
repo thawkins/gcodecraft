@@ -13,9 +13,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The README licence link now opens the project's `LICENSE` file.
+
+## [0.0.1-alpha.6] - 2026-12-24
+
+### Fixed
+
 - The Close and Maximise/Restore buttons on the enlarged camera window now respond to
   clicks; the title bar's own double-click area no longer sits over them.
-- The README licence link now opens the project's `LICENSE` file.
+- Release builds can produce the Windows MSI package: the repository now has the WiX
+  installer source that packaging needs. Installing a newer alpha replaces the older one.
 
 ## [0.0.1-alpha.5] - 2026-12-18
 
