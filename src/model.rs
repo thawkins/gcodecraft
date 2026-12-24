@@ -598,6 +598,36 @@ pub fn rotation_inside(outer: Vec3, inner: Vec3) -> Vec3 {
     )))
 }
 
+/// The angles after turning further, the shortest way, so that what pointed along `from`
+/// points along `to` (both of length 1).
+pub fn rotation_towards(rotation: Vec3, from: Vec3, to: Vec3) -> Vec3 {
+    let wide = |v: Vec3| [v.x as f64, v.y as f64, v.z as f64];
+    let (cos, axis) = (from.dot(to) as f64, wide(from.cross(to)));
+    let turn: Mat3 = if cos > -0.999_999 {
+        // Rodrigues' formula, with the axis as long as the turn's sine.
+        let [x, y, z] = axis;
+        let k = 1.0 / (1.0 + cos);
+        [
+            [cos + x * x * k, x * y * k - z, x * z * k + y],
+            [x * y * k + z, cos + y * y * k, y * z * k - x],
+            [x * z * k - y, y * z * k + x, cos + z * z * k],
+        ]
+    } else {
+        // Half a turn about any line square to `from`; a level one keeps shapes upright.
+        let level = Vec3::new(-from.y, from.x, 0.0);
+        let [x, y, z] = wide(match level.length() > 1e-3 {
+            true => level.normalized(),
+            false => Vec3::new(1.0, 0.0, 0.0),
+        });
+        [
+            [2.0 * x * x - 1.0, 2.0 * x * y, 2.0 * x * z],
+            [2.0 * x * y, 2.0 * y * y - 1.0, 2.0 * y * z],
+            [2.0 * x * z, 2.0 * y * z, 2.0 * z * z - 1.0],
+        ]
+    };
+    tidy(angles_of(&mat_mul(&turn, &rotation_matrix(rotation))))
+}
+
 /// The angles that show a turned shape's mirror image across world axis `axis`, when the
 /// shape itself was mirrored along its `own` axis (0 = X, 1 = Y, 2 = Z).
 pub fn rotation_mirrored(rotation: Vec3, axis: usize, own: usize) -> Vec3 {

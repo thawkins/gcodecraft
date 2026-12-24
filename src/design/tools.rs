@@ -10,7 +10,13 @@ use crate::view3d::Camera;
 use eframe::egui::{Modifiers, Pos2, Rect};
 
 /// The tools the Design view has so far.
-pub const TOOLS: [Tool; 4] = [Tool::Move, Tool::Scale, Tool::Rotate, Tool::Workplane];
+pub const TOOLS: [Tool; 5] = [
+    Tool::Move,
+    Tool::Scale,
+    Tool::Rotate,
+    Tool::Face,
+    Tool::Workplane,
+];
 /// A ring turns a body in steps of this many degrees.
 const TURN_STEP: f32 = 15.0;
 /// Sizes that do not snap change in steps of this many mm.
