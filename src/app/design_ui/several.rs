@@ -9,6 +9,7 @@ use crate::design::primitive::MAX_SIZE_MM;
 
 /// Shown for a value that is not the same for all.
 const DIFFERS: &str = "---";
+const TURNS_ALL: &str = "Their angles differ: this turns all of them by as much";
 
 /// Which shapes the Properties card shows. A number is only taken in after its field was
 /// left, which can be by a click on another shape, so the card stays with the shapes it
@@ -89,7 +90,8 @@ fn common_fields(bodies: &[Body]) -> Vec<Field> {
         }
         (What::Choice(names), What::Choice(others)) if names == others => Some(a),
         (What::Text(_), What::Text(_)) | (What::Family, What::Family) => Some(a),
-        _ => None,
+        (What::Length(..) | What::Angle(..) | What::Count(..), _)
+        | (What::Choice(_) | What::Text(_) | What::Family, _) => None,
     };
     let with = |field: Field, body: &Body| {
         let mut fields = values(body)?.sort().fields.iter();
@@ -103,8 +105,9 @@ fn common_fields(bodies: &[Body]) -> Vec<Field> {
     fields.filter_map(common).collect()
 }
 
-/// A field for a number that is not the same for all. Gives what was typed.
-fn differing(ui: &mut Ui, field: &Field) -> Option<f64> {
+/// A field for a number that is not the same for all, with a hint for the mouse over it.
+/// Gives what was typed.
+fn differing(ui: &mut Ui, field: &Field, hint: Option<&str>) -> Option<f64> {
     if let What::Choice(names) = field.what {
         let mut picked = None;
         egui::ComboBox::from_id_salt(field.key)
@@ -141,7 +144,10 @@ fn differing(ui: &mut Ui, field: &Field) -> Option<f64> {
         .custom_formatter(|_, _| DIFFERS.into())
         .custom_parser(read)
         .update_while_editing(false);
-    ui.add(number);
+    let response = ui.add(number);
+    if let Some(hint) = hint {
+        response.on_hover_text(hint);
+    }
     (value != NONE).then_some(value)
 }
 
@@ -210,7 +216,7 @@ fn part_rows(ui: &mut Ui, bodies: &mut [Body]) -> Option<String> {
                         number_field(ui, &field, &mut new);
                         (new != now).then_some(new)
                     }
-                    None => differing(ui, &field),
+                    None => differing(ui, &field, None),
                 };
                 if let Some(new) = new {
                     changed = change_parts(bodies, |v| v.set(field.key, new));
@@ -250,10 +256,7 @@ fn turn_row(ui: &mut Ui, bodies: &mut [Body], start: &[Body]) -> bool {
             turned
         }
         None => {
-            let field = ui.scope(|ui| differing(ui, &ANGLE));
-            let hint = "Their angles differ: this turns all of them by as much";
-            field.response.on_hover_text(hint);
-            if let Some(by) = field.inner {
+            if let Some(by) = differing(ui, &ANGLE, Some(TURNS_ALL)) {
                 let now = bodies.to_vec();
                 turn_to(bodies, &now, by as f32);
             }
@@ -919,6 +922,19 @@ mod tests {
         let turned = now + (was - now).turned(Vec3::new(0.0, 0.0, 45.0));
         let at = card.tab.doc.design().bodies[0].position;
         assert!((at - turned).length() < 1e-3, "{at:?} {turned:?}");
+    }
+
+    #[test]
+    fn test_a_mixed_angle_says_what_typing_does() {
+        let mut tab = with_parts(&["Rectangle", "Circle"]);
+        tab.change(|d| d.bodies[0].rotation.z = 10.0);
+        tab.settle();
+        let mut card = Card::new(tab);
+        let at = card.field("Rotate Z");
+        card.frame(vec![egui::Event::PointerMoved(at)]);
+        // Hints wait until the mouse has been still for a while.
+        (0..90).for_each(|_| card.frame(Vec::new()));
+        assert!(card.shows(TURNS_ALL));
     }
 
     #[test]
