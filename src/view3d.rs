@@ -76,9 +76,10 @@ impl Camera {
         (t > 0.0).then(|| eye + dir * t)
     }
 
-    pub fn orbit(&mut self, delta: egui::Vec2) {
+    /// Turns around what is looked at, no lower than `lowest` degrees above the plate.
+    pub fn orbit(&mut self, delta: egui::Vec2, lowest: f32) {
         self.yaw -= delta.x * 0.4;
-        self.pitch = (self.pitch + delta.y * 0.4).clamp(5.0, 89.0);
+        self.pitch = (self.pitch + delta.y * 0.4).clamp(lowest, 89.0);
     }
 
     pub fn pan(&mut self, delta: egui::Vec2, rect: Rect) {
