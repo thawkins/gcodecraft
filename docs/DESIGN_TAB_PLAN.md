@@ -71,8 +71,8 @@ below.
 | Milestone | Theme | Requirements | Estimate | Version | Status |
 |---|---|---|---|---|---|
 | M0 | Foundations and kernel spike | FR-1.1..1.3, FR-1.6, FR-2.1..2.5, FR-4.x | 12-17 days | 0.1.0 | Done 2026-12-24 |
-| M1 | Core modelling and handoff | FR-1.4..1.5, FR-2.6..2.7, FR-3.1..3.3, FR-5.1..5.5, FR-6.1..6.3, FR-6.5..6.6, FR-6.8, FR-11.1..11.2, FR-12.1..12.8, FR-13.1..13.8, FR-14.1..14.3 | 20-27 days | 0.2.0 | Planned |
-| M2 | Layout and precision | FR-5.6..5.8, FR-5.10, FR-6.4, FR-6.7 | 15-21 days | 0.3.0 | Planned |
+| M1 | Core modelling and handoff | FR-1.4..1.5, FR-2.6..2.7, FR-3.1..3.3, FR-5.1..5.5, FR-6.1..6.3, FR-6.5..6.6, FR-6.8, FR-11.1..11.2, FR-12.1..12.8, FR-13.1..13.8, FR-14.1..14.3 | 20-27 days | 0.2.0 | Done 2026-12-24 |
+| M2 | Layout and precision | FR-5.6..5.8, FR-5.10, FR-6.4, FR-6.7 | 15-21 days | 0.3.0 | Done 2026-12-24 |
 | M3 | Edge treatments and body ops | FR-7.1..7.9 | 18-25 days | 0.4.0 | Planned |
 | M4 | Sketches and body creation | FR-2.3 (sketch), FR-8.1..8.7 | 17-23 days | 0.5.0 | Planned |
 | M5 | Fitting parts and print checks | FR-3.4, FR-9.1..9.6, FR-10.1..10.4 | 22-29 days | 0.6.0 | Planned |

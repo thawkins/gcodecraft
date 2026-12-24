@@ -1166,6 +1166,64 @@ mod tests {
         assert!(tab.doc.design().workplane.is_some());
     }
 
+    /// The spec's acceptance scenario A2.
+    #[test]
+    fn test_parts_sit_flush_and_stay_so_after_reopening() {
+        use crate::design::place::Part;
+        use crate::design::snap::Axis;
+        let mut tab = DesignTab::default();
+        let shapes = [0, 6, 1].map(|i| Primitive::DEFAULTS[i]);
+        for shape in shapes {
+            tab.add_shape(shape).expect("valid");
+        }
+        let ids: Vec<BodyId> = tab.doc.design().bodies.iter().map(|b| b.id).collect();
+        tab.change(|d| {
+            d.bodies[0].position.x = -50.0;
+            d.bodies[1].position = Vec3::new(40.0, 20.0, 30.0);
+        });
+        tab.settle();
+        tab.scene.settle(&tab.doc);
+        // The wedge goes level with the box, and the cylinder down on the wedge's slope.
+        tab.click(&ids[..2], false);
+        tab.align_selected(Axis::Z, Part::Low);
+        tab.align_selected(Axis::Y, Part::High);
+        tab.scene.settle(&tab.doc);
+        let wedge = tab.scene.body(ids[1]).expect("a shape").clone();
+        let slope = (0..wedge.mesh.triangles.len())
+            .filter_map(|i| Some((i, Face::of(&wedge.mesh.triangles, i)?)))
+            .find(|(_, f)| f.normal.z > 0.1 && f.normal.z < 0.9)
+            .expect("a slope");
+        let hit = |(triangle, face): &(usize, Face)| Hit {
+            body: ids[1],
+            point: face.middle,
+            triangle: *triangle,
+        };
+        tab.click(&ids[2..], false);
+        tab.set_down(Some((hit(&slope), slope.1.clone())), None, false);
+        tab.put_workplane(Some(slope.1.clone()));
+        tab.scene.settle(&tab.doc);
+
+        let saved = tab.to_save().expect("a design");
+        let mut back = DesignTab::open(Some(saved));
+        assert_eq!(back.unread(), None);
+        back.scene.settle(&back.doc);
+        let bounds = |i: usize| back.scene.body(ids[i]).expect("a shape").bounds;
+        assert!((bounds(1).min.z - bounds(0).min.z).abs() < 0.01);
+        assert!((bounds(1).max.y - bounds(0).max.y).abs() < 0.01);
+        // The cylinder touches the slope and does not go into it.
+        let triangles = &back.scene.body(ids[2]).expect("a shape").mesh.triangles;
+        let above = |p: &Vec3| (*p - slope.1.middle).dot(slope.1.normal);
+        let lowest = triangles
+            .iter()
+            .flatten()
+            .map(above)
+            .fold(f32::MAX, f32::min);
+        assert!(lowest.abs() < 0.01, "{lowest}");
+        let plane = back.doc.design().workplane.expect("a workplane");
+        assert!(above(&plane.point(Vec3::default())).abs() < 0.01);
+        assert!((plane.normal() - slope.1.normal).length() < 1e-3);
+    }
+
     #[test]
     fn test_a_locked_body_does_not_move() {
         let mut tab = DesignTab::default();
