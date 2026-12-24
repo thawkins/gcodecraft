@@ -22,7 +22,9 @@ use std::path::{Path, PathBuf};
 
 pub const EXTENSION: &str = "gcodecraft";
 const FORMAT: &str = "gcodecraft-project";
-pub const VERSION: u64 = 2;
+pub const VERSION: u64 = 3;
+/// The version written for a project with several plates but no design.
+const PLATES_VERSION: u64 = 2;
 /// The version written for a project with one plate: such a file is the same as before
 /// plates, so older versions open it without a warning.
 const ONE_PLATE_VERSION: u64 = 1;
@@ -44,6 +46,8 @@ pub struct Project {
     pub dual: DualNozzle,
     /// Colour changes and pauses, by height, set in the preview.
     pub layer_events: Vec<LayerEvent>,
+    /// The Design tab's design, as `design::file` writes it; `None` when there is none.
+    pub design: Option<Value>,
 }
 
 /// A project read from a file, with the format version it was written in.
@@ -103,10 +107,12 @@ fn objects_json(objects: &[PlacedObject]) -> Vec<Value> {
 
 pub fn to_json(p: &Project) -> String {
     let objects = objects_json(&p.objects);
-    let version = if p.more_plates.is_empty() {
+    let version = if p.design.is_some() {
+        VERSION
+    } else if p.more_plates.is_empty() {
         ONE_PLATE_VERSION
     } else {
-        VERSION
+        PLATES_VERSION
     };
     let mut v = json!({
         "format": FORMAT,
@@ -166,6 +172,9 @@ pub fn to_json(p: &Project) -> String {
             .iter()
             .map(|plate| json!({ "objects": objects_json(plate) }))
             .collect();
+    }
+    if let Some(design) = &p.design {
+        v["design"] = design.clone();
     }
     serde_json::to_string_pretty(&v).unwrap_or_default()
 }
@@ -423,6 +432,7 @@ fn project_from(v: &Value) -> Result<Project, String> {
         device,
         dual,
         layer_events,
+        design: v.get("design").filter(|d| !d.is_null()).cloned(),
     })
 }
 
@@ -549,7 +559,7 @@ pub fn with_project_extension(path: PathBuf) -> PathBuf {
     PathBuf::from(name)
 }
 
-fn mesh_bytes(tris: &[Triangle]) -> Vec<u8> {
+pub(crate) fn mesh_bytes(tris: &[Triangle]) -> Vec<u8> {
     let mut out = Vec::with_capacity(tris.len() * 36);
     for t in tris {
         for v in t {
@@ -561,7 +571,7 @@ fn mesh_bytes(tris: &[Triangle]) -> Vec<u8> {
     out
 }
 
-fn mesh_from_bytes(b: &[u8]) -> Option<Vec<Triangle>> {
+pub(crate) fn mesh_from_bytes(b: &[u8]) -> Option<Vec<Triangle>> {
     if !b.len().is_multiple_of(36) {
         return None;
     }
@@ -655,6 +665,7 @@ mod tests {
                     kind: LayerEventKind::Pause,
                 },
             ],
+            design: None,
         }
     }
 
@@ -1125,6 +1136,20 @@ mod tests {
         );
         let err = from_json(&text).unwrap_err();
         assert!(err.contains("damaged"), "{err}");
+    }
+
+    #[test]
+    fn test_only_a_project_with_a_design_is_written_as_version_3() {
+        let mut p = sample();
+        let v: Value = serde_json::from_str(&to_json(&p)).unwrap();
+        assert!(v.get("design").is_none());
+        p.design = Some(json!({"version": 1, "anything": [1, 2]}));
+        let text = to_json(&p);
+        let v: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(v["version"], json!(3));
+        let back = opened_from_json(&text).unwrap();
+        assert!(!back.is_from_newer_version());
+        assert_eq!(back.project.design, p.design);
     }
 
     #[test]

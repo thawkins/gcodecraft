@@ -806,11 +806,25 @@ impl GcodeCraftApp {
         self.history.can_redo()
     }
 
+    /// What undo would take back. The plate's steps have no names of their own.
+    fn undo_name(&self) -> String {
+        let step = (self.mode == Mode::Design).then(|| self.design.undo_name());
+        step.flatten()
+            .unwrap_or_else(|| "The last change to the plate or settings".into())
+    }
+
+    /// What redo would do again.
+    fn redo_name(&self) -> String {
+        let step = (self.mode == Mode::Design).then(|| self.design.redo_name());
+        step.flatten()
+            .unwrap_or_else(|| "The last undone change to the plate or settings".into())
+    }
+
     /// Goes back one step.
     fn undo(&mut self) {
         if self.mode == Mode::Design {
+            self.status = format!("Undone: {}.", self.undo_name());
             self.design.undo();
-            self.status = "Undone.".into();
             return;
         }
         // A change not yet recorded (still being typed) becomes its own step first.
@@ -826,8 +840,8 @@ impl GcodeCraftApp {
     /// Goes forward again one undone step.
     fn redo(&mut self) {
         if self.mode == Mode::Design {
+            self.status = format!("Redone: {}.", self.redo_name());
             self.design.redo();
-            self.status = "Redone.".into();
             return;
         }
         if let Some(forward) = self.history.redo(self.capture()) {
@@ -2232,8 +2246,7 @@ impl GcodeCraftApp {
     fn handle_close_request(&mut self, ctx: &egui::Context) {
         if self.screenshot.is_some()
             || !ctx.input(|i| i.viewport().close_requested())
-            || !self.has_unsaved_changes()
-            || !self.any_plate_has_objects()
+            || !self.has_work_to_lose()
         {
             return;
         }

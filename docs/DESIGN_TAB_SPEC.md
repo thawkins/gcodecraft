@@ -499,14 +499,16 @@ Written inside the existing `.gcodecraft` JSON object (see `src/project.rs`):
       {
         "id": "b4", "name": "Group", "plate": "p0", "kind": "group",
         "op": "join", "scale": [1.0, 1.0, 1.0], "members": [ ... ], ...
-      }
+      },
+      { "id": "b7", "name": "Solid", "plate": "p0", "kind": "mesh",
+        "mesh": "m1", ... }
     ],
     "features": [],
     "sketches": [],
     "workplanes": [],
     "guides": [],
     "notes": [],
-    "meshes": []
+    "meshes": [ { "id": "m1", "mesh": "<base64 f32 triangles>" } ]
   },
   "objects": [ ... ]
 }
@@ -515,6 +517,11 @@ Written inside the existing `.gcodecraft` JSON object (see `src/project.rs`):
 - A project with no design omits `design` and keeps the version written today
   (`ONE_PLATE_VERSION` = 1 for one plate, `VERSION` = 2 for several plates) and
   the current JSON shape byte-for-byte.
+- `features`, `sketches`, `workplanes`, `guides` and `notes` are written from the
+  milestone that adds them.
+- A design that can't be read is reported, kept in the project and saved again as
+  it was, until the user starts a new design. A group's shape is worked out again
+  on opening.
 - The design block has its own `"version"` for future migrations, independent
   of the project version.
 - `PlacedObject` in `objects` gains an optional `source_design` object
@@ -525,8 +532,8 @@ Written inside the existing `.gcodecraft` JSON object (see `src/project.rs`):
 - Ids are unique and references resolve; a feature tree is acyclic.
 - Numbers are clamped on load (sizes above 0 and at most 100000 mm, rotation
   finite, radii positive).
-- Limits: 2000 bodies, 32 nesting depth, 2M triangles per evaluated body,
-  64 MB design block. Exceeding gives a clear message and refuses the action.
+- Limits: 2000 bodies, 32 nesting depth, 2M triangles per evaluated body.
+  Exceeding one gives a clear message and refuses the action.
 
 ## 6. Architecture
 
@@ -538,6 +545,8 @@ Written inside the existing `.gcodecraft` JSON object (see `src/project.rs`):
 | `src/design/primitive.rs` | Primitive parameter types and default sizes |
 | `src/design/body.rs` | `Body`, `BodyKind`, transforms, hole/visibility rules |
 | `src/design/group.rs` | Groups: joining, cutting and intersecting bodies, ungrouping, mirroring |
+| `src/design/file.rs` | Writes and reads the project file's `design` block |
+| `src/design/steps.rs` | Names undo steps from how the design changed |
 | `src/design/feature.rs` | Features, dependency order, evaluation graph |
 | `src/design/kernel.rs` | Geometry kernel trait and the selected implementation adapter |
 | `src/design/scene.rs` | Evaluation job (thread + mpsc + progress), derived mesh cache, bounds/volume |

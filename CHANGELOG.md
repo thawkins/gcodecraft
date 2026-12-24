@@ -16,8 +16,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   nine shapes can be added with one click, and moved, sized, turned and copied with the
   mouse or by typing exact numbers in the Properties card, which also has the name,
   colour, hole, hide and lock settings. Shapes can be grouped, with holes cut out,
-  intersected, merged and mirrored. Every step can be undone, but a design can't be
-  saved or printed yet. `--design` opens the program on it,
+  intersected, merged and mirrored. Every step can be undone, and the Edit menu says
+  what it was. The design is saved in the project, and New, Open and closing ask about
+  unsaved changes to it. A project with a design has format version 3; other projects
+  are written as before. A design can't be printed yet. `--design` opens the program on it,
   and `--design-fixture box` with a demo box in it, also for `--screenshot`. The
   program still starts on Prepare.
 

@@ -28,7 +28,7 @@ impl PartialEq for Surface {
 
 impl Surface {
     /// Takes in a mesh, and gives the point that was the middle of the box around it.
-    fn centred(mut mesh: Mesh) -> (Self, Vec3) {
+    pub(super) fn centred(mut mesh: Mesh) -> (Self, Vec3) {
         let bounds = mesh.bounds();
         let middle = bounds.center();
         for v in mesh.triangles.iter_mut().flatten() {
@@ -39,6 +39,11 @@ impl Surface {
             size: bounds.size(),
         };
         (surface, middle)
+    }
+
+    /// The triangles.
+    pub fn mesh(&self) -> &Mesh {
+        &self.mesh
     }
 
     /// Width, depth and height.
@@ -107,6 +112,30 @@ pub struct Group {
 }
 
 impl Group {
+    /// Puts a group together again from what `members` and `scale` gave, working out its
+    /// shape.
+    pub fn of(op: GroupOp, members: Vec<Body>, scale: Vec3) -> Result<Self, String> {
+        let result = combine(op, &members)?.result;
+        let group = Self {
+            op,
+            members,
+            result,
+            scale: Vec3::new(1.0, 1.0, 1.0),
+        };
+        let size = scaled(group.size(), scale);
+        Ok(group.with_size(size))
+    }
+
+    /// The bodies it was made from, placed from the middle of the group.
+    pub fn members(&self) -> &[Body] {
+        &self.members
+    }
+
+    /// How much it was stretched since it was made.
+    pub fn scale(&self) -> Vec3 {
+        self.scale
+    }
+
     /// Width, depth and height.
     pub fn size(&self) -> Vec3 {
         scaled(self.result.size(), self.scale)

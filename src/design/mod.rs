@@ -10,6 +10,7 @@
 )]
 
 pub mod body;
+pub mod file;
 pub mod fixture;
 pub mod group;
 pub mod kernel;
@@ -17,6 +18,7 @@ pub mod outline;
 pub mod primitive;
 pub mod scene;
 pub mod shape_icon;
+pub mod steps;
 pub mod tools;
 pub mod view;
 
@@ -246,6 +248,15 @@ fn next_revision() -> u64 {
 }
 
 impl DesignDoc {
+    /// A document holding this design, or why it breaks a rule.
+    pub fn new(design: Design) -> Result<Self, DesignError> {
+        design.validate()?;
+        Ok(Self {
+            design,
+            revision: next_revision(),
+        })
+    }
+
     /// What the document holds.
     pub fn design(&self) -> &Design {
         &self.design

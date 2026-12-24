@@ -1,6 +1,7 @@
 //! Projects in the window: the File menu (New, Open, Save, Save As), the question about
 //! unsaved changes, and the window title showing the project's name.
 
+use super::design_ui::DesignTab;
 use super::*;
 use crate::project::{self, Project};
 
@@ -70,6 +71,7 @@ impl GcodeCraftApp {
                     self.can_undo(),
                     egui::Button::new("Undo              Ctrl+Z"),
                 )
+                .on_hover_text(self.undo_name())
                 .clicked()
             {
                 self.undo();
@@ -80,6 +82,7 @@ impl GcodeCraftApp {
                     self.can_redo(),
                     egui::Button::new("Redo              Ctrl+Y"),
                 )
+                .on_hover_text(self.redo_name())
                 .clicked()
             {
                 self.redo();
@@ -133,14 +136,27 @@ impl GcodeCraftApp {
         }
     }
 
-    /// True when the plate or settings changed since the project was last saved or opened.
+    /// True when the plate, settings or design changed since the project was last saved or
+    /// opened.
     pub(super) fn has_unsaved_changes(&self) -> bool {
-        self.project_fingerprint() != self.saved_fingerprint
+        self.design.is_changed() || self.project_fingerprint() != self.saved_fingerprint
+    }
+
+    /// Whether to ask before the project is replaced or the window closes. Settings alone
+    /// are not worth asking about.
+    pub(super) fn has_work_to_lose(&self) -> bool {
+        self.has_unsaved_changes() && (self.design.is_changed() || self.any_plate_has_objects())
+    }
+
+    /// Notes that the project file holds everything as it is now.
+    fn mark_saved(&mut self) {
+        self.saved_fingerprint = self.project_fingerprint();
+        self.design.mark_saved();
     }
 
     /// Runs `action`, first asking about unsaved changes if there are any.
     pub(super) fn request(&mut self, action: ProjectAction) {
-        if self.has_unsaved_changes() && self.any_plate_has_objects() {
+        if self.has_work_to_lose() {
             self.pending_project = Some(action);
         } else {
             self.run(action);
@@ -173,7 +189,8 @@ impl GcodeCraftApp {
         self.reset_history();
         self.project_path = None;
         self.mode = Mode::Prepare;
-        self.saved_fingerprint = self.project_fingerprint();
+        self.design = DesignTab::default();
+        self.mark_saved();
         self.status = "New project.".into();
         self.update_title();
     }
@@ -191,6 +208,7 @@ impl GcodeCraftApp {
             device: self.device.current_device(),
             dual: self.dual.clone(),
             layer_events: self.layer_events.clone(),
+            design: self.design.to_save(),
         }
     }
 
@@ -216,7 +234,7 @@ impl GcodeCraftApp {
         self.apply_project(opened.project);
         self.reset_history();
         self.project_path = Some(path.to_path_buf());
-        self.saved_fingerprint = self.project_fingerprint();
+        self.mark_saved();
         self.status = format!("Opened {}.", display_name(path));
         if let Some(version) = newer {
             self.status = format!(
@@ -234,6 +252,14 @@ impl GcodeCraftApp {
                     project::VERSION
                 ),
             );
+        } else if let Some(why) = self.design.unread() {
+            let text = format!(
+                "The design in {} could not be read. {why}\n\nEverything else was opened. \
+                 The design stays in the project, also when you save it, until you start a \
+                 new one on the Design tab.",
+                display_name(path)
+            );
+            self.device.show_alert("Could not read the design", text);
         }
         self.update_title();
     }
@@ -253,6 +279,7 @@ impl GcodeCraftApp {
         self.cancel_slice();
         self.objects = p.objects;
         self.set_more_plates(p.more_plates);
+        self.design = DesignTab::open(p.design);
         self.refresh_plate();
         self.selected = None;
         self.drag = Drag::None;
@@ -303,7 +330,7 @@ impl GcodeCraftApp {
             Ok(()) => {
                 self.recent.add(path);
                 self.project_path = Some(path.to_path_buf());
-                self.saved_fingerprint = self.project_fingerprint();
+                self.mark_saved();
                 self.status = format!("Saved {}.", display_name(path));
                 self.update_title();
             }
@@ -334,7 +361,7 @@ impl GcodeCraftApp {
                 ui.set_width(380.0);
                 ui.heading("Save changes?");
                 ui.add_space(6.0);
-                ui.label("The plate or settings have changed since the project was last saved.");
+                ui.label("The project has changed since it was last saved.");
                 ui.add_space(10.0);
                 ui.horizontal(|ui| {
                     if ui
