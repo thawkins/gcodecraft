@@ -7,9 +7,17 @@
 use crate::design::flat::{arc_steps, Contour, Outline, P2};
 use crate::geometry::Vec3;
 use crate::model::Mesh;
+use clipper2_rust::{union_subjects_d, FillRule, PathsD, Point};
 use manifold_rust::cross_section::CrossSection;
 use manifold_rust::linalg::Vec2;
 use std::collections::HashMap;
+
+/// The decimal places `manifold-rust` keeps when it works on flat shapes.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "Task P2 puts these shapes to use")
+)]
+const PRECISION: i32 = 8;
 
 /// A flat shape held by a geometry library.
 #[cfg_attr(
@@ -17,8 +25,9 @@ use std::collections::HashMap;
     expect(dead_code, reason = "Task P2 puts these shapes to use")
 )]
 pub trait Flat: Sized {
-    /// Takes the closed contours, wound as `Outline::even_odd` leaves them. A
-    /// contour that crosses or touches itself is filled even-odd, so no part is lost.
+    /// Fills the closed contours together by the even-odd rule, whatever their
+    /// winding or order. Overlapping areas cancel, so a contour given twice leaves
+    /// nothing.
     fn from_outline(outline: &Outline) -> Self;
     /// The shape's contours.
     fn to_outline(&self) -> Outline;
@@ -135,14 +144,6 @@ fn finite(p: &P2) -> bool {
     p[0].is_finite() && p[1].is_finite()
 }
 
-fn polygon(contour: &Contour) -> Vec<Vec2> {
-    contour
-        .points
-        .iter()
-        .map(|p| Vec2::new(p[0], p[1]))
-        .collect()
-}
-
 /// A flat shape in `manifold-rust`.
 #[cfg_attr(
     not(test),
@@ -152,31 +153,17 @@ pub struct RustFlat(CrossSection);
 
 impl Flat for RustFlat {
     fn from_outline(outline: &Outline) -> Self {
-        let usable = Outline {
-            contours: outline
-                .contours
-                .iter()
-                .filter(|c| c.closed && c.points.len() >= 3 && c.points.iter().all(finite))
-                .cloned()
-                .collect(),
-        };
-        let mut polygons = Vec::new();
-        for (index, contour) in usable.contours.iter().enumerate() {
-            if !contour.touches_itself() {
-                polygons.push(polygon(contour));
-                continue;
-            }
-            // 0 is the even-odd fill rule, which winds the parts it returns; inside
-            // a hole they all turn the other way.
-            let parts = CrossSection::from_polygon_with_fill_rule(polygon(contour), 0);
-            let hole = usable.is_hole(index);
-            polygons.extend(parts.to_polygons().into_iter().map(|mut part| {
-                if hole {
-                    part.reverse();
-                }
-                part
-            }));
-        }
+        let paths: PathsD = outline
+            .contours
+            .iter()
+            .filter(|c| c.closed && c.points.len() >= 3 && c.points.iter().all(finite))
+            .map(|c| c.points.iter().map(|p| Point::new(p[0], p[1])).collect())
+            .collect();
+        let filled = union_subjects_d(&paths, FillRule::EvenOdd, PRECISION);
+        let polygons = filled
+            .iter()
+            .map(|path| path.iter().map(|p| Vec2::new(p.x, p.y)).collect())
+            .collect();
         Self(CrossSection::new(polygons))
     }
 
@@ -618,6 +605,45 @@ mod tests {
         let shape = flat(vec![contour]);
         assert_close(shape.to_outline().area(), 11.8685);
         assert_near(&extruded(&shape, 2.0), 23.7370);
+    }
+
+    /// A corner lands on another edge only to within rounding.
+    #[test]
+    fn test_nearly_touching_contour_keeps_both_halves() {
+        let shape = flat(vec![closed(&[
+            [33.77737419453763, -20.936029242540894],
+            [12.500000000000002, 7.299999999999999],
+            [-8.777374194537625, 35.53602924254089],
+            [40.736029242540894, 28.577374194537626],
+            [12.5, 7.300000000000001],
+            [-15.736029242540894, -13.977374194537624],
+        ])]);
+        assert_close(shape.to_outline().area(), 1250.0);
+        assert_near(&extruded(&shape, 2.0), 2500.0);
+    }
+
+    #[test]
+    fn test_crossing_contours_do_not_depend_on_corner_or_winding() {
+        let square = rect(0.0, 0.0, 20.0, 20.0);
+        for start in 0..4 {
+            for reversed in [false, true] {
+                let mut other = rect(10.0, 5.0, 20.0, 10.0);
+                other.points.rotate_left(start);
+                if reversed {
+                    other.points.reverse();
+                }
+                for pair in [[&square, &other], [&other, &square]] {
+                    let shape = flat(pair.into_iter().cloned().collect());
+                    assert_close(shape.to_outline().area(), 400.0);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn test_contour_given_twice_leaves_nothing() {
+        let square = rect(0.0, 0.0, 10.0, 10.0);
+        assert!(flat(vec![square.clone(), square]).is_empty());
     }
 
     /// Far beyond any plate: an error or nothing is fine, a panic or a hang is not.

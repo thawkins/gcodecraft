@@ -1163,6 +1163,7 @@ name = "gcodecraft"
 version = "0.0.1-alpha.6"
 dependencies = [
  "chrono",
+ "clipper2-rust",
  "eframe",
  "image",
  "manifold-rust",

@@ -40,6 +40,8 @@ zip = { version = "9", default-features = false, features = ["deflate"] }
 md-5 = "0.10"
 serialport = { version = "4", default-features = false }
 manifold-rust = "0.19.10"
+# Already under manifold-rust; used directly for the even-odd fill of flat shapes.
+clipper2-rust = "2.0.4"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 
 # macOS only: the event-loop setting that keeps a check picture from taking focus. The
