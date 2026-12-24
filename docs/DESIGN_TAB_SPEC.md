@@ -231,13 +231,15 @@ ordinary Prepare plate objects:
 4. Any Prepare objects previously produced from the same design plate are
    replaced. Their Prepare-side per-object overrides, height ranges and
    modifier volumes are carried over to the replacement when counts match by
-   source body id; manually imported objects are never touched.
+   source body id; manually imported objects, and copies made in Prepare, are
+   never touched.
 5. Handoff is all-or-nothing per plate. If evaluation is still running, a body
    failed, or a result is not watertight, the Prepare plate is left as it was
    and the Design tab reports why.
 6. Each prepared object records its source (`design plate`, `body id`) in the
    project, so a later send updates the same object.
-7. The status bar reports the number of objects sent and the time taken.
+7. The status bar reports the number of objects sent, and which of them were set
+   down on the plate because they floated above or reached below it.
 8. In Prepare the objects are ordinary plate objects: movable, rotatable,
    scalable, splittable, with overrides and modifiers. Editing them in Prepare
    does not change the design.
@@ -411,7 +413,7 @@ Priority is the milestone in the plan (M0-M7). "M7+" means polish or deferred.
 
 | ID | Requirement | Phase |
 |---|---|---|
-| FR-13.1 | A "Send to Prepare" button on the Design top bar performs the handoff; pressing Slice on the Design tab sends first and then slices. | M1 |
+| FR-13.1 | A "Send to Prepare" button at the bottom right of the Design view, below "Slice plate", performs the handoff; pressing Slice on the Design tab sends first and then slices. | M1 |
 | FR-13.2 | Handoff evaluates the active design plate (or all plates when chosen), turns each solid into a `Mesh` and a `PlacedObject`, and maps design plate n to Prepare plate n, creating missing Prepare plates at the current printer bed. | M1 |
 | FR-13.3 | Objects previously sent from the same design plate are replaced, carrying over their Prepare-side overrides, height ranges and modifiers; other Prepare objects are untouched. The whole handoff is recorded as one step in the Prepare undo history, so Ctrl+Z in Prepare restores the previous objects. | M1 |
 | FR-13.4 | Handoff is refused, with a reason shown in Design and nothing changed in Prepare, when evaluation is incomplete, a body is invalid, or a result mesh is not watertight. | M1 |
@@ -547,6 +549,7 @@ Written inside the existing `.gcodecraft` JSON object (see `src/project.rs`):
 | `src/design/group.rs` | Groups: joining, cutting and intersecting bodies, ungrouping, mirroring |
 | `src/design/file.rs` | Writes and reads the project file's `design` block |
 | `src/design/steps.rs` | Names undo steps from how the design changed |
+| `src/design/handoff.rs` | Sends finished solids to Prepare as plate objects |
 | `src/design/feature.rs` | Features, dependency order, evaluation graph |
 | `src/design/kernel.rs` | Geometry kernel trait and the selected implementation adapter |
 | `src/design/scene.rs` | Evaluation job (thread + mpsc + progress), derived mesh cache, bounds/volume |

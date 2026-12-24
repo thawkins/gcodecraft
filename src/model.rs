@@ -287,6 +287,9 @@ pub struct PlacedObject {
     pub ranges: Vec<crate::overrides::HeightRange>,
     /// Volumes inside which its infill differs.
     pub modifiers: Vec<crate::modifier::Modifier>,
+    /// The design's body it was made from, if it was sent from the Design tab. Pieces
+    /// keep it; copies don't.
+    pub source: Option<crate::design::handoff::Source>,
 }
 
 impl PlacedObject {
@@ -302,6 +305,7 @@ impl PlacedObject {
             overrides: Default::default(),
             ranges: Vec::new(),
             modifiers: Vec::new(),
+            source: None,
         }
     }
 
@@ -513,6 +517,7 @@ impl PlacedObject {
                 o.overrides = self.overrides.clone();
                 o.ranges = self.ranges.clone();
                 o.modifiers = self.modifiers.clone();
+                o.source = self.source;
                 o
             })
             .collect()
@@ -544,6 +549,7 @@ impl PlacedObject {
                 let mut o = PlacedObject::new(format!("{} ({side})", self.name), m);
                 (o.x, o.y, o.extruder) = (self.x, self.y, self.extruder);
                 o.overrides = self.overrides.clone();
+                o.source = self.source;
                 // The lower part keeps its heights; the upper one is turned over.
                 if side == "lower" {
                     o.ranges = self.ranges.clone();

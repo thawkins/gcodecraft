@@ -648,6 +648,8 @@ impl GcodeCraftApp {
         if let Some(i) = self.selected {
             let mut copy = self.objects[i].clone();
             copy.name = format!("{} copy", copy.name);
+            // Sending the design again leaves copies alone.
+            copy.source = None;
             self.add_object(copy);
         }
     }
@@ -2714,7 +2716,7 @@ const UNDO_STEPS: usize = 100;
 /// unsaved changes).
 fn object_fingerprint(o: &PlacedObject) -> String {
     format!(
-        "|{}:{}:{}:{:?}:{:?}:{}:{}:{:?}:{:?}:{:?}",
+        "|{}:{}:{}:{:?}:{:?}:{}:{}:{:?}:{:?}:{:?}:{:?}",
         o.name,
         o.x,
         o.y,
@@ -2724,7 +2726,8 @@ fn object_fingerprint(o: &PlacedObject) -> String {
         o.extruder,
         o.overrides,
         o.ranges,
-        o.modifiers
+        o.modifiers,
+        o.source
     )
 }
 
