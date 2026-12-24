@@ -29,7 +29,7 @@ pub(super) enum MeasuredFrom {
 }
 
 /// A length field in mm: dragging it changes the value live, typing on Enter.
-fn mm_field(ui: &mut Ui, label: &str, value: &mut f32, min: f32) -> bool {
+pub(super) fn mm_field(ui: &mut Ui, label: &str, value: &mut f32, min: f32) -> bool {
     let field = egui::DragValue::new(value)
         .speed(0.5)
         .max_decimals(2)

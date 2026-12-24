@@ -1,6 +1,7 @@
 //! Draws a design's finished bodies in the 3D view and finds the one under the mouse.
 
 use super::body::Body;
+use super::marks::MarkKind;
 use super::scene::{Evaluated, Scene};
 use super::snap::Guide;
 use super::workplane::{Face, Workplane};
@@ -196,6 +197,27 @@ pub fn draw(
         let hovered = view.hovered == Some(body.id);
         if let Some(stroke) = outline_stroke(body.hole, selected, hovered) {
             draw_outline(painter, cam, rect, shape, body.hole, stroke);
+        }
+    }
+}
+
+/// Draws a reference point as a ringed cross, or a guide line.
+pub fn draw_mark(painter: &egui::Painter, cam: &Camera, rect: Rect, mark: &MarkKind) {
+    const ARM: f32 = 7.0;
+    let stroke = Stroke::new(1.5, theme::DESIGN_GUIDE);
+    let view = View::new(cam, rect);
+    let [Some((a, _)), Some((b, _))] = mark.ends().map(|p| view.project(p)) else {
+        return;
+    };
+    match mark {
+        MarkKind::Point(_) => {
+            painter.circle_stroke(a, ARM * 0.6, stroke);
+            for arm in [vec2(ARM, 0.0), vec2(0.0, ARM)] {
+                painter.line_segment([a - arm, a + arm], stroke);
+            }
+        }
+        MarkKind::Line { .. } => {
+            painter.line_segment([a, b], stroke);
         }
     }
 }

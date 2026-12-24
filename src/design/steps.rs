@@ -3,6 +3,7 @@
 use super::body::{Body, BodyKind};
 use super::group::GroupOp;
 use super::Design;
+use std::cmp::Ordering;
 
 /// What a change did, such as "Moved Box" or "Grouped 3 objects".
 pub fn describe(before: &Design, after: &Design) -> String {
@@ -58,6 +59,15 @@ fn changes(before: &Design, after: &Design) -> String {
     }
     match verbs.split_first() {
         None if before.workplane != after.workplane => "Moved the workplane".into(),
+        None if before.marks != after.marks => {
+            let (was, now) = (before.marks.len(), after.marks.len());
+            let verb = match now.cmp(&was) {
+                Ordering::Greater => "Added",
+                Ordering::Less => "Deleted",
+                Ordering::Equal => "Moved",
+            };
+            format!("{verb} a guide")
+        }
         None => "Changed the design".into(),
         Some((first, rest)) if rest.iter().all(|v| v == first) => {
             format!("{first} {}", all(&changed))

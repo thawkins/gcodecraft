@@ -453,7 +453,7 @@ DesignDoc {
   features: Vec<Feature>,          // id, kind, target, params, operands
   sketches: Vec<Sketch>,           // id, workplane, curves, constraints
   workplane: Option<Workplane>,    // base, offset, rotation; none = the plate
-  guides: Vec<Guide>,              // reference points and guide lines
+  marks: Vec<Mark>,                // reference points and guide lines
   notes: Vec<Note>,
 }
 ```
@@ -519,8 +519,8 @@ Written inside the existing `.gcodecraft` JSON object (see `src/project.rs`):
 - A project with no design omits `design` and keeps the version written today
   (`ONE_PLATE_VERSION` = 1 for one plate, `VERSION` = 2 for several plates) and
   the current JSON shape byte-for-byte.
-- `features`, `sketches`, `guides` and `notes` are written from the milestone that adds
-  them, and `workplane` only when it is not on the plate.
+- `features`, `sketches` and `notes` are written from the milestone that adds them,
+  `guides` (the marks) when there are any, and `workplane` when it is not on the plate.
 - A design that can't be read is reported, kept in the project and saved again as
   it was, until the user starts a new design. A group's shape is worked out again
   on opening.

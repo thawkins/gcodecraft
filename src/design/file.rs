@@ -5,6 +5,7 @@
 
 use super::body::{Body, BodyKind};
 use super::group::{Group, GroupOp, Surface};
+use super::marks::{Mark, MarkKind};
 use super::primitive::Primitive;
 use super::workplane::Workplane;
 use super::{Design, Plate};
@@ -51,7 +52,55 @@ pub fn to_json(design: &Design) -> Value {
             "rotation": vec3_json(plane.rotation),
         });
     }
+    if !design.marks.is_empty() {
+        v["guides"] = design.marks.iter().map(mark_json).collect();
+    }
     v
+}
+
+fn mark_json(mark: &Mark) -> Value {
+    let mut v = json!({ "id": mark.id.to_string(), "plate": mark.plate.to_string() });
+    match mark.kind {
+        MarkKind::Point(at) => {
+            v["kind"] = json!("point");
+            v["at"] = vec3_json(at);
+        }
+        MarkKind::Line {
+            edge,
+            across,
+            offset,
+        } => {
+            v["kind"] = json!("line");
+            v["from"] = vec3_json(edge[0]);
+            v["to"] = vec3_json(edge[1]);
+            v["across"] = vec3_json(across);
+            v["offset"] = json!(offset);
+        }
+    }
+    v
+}
+
+fn mark_from(v: &Value) -> Result<Mark, String> {
+    let mut kind = match text(v, "kind")? {
+        "point" => MarkKind::Point(vec3_from(v, "at", 0.0)),
+        "line" => MarkKind::Line {
+            edge: [vec3_from(v, "from", 0.0), vec3_from(v, "to", 0.0)],
+            across: vec3_from(v, "across", 0.0),
+            offset: number(v, "offset"),
+        },
+        other => return Err(format!("\"{other}\" is not a known kind of guide.")),
+    };
+    kind.clamp();
+    Ok(Mark {
+        id: text(v, "id")?.parse()?,
+        plate: text(v, "plate")?.parse()?,
+        kind,
+    })
+}
+
+/// A number, or 0 when it is missing.
+fn number(v: &Value, key: &str) -> f32 {
+    v.get(key).and_then(Value::as_f64).unwrap_or(0.0) as f32
 }
 
 fn mesh_id(index: usize) -> String {
@@ -168,20 +217,23 @@ pub fn from_json(v: &Value) -> Result<Design, String> {
         .map(|b| body_from(b, &meshes))
         .collect::<Result<_, String>>()?;
     design.workplane = v.get("workplane").map(|w| {
-        let offset = w.get("offset").and_then(Value::as_f64);
         let mut plane = Workplane {
             base: vec3_from(w, "base", 0.0),
-            offset: offset.unwrap_or(0.0) as f32,
+            offset: number(w, "offset"),
             rotation: vec3_from(w, "rotation", 0.0),
         };
         plane.clamp();
         plane
     });
+    design.marks = list(v, "guides")
+        .map(mark_from)
+        .collect::<Result<_, String>>()?;
     design.validate().map_err(|e| e.to_string())?;
     let mut last = design.plates.iter().map(|p| p.id.0).max().unwrap_or(0);
     for body in &design.bodies {
         body.each(0, &mut |b, _| last = last.max(b.id.0));
     }
+    last = design.marks.iter().fold(last, |last, m| last.max(m.id.0));
     design.next_id = last.saturating_add(1);
     Ok(design)
 }
@@ -367,6 +419,12 @@ mod tests {
         let baked = d.duplicate(outer).expect("a copy");
         d.bake(baked);
         d.duplicate(baked).expect("a copy");
+        d.add_mark(MarkKind::Point(Vec3::new(1.5, -2.0, 30.0)));
+        d.add_mark(MarkKind::Line {
+            edge: [Vec3::new(0.0, 1.0, 2.0), Vec3::new(9.0, 1.0, 2.0)],
+            across: Vec3::new(0.0, 1.0, 0.0),
+            offset: 7.5,
+        });
         let slope = Vec3::new(0.3, -0.5, 0.8);
         d.workplane = Some(Workplane {
             offset: 2.5,

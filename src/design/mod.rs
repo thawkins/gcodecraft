@@ -11,6 +11,7 @@ pub mod group;
 pub mod handoff;
 pub mod io;
 pub mod kernel;
+pub mod marks;
 pub mod outline;
 pub mod place;
 pub mod primitive;
@@ -24,6 +25,7 @@ pub mod workplane;
 
 use crate::geometry::Vec3;
 use body::{Body, BodyKind};
+use marks::{Mark, MarkKind};
 use std::collections::HashSet;
 use std::fmt;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -66,6 +68,7 @@ macro_rules! id_type {
 
 id_type!(PlateId, "p", "Names one design plate.");
 id_type!(BodyId, "b", "Names one body.");
+id_type!(MarkId, "g", "Names one reference point or guide line.");
 
 /// A design plate: bodies belong to the plate they stand on.
 #[derive(Clone, Debug, PartialEq)]
@@ -132,6 +135,8 @@ pub struct Design {
     pub bodies: Vec<Body>,
     /// Where new shapes go; on the plate when there is none.
     pub workplane: Option<Workplane>,
+    /// Reference points and guide lines.
+    pub marks: Vec<Mark>,
     /// The number for the next id. It only goes up, so a deleted item's id never comes
     /// back as something else.
     next_id: u32,
@@ -150,6 +155,7 @@ impl Default for Design {
             }],
             bodies: Vec::new(),
             workplane: None,
+            marks: Vec::new(),
             next_id: 2,
         }
     }
@@ -188,6 +194,21 @@ impl Design {
         id
     }
 
+    /// Adds a reference point or guide line on the active plate.
+    pub fn add_mark(&mut self, kind: MarkKind) {
+        let id = MarkId(self.take_id());
+        self.marks.push(Mark {
+            id,
+            plate: self.active_plate,
+            kind,
+        });
+    }
+
+    /// Whether there is nothing in it to save.
+    pub fn is_empty(&self) -> bool {
+        self.bodies.is_empty() && self.marks.is_empty() && self.workplane.is_none()
+    }
+
     /// Adds a copy of a body in the same place and returns its id; `None` when there is no
     /// such body.
     pub fn duplicate(&mut self, id: BodyId) -> Option<BodyId> {
@@ -220,7 +241,11 @@ impl Design {
         }
         let plates = unique(self.plates.iter().map(|p| p.id))?;
         unique(bodies.iter().map(|(b, _)| b.id))?;
+        unique(self.marks.iter().map(|m| m.id))?;
         require(&plates, self.active_plate, || "The design".into())?;
+        for mark in &self.marks {
+            require(&plates, mark.plate, || format!("Guide {}", mark.id))?;
+        }
         for (b, depth) in bodies {
             require(&plates, b.plate, || format!("Body {}", b.id))?;
             if depth > MAX_GROUP_DEPTH && matches!(b.kind, BodyKind::Group(_)) {
@@ -311,6 +336,7 @@ impl DesignDoc {
         let answer = change(&mut design);
         design.bodies.iter_mut().for_each(Body::clamp);
         design.workplane.iter_mut().for_each(Workplane::clamp);
+        design.marks.iter_mut().for_each(|m| m.kind.clamp());
         design.validate()?;
         self.design = design;
         self.revision = next_revision();
