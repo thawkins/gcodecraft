@@ -96,10 +96,10 @@ because main covers them; the plan lists each one with its place in main.
 | FR-16.2 | A flat shape is its outline after the corner radius or slot, then the fillet, the chamfer and the offset, raised by its height. | P2, done |
 | FR-16.3 | Curves are divided so that no chord is more than 0.01 mm from the true curve. | P2, done |
 | FR-16.5 | If the numbers leave no area, the shape stays as it was and the reason is shown. | P2, done |
-| FR-17.2 | Dragging on the workplane draws a flat shape in the dragged box, with a live outline and its size. A drag under 1 mm makes nothing. | P6 |
-| FR-17.3 | Shift makes a drawn shape equal-sided and turns a line in 45 degree steps. | P6 |
-| FR-17.7 | The Draw tool's options say what new shapes get: Solid or Pocket, height (10 mm at first) and line width (2 mm at first). | P6 |
-| FR-17.8 | A pocket drawn over exactly one visible, unlocked solid is grouped with it in the same undo step, tops level. Otherwise it is added alone, and the status bar says that it cuts nothing until it is grouped. | P6 |
+| FR-17.2 | Dragging on the workplane draws a flat shape in the dragged box, with a live outline and its size. A drag under 1 mm makes nothing. | P6, done |
+| FR-17.3 | Shift makes a drawn shape equal-sided and turns a line in 45 degree steps. | P6, done |
+| FR-17.7 | The Draw tool's options say what new shapes get: Solid or Pocket, height (10 mm at first) and line width (2 mm at first). | P6, done |
+| FR-17.8 | A pocket drawn over exactly one visible, unlocked solid is grouped with it in the same undo step, tops level. Otherwise it is added alone, and the status bar says that it cuts nothing until it is grouped. | P6, done |
 | FR-18.4 | With several shapes selected, position acts on their common box, a typed turn goes about its middle, and a value that differs shows `---`. A change applies to all of them in one undo step, and to the shapes it was typed for. | P7 |
 | FR-18.6 | Standard gear modules, chains and belts are offered as lists. Other values can be typed. | P3, done |
 | FR-18.7 | X and Y can be locked to each other while a size is typed. | P7 |
@@ -196,13 +196,13 @@ Rules at handoff:
 |---|---|---|
 | Select | Move, Scale, Rotate, Face and other tools | Main |
 | Pan | Right-drag | Main |
-| Rectangle, Circle, Line, Ellipse, Triangle, Polygon | One click adds the shape; the Draw tool drags it out | P2, done, and P6 |
+| Rectangle, Circle, Line, Ellipse, Triangle, Polygon | One click adds the shape; the Draw tool drags it out | P2 and P6, done |
 | Polyline | Sketch tool (K) | Main |
 | Text, Gear | One click adds it | Main |
 | Sprocket | One click adds it | P3, done |
 | Shape Gallery | Buttons with size lists, command search, My shapes | Main |
 | Laser 2D / CNC 3D | None (section 2) | - |
-| Tool settings, Stock settings | Options of the Draw tool; the printer sets the plate | P6 |
+| Tool settings, Stock settings | Options of the Draw tool; the printer sets the plate | P6, done |
 | Generate G-Code, Show Toolpaths | Send to Prepare and Slice; the Preview tab | Main |
 | Frame | None: it traces the job with a laser | - |
 | Show Grid, grid spacing, snap | Detail slider; the snap step follows the zoom; Alt leaves snapping out | Main |

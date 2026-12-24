@@ -23,7 +23,7 @@ P3 to P16 were compared with the code at `c18a11d` (main `0c2ebef` merged). What
 | P3 Sprocket, timing belts, brackets | Done |
 | P4 Text | Done |
 | P5 Profile bodies and project file | **Dropped** |
-| P6 Drawing tools | Smaller: only dragging out a flat shape |
+| P6 Drawing tools | Done |
 | P7 Properties | Smaller: only several shapes at once, and Lock aspect |
 | P8 Combine, bundle, align, Objects card | **Dropped**; its keys move to P9 |
 | P9 Clipboard, turns and keys | Smaller: arrays dropped |
@@ -300,12 +300,13 @@ Main's `BodyKind::Part` and `BodyKind::Sketch` do this.
   - `pub struct NewShape { pub pocket: bool, pub height: f64, pub line: f64 }`, default `{ false, 10.0, 2.0 }`
   - `pub struct Drawn { pub values: Values, pub middle: Vec2, pub degrees: f64 }`
   - `pub fn from_drag(sort: &'static Sort, from: Vec2, to: Vec2, equal: bool, new: &NewShape) -> Option<Drawn>`
-  - `pub fn solid_under(design: &Design, scene: &Scene, pocket: &Bounds) -> Option<BodyId>`
+  - `pub fn add(design: &mut Design, drawn: &Drawn, pocket: bool) -> Result<BodyId, String>`
+  - `pub fn cut(doc: &DesignDoc, solids: &[Subject], drawn: &Drawn) -> Result<Cut, String>`, run on a thread: finds the solid under the outline and cuts the pocket out of it
 - Produces: a Draw tool that remembers which of the six shapes it draws. The buttons that add a shape with one click stay.
 
 Rules: a drag of less than 1 mm makes nothing. Shift gives equal sides, and turns a line in steps of 45 degrees. The shape stands on the workplane. A pocket is a hole; over exactly one visible, unlocked solid it is grouped with it in the same undo step, tops level. Otherwise it stays alone, and the status bar says that it cuts nothing until it is grouped.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 | Test | Asserts |
 |---|---|
@@ -317,10 +318,10 @@ Rules: a drag of less than 1 mm makes nothing. Shift gives equal sides, and turn
 | `test_a_pocket_over_none_or_two_stays_alone` | no group; the status text says so |
 | `test_drawing_on_an_upright_workplane` | the shape stands on that plane |
 
-- [ ] **Step 2:** Run `cargo nextest run -E 'test(design)'`. Expected: fails to compile.
-- [ ] **Step 3:** Implement, with a live outline and its size while dragging.
-- [ ] **Step 4:** Run again. Expected: PASS. Look at a screenshot at the smallest window size: no tool is cut off.
-- [ ] **Step 5:** Commit: `feat: drag out flat shapes on the plate`.
+- [x] **Step 2:** Run `cargo nextest run -E 'test(design)'`. Expected: fails to compile.
+- [x] **Step 3:** Implement, with a live outline and its size while dragging.
+- [x] **Step 4:** Run again. Expected: PASS. Look at a screenshot at the smallest window size: no tool is cut off.
+- [x] **Step 5:** Commit: `feat: drag out flat shapes on the plate`.
 
 ---
 
