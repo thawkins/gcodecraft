@@ -2,6 +2,7 @@
 //! whole selection.
 
 use super::*;
+use crate::design::array::{Pattern, MAX_COPIES, MAX_GRID};
 use crate::design::group::{combine, Combined, GroupOp};
 use crate::design::place::Part;
 use crate::design::primitive::{Measure, MAX_SIZE_MM, MIN_SIZE_MM};
@@ -98,10 +99,11 @@ fn body_fields(ui: &mut Ui, body: &mut Body, from: &mut MeasuredFrom, bed: (f32,
             body.resize(size);
         }
 
+        let mut turned = body.rotation;
         for (label, angle) in [
-            ("Rotate X", &mut body.rotation.x),
-            ("Rotate Y", &mut body.rotation.y),
-            ("Rotate Z", &mut body.rotation.z),
+            ("Rotate X", &mut turned.x),
+            ("Rotate Y", &mut turned.y),
+            ("Rotate Z", &mut turned.z),
         ] {
             ui.label(label);
             ui.add(
@@ -113,6 +115,10 @@ fn body_fields(ui: &mut Ui, body: &mut Body, from: &mut MeasuredFrom, bed: (f32,
                     .suffix("°"),
             );
             ui.end_row();
+        }
+
+        if turned != body.rotation {
+            body.turn_to(turned);
         }
 
         ui.label("Colour");
@@ -129,6 +135,56 @@ fn body_fields(ui: &mut Ui, body: &mut Body, from: &mut MeasuredFrom, bed: (f32,
         ui.checkbox(&mut body.hole, "Cuts instead of adding (H)");
         ui.end_row();
     });
+}
+
+/// The fields of an array: how many copies, and how far apart.
+fn array_fields(ui: &mut Ui, body: &mut Body) {
+    let Some(pattern) = body.pattern() else {
+        return;
+    };
+    let count = |ui: &mut Ui, label: &str, count: &mut u32, most: u32| {
+        ui.label(label);
+        let field = egui::DragValue::new(count).speed(0.1).range(1..=most);
+        ui.add(field.update_while_editing(false));
+        ui.end_row();
+    };
+    let mut new = pattern;
+    settings_grid(ui, "design_array", |ui| match &mut new {
+        Pattern::Line { count: n, step } => {
+            count(ui, "Copies", n, MAX_COPIES);
+            mm_field(ui, "Step X", &mut step.x, -MAX_SIZE_MM);
+            mm_field(ui, "Step Y", &mut step.y, -MAX_SIZE_MM);
+            mm_field(ui, "Step Z", &mut step.z, -MAX_SIZE_MM);
+        }
+        Pattern::Grid { counts, steps } => {
+            let ([across, back], [x, y]) = (counts, steps);
+            count(ui, "Copies across", across, MAX_GRID);
+            count(ui, "Copies back", back, MAX_GRID);
+            mm_field(ui, "Step X", x, -MAX_SIZE_MM);
+            mm_field(ui, "Step Y", y, -MAX_SIZE_MM);
+        }
+        Pattern::Circle {
+            count: n,
+            radius,
+            angle,
+        } => {
+            count(ui, "Copies", n, MAX_COPIES);
+            mm_field(ui, "Radius", radius, -MAX_SIZE_MM);
+            ui.label("Angle");
+            let field = egui::DragValue::new(angle).speed(1.0).range(-360.0..=360.0);
+            ui.add(
+                field
+                    .update_while_editing(false)
+                    .max_decimals(1)
+                    .suffix("°"),
+            );
+            ui.end_row();
+        }
+    });
+    if new != pattern {
+        // INTENTIONAL: an array that would be too large stays as it was.
+        let _ = body.set_pattern(new);
+    }
 }
 
 fn colour_button(ui: &mut Ui, [r, g, b]: [u8; 3], selected: bool) -> egui::Response {
@@ -156,7 +212,8 @@ impl DesignTab {
                 };
                 let (id, mut new, locked) = (*id, body.clone(), body.locked);
                 ui.add_enabled_ui(!locked, |ui| {
-                    body_fields(ui, &mut new, &mut self.measured_from, bed)
+                    body_fields(ui, &mut new, &mut self.measured_from, bed);
+                    array_fields(ui, &mut new);
                 });
                 if self.doc.design().body(id) != Some(&new) {
                     self.change(|d| {
@@ -168,6 +225,7 @@ impl DesignTab {
             }
             ids => dim(ui, &format!("{} objects are selected.", ids.len())),
         }
+        self.pivot_fields(ui, bed);
         ui.add_space(6.0);
         self.selection_buttons(ui);
     }
@@ -244,6 +302,7 @@ impl DesignTab {
         ui.add_enabled_ui(free, |ui| {
             self.group_buttons(ui);
             self.mirror_buttons(ui);
+            self.array_buttons(ui);
             self.align_buttons(ui);
         });
     }
@@ -293,6 +352,38 @@ impl DesignTab {
             ui.checkbox(&mut self.mirror_copy, "Keep the original")
                 .on_hover_text("Puts the mirror image against the original");
         });
+    }
+
+    /// Buttons that repeat the one selected body.
+    fn array_buttons(&mut self, ui: &mut Ui) {
+        let [id] = *self.selection.ids() else {
+            return;
+        };
+        let Some(size) = self.scene.body(id).map(|shape| shape.bounds.size()) else {
+            return;
+        };
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Repeat in a");
+            for pattern in Pattern::starting(size, COPY_GAP) {
+                let hint = "Copies that stay together; their number and spacing can be changed";
+                let button = ui.button(pattern.label().to_lowercase());
+                if button.on_hover_text(hint).clicked() {
+                    self.repeat_selected(pattern);
+                }
+            }
+        });
+    }
+
+    /// Makes the one selected body into an array, as one undo step, and selects that.
+    pub(super) fn repeat_selected(&mut self, pattern: Pattern) {
+        let [id] = *self.selection.ids() else {
+            return;
+        };
+        self.settle();
+        if let Some(Some(array)) = self.change(|d| d.repeat(id, pattern)) {
+            self.selection.set(Some(array));
+        }
+        self.settle();
     }
 
     /// Brings several bodies in line with the first one, or sets what the Align tool does.
@@ -682,6 +773,29 @@ mod tests {
         assert_eq!(tab.selection.ids().len(), 2);
         tab.undo();
         assert_eq!(xs(&tab), [30.0, 0.0]);
+    }
+
+    #[test]
+    fn test_repeating_is_one_undo_step_and_ungroup_gives_the_copies() {
+        let mut tab = with_shapes(1);
+        let box_id = tab.selection.ids()[0];
+        let [line, ..] = Pattern::starting(Vec3::new(20.0, 20.0, 20.0), COPY_GAP);
+        tab.repeat_selected(line);
+        assert_eq!(tab.undo_name().as_deref(), Some("Repeated Box"));
+        let array = tab.selection.ids()[0];
+        assert_eq!(tab.doc.design().bodies.len(), 1);
+        assert_eq!(
+            tab.doc.design().body(array).and_then(Body::pattern),
+            Some(line)
+        );
+        tab.ungroup_selected();
+        assert_eq!(tab.selection.ids().len(), 3);
+        assert_eq!(tab.selection.ids()[0], box_id);
+        let xs = tab.doc.design().bodies.iter().map(|b| b.position.x);
+        assert_eq!(xs.collect::<Vec<_>>(), [0.0, 25.0, 50.0]);
+        tab.undo();
+        tab.undo();
+        assert_eq!(tab.doc.design().bodies[0].id, box_id);
     }
 
     #[test]

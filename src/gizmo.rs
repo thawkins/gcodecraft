@@ -110,6 +110,8 @@ pub struct Frame {
     pub size: Vec3,
     /// Degrees about X, then Y, then Z.
     pub rotation: Vec3,
+    /// What the rings go around.
+    pub pivot: Vec3,
 }
 
 impl From<&Bounds> for Frame {
@@ -118,6 +120,7 @@ impl From<&Bounds> for Frame {
             center: b.center(),
             size: b.size(),
             rotation: Vec3::default(),
+            pivot: b.center(),
         }
     }
 }
@@ -173,7 +176,7 @@ pub fn arrow_length(b: &Frame, px: f32) -> f32 {
 
 /// Rings enclose the whole box.
 pub fn ring_radius(b: &Frame, px: f32) -> f32 {
-    (b.size.length() * 0.5 + 6.0).max(MIN_RING_PX * px)
+    (b.size.length() * 0.5 + (b.pivot - b.center).length() + 6.0).max(MIN_RING_PX * px)
 }
 
 fn arrow_tip(b: &Frame, h: Handle, px: f32) -> Vec3 {
@@ -182,7 +185,7 @@ fn arrow_tip(b: &Frame, h: Handle, px: f32) -> Vec3 {
 
 /// Points around a rotation ring, in plate coordinates.
 pub fn ring_points(b: &Frame, h: Handle, px: f32) -> Vec<Vec3> {
-    let c = b.center;
+    let c = b.pivot;
     let r = ring_radius(b, px);
     (0..=RING_SAMPLES)
         .map(|i| {

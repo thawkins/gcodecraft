@@ -105,6 +105,18 @@ pub fn nearest_on([a, b]: [Vec3; 2], at: Vec3) -> Vec3 {
     a + run * along.clamp(0.0, 1.0)
 }
 
+/// The corner, the middle of an edge or the middle of the face that is nearest to a place
+/// on `face`, or the place itself when none is within `reach`.
+pub fn landmark(edges: &[[Vec3; 2]], face: &Face, at: Vec3, reach: f32) -> Vec3 {
+    let along = edges.iter().flat_map(|[a, b]| [*a, *b, (*a + *b) * 0.5]);
+    along
+        .chain([face.middle])
+        .map(|p| ((p - at).length(), p))
+        .filter(|(off, _)| *off <= reach)
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map_or(at, |(_, p)| p)
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::outline::Edges;

@@ -4,12 +4,14 @@
 //! finished shape. A group inside another is finished already when the outer one is made,
 //! so nested groups always work out from the inside.
 
+use super::array::Pattern;
 use super::body::{Body, BodyKind};
 use super::kernel::{is_watertight, Kernel, RustManifold};
 use super::primitive::{within, MAX_SIZE_MM, MIN_SIZE_MM};
 use super::{check_triangles, BodyId, Design};
 use crate::geometry::{Bounds, Vec3};
-use crate::model::{self, Mesh};
+use crate::model::{self, Mesh, Triangle};
+use std::collections::VecDeque;
 use std::sync::Arc;
 
 /// A finished surface with the middle of the box around it at the origin. Copies share
@@ -109,12 +111,14 @@ fn flip(axis: usize) -> Vec3 {
 }
 
 /// How a group's solids make one shape. Its holes are cut out of that.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum GroupOp {
     /// All of them together.
     Join,
     /// Only the space they all share.
     Intersect,
+    /// Copies of the one body in it, set out like this.
+    Array(Pattern),
 }
 
 /// Bodies made into one.
@@ -175,12 +179,84 @@ impl Group {
     pub fn mirrored(&self, axis: usize) -> Self {
         let mut members = self.members.clone();
         members.iter_mut().for_each(|m| m.mirror(axis, 0.0));
+        let op = match self.op {
+            GroupOp::Array(pattern) => GroupOp::Array(pattern.mirrored(axis)),
+            GroupOp::Join | GroupOp::Intersect => self.op,
+        };
         Self {
+            op,
             members,
             result: self.result.mirrored(axis),
             ..self.clone()
         }
     }
+
+    /// The bodies to see in it: its members, or every copy in an array.
+    fn parts(&self) -> Vec<Body> {
+        let (GroupOp::Array(pattern), [original]) = (self.op, &self.members[..]) else {
+            return self.members.clone();
+        };
+        let places = pattern.placements(original.position).into_iter();
+        places
+            .map(|place| Body {
+                position: place.of(original.position),
+                rotation: model::rotation_inside(place.turn, original.rotation),
+                ..original.clone()
+            })
+            .collect()
+    }
+}
+
+/// The copies of a body, one after the other.
+fn copies(pattern: Pattern, original: &Body) -> Result<Mesh, String> {
+    let one = original.placed_mesh().triangles;
+    check_triangles(one.len() * pattern.count()).map_err(|e| e.to_string())?;
+    let places = pattern.placements(original.position);
+    let copy = |t: &Triangle, i: usize| t.map(|p| places[i].of(p));
+    let triangles = (0..places.len()).flat_map(|i| one.iter().map(move |t| copy(t, i)));
+    Ok(Mesh {
+        triangles: triangles.collect(),
+    })
+}
+
+/// Makes one solid of a mesh that holds this many copies of a shape one after the other,
+/// which may overlap.
+fn joined(mesh: &Mesh, copies: usize) -> Result<RustManifold, String> {
+    let each = mesh.triangles.len() / copies.max(1);
+    if copies < 2 || each == 0 {
+        return RustManifold::from_mesh(mesh);
+    }
+    let parts: Vec<&[Triangle]> = mesh.triangles.chunks(each).collect();
+    let boxes: Vec<Bounds> = parts
+        .iter()
+        .map(|p| Bounds::of(p.iter().flatten().copied()))
+        .collect();
+    let meet = |a: &Bounds, b: &Bounds| {
+        let apart = |low: Vec3, high: Vec3| low.x > high.x || low.y > high.y || low.z > high.z;
+        !apart(a.min, b.max) && !apart(b.min, a.max)
+    };
+    let any_meet = (1..boxes.len()).any(|i| boxes[..i].iter().any(|b| meet(b, &boxes[i])));
+    if !any_meet {
+        return RustManifold::from_mesh(mesh);
+    }
+    let solid = |part: &&[Triangle]| {
+        RustManifold::from_mesh(&Mesh {
+            triangles: part.to_vec(),
+        })
+    };
+    let mut solids = parts
+        .iter()
+        .map(solid)
+        .collect::<Result<VecDeque<_>, _>>()?;
+    // The smallest ones first, so that no solid is joined more often than needed.
+    while let (Some(a), Some(b)) = (solids.pop_front(), solids.pop_front()) {
+        let both = a.union(&b);
+        if solids.is_empty() {
+            return Ok(both);
+        }
+        solids.push_back(both);
+    }
+    Err("The array has no copies.".into())
 }
 
 /// The outcome of combining bodies, ready to go into the design.
@@ -195,15 +271,26 @@ pub struct Combined {
 /// are holes, they are combined as if they were solids, into one hole. It can take a
 /// while with large meshes.
 pub fn combine(op: GroupOp, bodies: &[Body]) -> Result<Combined, String> {
+    if let GroupOp::Array(pattern) = op {
+        let [original] = bodies else {
+            return Err("An array repeats one object.".into());
+        };
+        let (result, middle) = Surface::centred(copies(pattern, original)?);
+        let size = result.size;
+        if size.x.max(size.y).max(size.z) > MAX_SIZE_MM {
+            return Err("The array would be too large.".into());
+        }
+        return Ok(Combined { op, result, middle });
+    }
     let only_holes = bodies.iter().all(|b| b.hole);
     let (holes, solids): (Vec<&Body>, Vec<&Body>) =
         bodies.iter().partition(|b| b.hole && !only_holes);
-    let solid = |b: &&Body| RustManifold::from_mesh(&b.placed_mesh());
+    let solid = |b: &&Body| b.kind.solid(&b.placed_mesh());
     let mut solids = solids.iter().map(solid);
     let mut made = solids.next().ok_or("Nothing is selected.")??;
     for next in solids {
         made = match op {
-            GroupOp::Join => made.union(&next?),
+            GroupOp::Join | GroupOp::Array(_) => made.union(&next?),
             GroupOp::Intersect => made.intersection(&next?),
         };
     }
@@ -213,7 +300,7 @@ pub fn combine(op: GroupOp, bodies: &[Body]) -> Result<Combined, String> {
     let mesh = made.to_mesh();
     if mesh.triangles.is_empty() {
         return Err(match op {
-            GroupOp::Join => "The holes would cut everything away.".into(),
+            GroupOp::Join | GroupOp::Array(_) => "The holes would cut everything away.".into(),
             GroupOp::Intersect => "The shapes have no space in common.".into(),
         });
     }
@@ -262,6 +349,7 @@ impl Design {
             name: String::new(),
             position: made.middle,
             rotation: Vec3::default(),
+            pivot: Vec3::default(),
             visible: true,
             ..first.clone()
         };
@@ -289,14 +377,28 @@ impl Design {
         let BodyKind::Group(group) = &body.kind else {
             return None;
         };
-        let members: Vec<Body> = group
-            .members
+        let mut members: Vec<Body> = group
+            .parts()
             .iter()
             .map(|m| released(m, body, group.scale))
             .collect();
+        if matches!(group.op, GroupOp::Array(_)) {
+            // The copies are bodies of their own now.
+            for copy in members.iter_mut().skip(1) {
+                copy.each_mut(&mut |b| b.id = BodyId(self.take_id()));
+            }
+        }
         let ids = members.iter().map(|m| m.id).collect();
         self.bodies.splice(at..=at, members);
         Some(ids)
+    }
+
+    /// Makes a body into an array of copies of it and returns the array's id; `None` when
+    /// there is no such body or the array would be too large.
+    pub fn repeat(&mut self, id: BodyId, pattern: Pattern) -> Option<BodyId> {
+        let original = std::slice::from_ref(self.body(id)?);
+        let made = combine(GroupOp::Array(pattern.clamped()), original).ok()?;
+        self.group(&[id], made)
     }
 
     /// Keeps a group's finished shape and drops the bodies it was made from. Does nothing
@@ -306,7 +408,9 @@ impl Design {
             return;
         };
         if let BodyKind::Group(group) = &body.kind {
-            body.kind = BodyKind::Mesh(Surface::centred(group.mesh()).0);
+            let mesh = group.mesh();
+            let whole = joined(&mesh, body.kind.copies()).map(|solid| solid.to_mesh());
+            body.kind = BodyKind::Mesh(Surface::centred(whole.unwrap_or(mesh)).0);
         }
     }
 }
@@ -329,6 +433,34 @@ impl Body {
         }
     }
 
+    /// How an array's copies are set out, as seen; `None` when this is not an array.
+    pub fn pattern(&self) -> Option<Pattern> {
+        match &self.kind {
+            BodyKind::Group(group) => match group.op {
+                GroupOp::Array(pattern) => Some(pattern.stretched(group.scale)),
+                GroupOp::Join | GroupOp::Intersect => None,
+            },
+            BodyKind::Primitive(_) | BodyKind::Mesh(_) => None,
+        }
+    }
+
+    /// Sets an array's copies out anew; the first one stays where it is. Gives the reason
+    /// when it can't be.
+    pub fn set_pattern(&mut self, pattern: Pattern) -> Result<(), String> {
+        let BodyKind::Group(group) = &mut self.kind else {
+            return Ok(());
+        };
+        let by = group.scale;
+        let pattern = pattern.stretched(Vec3::new(1.0 / by.x, 1.0 / by.y, 1.0 / by.z));
+        let made = combine(GroupOp::Array(pattern.clamped()), &group.members)?;
+        (group.op, group.result) = (made.op, made.result);
+        for m in &mut group.members {
+            m.position = m.position - made.middle;
+        }
+        self.position = self.position + scaled(made.middle, by).turned(self.rotation);
+        Ok(())
+    }
+
     /// Turns the body into its mirror image across the plane at `at` along a direction
     /// (0 = X, 1 = Y, 2 = Z).
     pub fn mirror(&mut self, axis: usize, at: f32) {
@@ -340,6 +472,8 @@ impl Body {
             _ => &mut self.position.z,
         };
         *across = 2.0 * at - *across;
+        let pivot = [&mut self.pivot.x, &mut self.pivot.y, &mut self.pivot.z];
+        *pivot[own] = -*pivot[own];
     }
 
     /// The finished surface where the body stands.
@@ -358,6 +492,23 @@ impl Body {
 }
 
 impl BodyKind {
+    /// How many copies of a shape, one after the other, its mesh is made of.
+    fn copies(&self) -> usize {
+        match self {
+            Self::Group(Group {
+                op: GroupOp::Array(pattern),
+                members,
+                ..
+            }) => pattern.count() * members.iter().map(|m| m.kind.copies()).product::<usize>(),
+            Self::Primitive(_) | Self::Mesh(_) | Self::Group(_) => 1,
+        }
+    }
+
+    /// One solid of this shape's mesh, wherever that was placed.
+    pub(super) fn solid(&self, placed: &Mesh) -> Result<RustManifold, String> {
+        joined(placed, self.copies())
+    }
+
     /// Mirrors the shape in place, in whichever of its own directions is simplest, and
     /// returns that direction.
     fn mirror(&mut self) -> usize {

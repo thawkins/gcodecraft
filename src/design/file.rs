@@ -3,6 +3,7 @@
 //! Finished shapes are worked out again when a file is opened. Only meshes that nothing
 //! else describes are stored, each once however many bodies use it.
 
+use super::array::Pattern;
 use super::body::{Body, BodyKind};
 use super::group::{Group, GroupOp, Surface};
 use super::marks::{Mark, MarkKind};
@@ -125,6 +126,9 @@ fn body_json<'a>(body: &'a Body, meshes: &mut Vec<&'a Surface>) -> Value {
         "visible": body.visible,
         "locked": body.locked,
     });
+    if body.pivot != Vec3::default() {
+        v["pivot"] = vec3_json(body.pivot);
+    }
     match &body.kind {
         BodyKind::Primitive(shape) => {
             v["kind"] = json!("primitive");
@@ -146,12 +150,58 @@ fn body_json<'a>(body: &'a Body, meshes: &mut Vec<&'a Surface>) -> Value {
             v["op"] = json!(match group.op {
                 GroupOp::Join => "join",
                 GroupOp::Intersect => "intersect",
+                GroupOp::Array(_) => "array",
             });
+            if let GroupOp::Array(pattern) = group.op {
+                v["pattern"] = pattern_json(pattern);
+            }
             v["scale"] = vec3_json(group.scale());
             v["members"] = members.map(|m| body_json(m, meshes)).collect();
         }
     }
     v
+}
+
+fn pattern_json(pattern: Pattern) -> Value {
+    let mut v = match pattern {
+        Pattern::Line { count, step } => json!({ "count": count, "step": vec3_json(step) }),
+        Pattern::Grid { counts, steps } => json!({ "counts": counts, "steps": steps }),
+        Pattern::Circle {
+            count,
+            radius,
+            angle,
+        } => json!({ "count": count, "radius": radius, "angle": angle }),
+    };
+    v["kind"] = json!(pattern.label().to_lowercase());
+    v
+}
+
+/// Reads how an array's copies are set out.
+fn pattern_from(v: &Value) -> Result<Pattern, String> {
+    let whole = |v: Option<&Value>| {
+        let n = v.and_then(Value::as_u64).unwrap_or(1);
+        u32::try_from(n).unwrap_or(u32::MAX)
+    };
+    let pair = |key: &str, i: usize| v.get(key).and_then(|a| a.get(i));
+    let step = |i| pair("steps", i).and_then(Value::as_f64).unwrap_or(0.0) as f32;
+    let count = whole(v.get("count"));
+    let pattern = match text(v, "kind")? {
+        "line" => Pattern::Line {
+            count,
+            step: vec3_from(v, "step", 0.0),
+        },
+        "grid" => Pattern::Grid {
+            counts: [whole(pair("counts", 0)), whole(pair("counts", 1))],
+            steps: [step(0), step(1)],
+        },
+        "circle" => Pattern::Circle {
+            count,
+            radius: number(v, "radius"),
+            angle: number(v, "angle"),
+        },
+        other => return Err(format!("\"{other}\" is not a known kind of array.")),
+    };
+    Ok(pattern.clamped())
 }
 
 fn params_json(shape: Primitive) -> Value {
@@ -281,6 +331,7 @@ fn body_from(v: &Value, meshes: &[(&str, Surface)]) -> Result<Body, String> {
             let op = match text(v, "op")? {
                 "join" => GroupOp::Join,
                 "intersect" => GroupOp::Intersect,
+                "array" => GroupOp::Array(pattern_from(&v["pattern"])?),
                 other => return Err(format!("\"{other}\" is not a known kind of group.")),
             };
             let members = list(v, "members")
@@ -303,6 +354,7 @@ fn body_from(v: &Value, meshes: &[(&str, Surface)]) -> Result<Body, String> {
         kind,
         position: vec3_from(v, "position", 0.0),
         rotation: vec3_from(v, "rotation", 0.0),
+        pivot: vec3_from(v, "pivot", 0.0),
         colour: colour
             .and_then(colour_from)
             .unwrap_or(super::body::NEW_BODY_COLOUR),
@@ -458,6 +510,37 @@ mod tests {
         }
         back.add_primitive(Primitive::DEFAULTS[0]);
         assert_eq!(back.validate(), Ok(()));
+    }
+
+    #[test]
+    fn test_arrays_and_pivots_come_back() {
+        let step = Vec3::new(25.0, 0.0, 1.0);
+        let patterns = [
+            Pattern::Line { count: 4, step },
+            Pattern::Grid {
+                counts: [2, 3],
+                steps: [30.0, 40.0],
+            },
+            Pattern::Circle {
+                count: 5,
+                radius: 50.0,
+                angle: 180.0,
+            },
+        ];
+        let mut design = Design::default();
+        for pattern in patterns {
+            let id = design.add_primitive(Primitive::DEFAULTS[0]);
+            let id = design.repeat(id, pattern).expect("an array");
+            let body = design.body_mut(id).expect("the array");
+            body.pivot = Vec3::new(1.0, 0.0, -1.0);
+        }
+        let back = from_json(&to_json(&design)).expect("a design");
+        assert_eq!(to_json(&back), to_json(&design));
+        let read: Vec<_> = back.bodies.iter().filter_map(Body::pattern).collect();
+        assert_eq!(read, patterns);
+        assert_eq!(back.bodies[1].pivot, Vec3::new(1.0, 0.0, -1.0));
+        let far = |d: &Design| d.bodies[2].bounds().max;
+        assert!((far(&back) - far(&design)).length() < 1e-3);
     }
 
     #[test]

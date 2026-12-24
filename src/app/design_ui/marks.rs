@@ -8,7 +8,7 @@ use crate::design::primitive::MAX_SIZE_MM;
 use crate::design::MarkId;
 
 /// How near a mark, in points, the mouse takes hold of it.
-const GRAB_POINTS: f32 = 8.0;
+pub(super) const GRAB_POINTS: f32 = 8.0;
 
 /// A mark being dragged, as it was, and what it can snap to.
 pub(super) struct MarkDrag {
@@ -130,7 +130,7 @@ impl DesignTab {
             return false;
         };
         self.settle();
-        let targets = Targets::around(self.doc.design(), &self.scene, None, Some(mark.id));
+        let targets = Targets::around(self.doc.design(), &self.scene, &[], Some(mark.id));
         self.mark_drag = Some(MarkDrag {
             mark,
             from: at,

@@ -6,7 +6,7 @@
 //! until its own answer arrives the last good mesh of each body stays.
 
 use super::body::{Body, BodyKind};
-use super::kernel::{is_watertight, Kernel, RustManifold};
+use super::kernel::{is_watertight, Kernel};
 use super::outline::Edges;
 use super::{check_triangles, BodyId, Design, DesignDoc};
 use crate::geometry::{Bounds, Vec3};
@@ -57,7 +57,7 @@ fn evaluate(_: BodyId, recipe: &Recipe) -> Answer {
     for v in mesh.triangles.iter_mut().flatten() {
         *v = v.turned(recipe.rotation) + recipe.position;
     }
-    let solid = RustManifold::from_mesh(&mesh)?;
+    let solid = recipe.kind.solid(&mesh)?;
     let mesh = solid.to_mesh();
     check_triangles(mesh.triangles.len()).map_err(|e| e.to_string())?;
     if !is_watertight(&mesh) {

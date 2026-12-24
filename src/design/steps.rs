@@ -25,6 +25,7 @@ pub fn describe(before: &Design, after: &Design) -> String {
         ([group], parts) if parts.iter().any(|p| holds(group, p)) => {
             let verb = match &group.kind {
                 BodyKind::Group(g) if g.op == GroupOp::Intersect => "Intersected",
+                BodyKind::Group(g) if matches!(g.op, GroupOp::Array(_)) => "Repeated",
                 BodyKind::Primitive(_) | BodyKind::Mesh(_) | BodyKind::Group(_) => "Grouped",
             };
             format!("{verb} {}", all(parts))
@@ -89,8 +90,16 @@ fn verb(was: &Body, now: &Body) -> &'static str {
         "Merged"
     } else if with(&|b| b.position = now.position) {
         "Moved"
-    } else if with(&|b| b.rotation = now.rotation) {
+    } else if with(&|b| (b.rotation, b.position) = (now.rotation, now.position)) {
         "Turned"
+    } else if with(&|b| b.pivot = now.pivot) {
+        "Moved the pivot of"
+    } else if was
+        .pattern()
+        .zip(now.pattern())
+        .is_some_and(|(a, b)| a.count() != b.count())
+    {
+        "Changed"
     } else if with(&|b| (b.kind, b.position) = (now.kind.clone(), now.position)) {
         "Sized"
     } else if with(&|b| b.name = now.name.clone()) {
