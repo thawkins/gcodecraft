@@ -302,7 +302,7 @@ Priority is the milestone in the plan (M0-M7). "M7+" means polish or deferred.
 | FR-4.1 | The design viewport draws the printer plate, grid, volume outline, axis arrows, bodies, holes, selection, hover, workplane, guides and measurement overlays. | M0 |
 | FR-4.2 | Orbit, pan and zoom behave exactly as in Prepare (same `Camera`, same mouse and wheel handling). | M0 |
 | FR-4.3 | Clicking selects the front-most visible body under the pointer, with a small pick tolerance; holes are pickable when visible. | M0 |
-| FR-4.4 | The viewport redraws from a cached projected face list keyed by camera and document revision, as Prepare does. | M0 |
+| FR-4.4 | The viewport redraws the bodies from a cached picture keyed by camera, view size, document revision and finished shapes. | M0 |
 | FR-4.5 | When a body's evaluation changes, its mesh is updated without blocking the UI thread. | M0 |
 
 ### 4.5 Transforms and interaction

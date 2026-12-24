@@ -11,6 +11,7 @@
 )]
 
 pub mod body;
+pub mod fixture;
 pub mod kernel;
 pub mod outline;
 pub mod primitive;
