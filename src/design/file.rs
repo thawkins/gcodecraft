@@ -1,0 +1,438 @@
+//! The design as it is written in a project file: the `design` block (spec 5.2).
+//!
+//! Finished shapes are worked out again when a file is opened. Only meshes that nothing
+//! else describes are stored, each once however many bodies use it.
+
+use super::body::{Body, BodyKind};
+use super::group::{Group, GroupOp, Surface};
+use super::primitive::{Primitive, MIN_SIZE_MM};
+use super::{check_triangles, BodyId, Design, Plate, PlateId};
+use crate::codec::{base64, base64_decode};
+use crate::geometry::Vec3;
+use crate::model::Mesh;
+use crate::project::{mesh_bytes, mesh_from_bytes};
+use serde_json::{json, Value};
+
+/// The version of the block, apart from the project file's own.
+const VERSION: u64 = 1;
+
+/// The design block.
+pub fn to_json(design: &Design) -> Value {
+    let mut meshes = Vec::new();
+    let bodies: Vec<Value> = design
+        .bodies
+        .iter()
+        .map(|b| body_json(b, &mut meshes))
+        .collect();
+    let plates = design.plates.iter();
+    json!({
+        "version": VERSION,
+        "name": design.name,
+        "units": "mm",
+        "active_plate": design.active_plate.to_string(),
+        "plates": plates
+            .map(|p| json!({ "id": p.id.to_string(), "name": p.name }))
+            .collect::<Vec<Value>>(),
+        "bodies": bodies,
+        "meshes": meshes
+            .iter()
+            .enumerate()
+            .map(|(i, s)| json!({
+                "id": mesh_id(i),
+                "mesh": base64(&mesh_bytes(&s.mesh().triangles)),
+            }))
+            .collect::<Vec<Value>>(),
+    })
+}
+
+fn mesh_id(index: usize) -> String {
+    format!("m{}", index + 1)
+}
+
+fn vec3_json(v: Vec3) -> Value {
+    json!([v.x, v.y, v.z])
+}
+
+/// One body; the meshes it needs are added to `meshes`.
+fn body_json<'a>(body: &'a Body, meshes: &mut Vec<&'a Surface>) -> Value {
+    let [r, g, b] = body.colour;
+    let mut v = json!({
+        "id": body.id.to_string(),
+        "name": body.name,
+        "plate": body.plate.to_string(),
+        "position": vec3_json(body.position),
+        "rotation": vec3_json(body.rotation),
+        "colour": format!("#{r:02x}{g:02x}{b:02x}"),
+        "hole": body.hole,
+        "visible": body.visible,
+        "locked": body.locked,
+    });
+    match &body.kind {
+        BodyKind::Primitive(shape) => {
+            v["kind"] = json!("primitive");
+            v["shape"] = json!(shape.label().to_lowercase());
+            v["params"] = params_json(*shape);
+        }
+        BodyKind::Mesh(surface) => {
+            let known = meshes.iter().position(|s| *s == surface);
+            let index = known.unwrap_or_else(|| {
+                meshes.push(surface);
+                meshes.len() - 1
+            });
+            v["kind"] = json!("mesh");
+            v["mesh"] = json!(mesh_id(index));
+        }
+        BodyKind::Group(group) => {
+            let members = group.members().iter();
+            v["kind"] = json!("group");
+            v["op"] = json!(match group.op {
+                GroupOp::Join => "join",
+                GroupOp::Intersect => "intersect",
+            });
+            v["scale"] = vec3_json(group.scale());
+            v["members"] = members.map(|m| body_json(m, meshes)).collect();
+        }
+    }
+    v
+}
+
+fn params_json(shape: Primitive) -> Value {
+    match shape {
+        Primitive::Box { x, y, z } | Primitive::Wedge { x, y, z } => {
+            json!({ "x": x, "y": y, "z": z })
+        }
+        Primitive::Cylinder {
+            radius,
+            height,
+            sides,
+        }
+        | Primitive::Prism {
+            radius,
+            sides,
+            height,
+        }
+        | Primitive::Pyramid {
+            radius,
+            sides,
+            height,
+        } => json!({ "radius": radius, "sides": sides, "height": height }),
+        Primitive::Cone {
+            bottom,
+            top,
+            height,
+        } => json!({ "bottom": bottom, "top": top, "height": height }),
+        Primitive::Sphere { radius } => json!({ "radius": radius }),
+        Primitive::Tube {
+            outer,
+            inner,
+            height,
+        } => json!({ "outer": outer, "inner": inner, "height": height }),
+        Primitive::Torus { outer, tube } => json!({ "outer": outer, "tube": tube }),
+    }
+}
+
+/// Reads a design block. Values that are missing keep their defaults and numbers are
+/// brought into range, but a body that can't be made out refuses the whole design.
+pub fn from_json(v: &Value) -> Result<Design, String> {
+    let version = v.get("version").and_then(Value::as_u64).unwrap_or(VERSION);
+    if version > VERSION {
+        return Err("It was made by a newer version of GcodeCraft.".into());
+    }
+    let mut meshes = Vec::new();
+    for m in list(v, "meshes") {
+        meshes.push((text(m, "id")?, surface_from(m)?));
+    }
+    let mut design = Design::default();
+    if let Some(name) = v.get("name").and_then(Value::as_str) {
+        design.name = name.into();
+    }
+    design.plates = list(v, "plates")
+        .map(|p| {
+            Ok(Plate {
+                id: PlateId(number(text(p, "id")?, 'p')?),
+                name: text(p, "name")?.into(),
+            })
+        })
+        .collect::<Result<_, String>>()?;
+    design.active_plate = PlateId(number(text(v, "active_plate")?, 'p')?);
+    design.bodies = list(v, "bodies")
+        .map(|b| body_from(b, &meshes))
+        .collect::<Result<_, String>>()?;
+    design.validate().map_err(|e| e.to_string())?;
+    let mut last = design.plates.iter().map(|p| p.id.0).max().unwrap_or(0);
+    for body in &design.bodies {
+        body.each(0, &mut |b, _| last = last.max(b.id.0));
+    }
+    design.next_id = last.saturating_add(1);
+    Ok(design)
+}
+
+fn list<'a>(v: &'a Value, key: &str) -> impl Iterator<Item = &'a Value> {
+    v.get(key).and_then(Value::as_array).into_iter().flatten()
+}
+
+fn text<'a>(v: &'a Value, key: &str) -> Result<&'a str, String> {
+    let found = v.get(key).and_then(Value::as_str);
+    found.ok_or_else(|| format!("Something in it has no \"{key}\"."))
+}
+
+/// The number in an id such as "b12".
+fn number(id: &str, letter: char) -> Result<u32, String> {
+    let number = id.strip_prefix(letter).and_then(|n| n.parse().ok());
+    // Leaves room for new ids.
+    number
+        .filter(|n| *n < u32::MAX / 2)
+        .ok_or_else(|| format!("\"{id}\" is not a valid id."))
+}
+
+fn vec3_from(v: &Value, key: &str, default: f32) -> Vec3 {
+    let at = |i: usize| {
+        let n = v.get(key).and_then(|a| a.get(i)).and_then(Value::as_f64);
+        n.map_or(default, |n| n as f32)
+    };
+    Vec3::new(at(0), at(1), at(2))
+}
+
+fn colour_from(text: &str) -> Option<[u8; 3]> {
+    let digits = text.strip_prefix('#').filter(|d| d.len() == 6)?;
+    let [_, r, g, b] = u32::from_str_radix(digits, 16).ok()?.to_be_bytes();
+    Some([r, g, b])
+}
+
+fn surface_from(m: &Value) -> Result<Surface, String> {
+    let bytes = base64_decode(text(m, "mesh")?);
+    let mesh = bytes
+        .and_then(|b| mesh_from_bytes(&b))
+        .map(|triangles| Mesh { triangles })
+        .filter(|m| m.is_finite() && !m.triangles.is_empty())
+        .ok_or("A mesh in it is damaged.")?;
+    check_triangles(mesh.triangles.len()).map_err(|e| e.to_string())?;
+    let (surface, _) = Surface::centred(mesh);
+    let size = surface.size();
+    if size.x.min(size.y).min(size.z) < MIN_SIZE_MM {
+        return Err("A mesh in it is flat.".into());
+    }
+    Ok(surface)
+}
+
+fn body_from(v: &Value, meshes: &[(&str, Surface)]) -> Result<Body, String> {
+    let id = BodyId(number(text(v, "id")?, 'b')?);
+    let kind = match text(v, "kind")? {
+        "primitive" => BodyKind::Primitive(shape_from(v)?),
+        "mesh" => {
+            let id = text(v, "mesh")?;
+            let found = meshes.iter().find(|(name, _)| *name == id);
+            let (_, surface) = found.ok_or_else(|| format!("The mesh {id} is missing."))?;
+            BodyKind::Mesh(surface.clone())
+        }
+        "group" => {
+            let op = match text(v, "op")? {
+                "join" => GroupOp::Join,
+                "intersect" => GroupOp::Intersect,
+                other => return Err(format!("\"{other}\" is not a known kind of group.")),
+            };
+            let members = list(v, "members")
+                .map(|m| body_from(m, meshes))
+                .collect::<Result<_, String>>()?;
+            BodyKind::Group(Group::of(op, members, vec3_from(v, "scale", 1.0))?)
+        }
+        other => return Err(format!("\"{other}\" is not a known kind of object.")),
+    };
+    let flag = |key: &str, default| v.get(key).and_then(Value::as_bool).unwrap_or(default);
+    let colour = v.get("colour").and_then(Value::as_str);
+    let mut body = Body {
+        id,
+        name: v
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .into(),
+        plate: PlateId(number(text(v, "plate")?, 'p')?),
+        kind,
+        position: vec3_from(v, "position", 0.0),
+        rotation: vec3_from(v, "rotation", 0.0),
+        colour: colour
+            .and_then(colour_from)
+            .unwrap_or(super::body::NEW_BODY_COLOUR),
+        hole: flag("hole", false),
+        visible: flag("visible", true),
+        locked: flag("locked", false),
+    };
+    body.clamp();
+    Ok(body)
+}
+
+fn shape_from(v: &Value) -> Result<Primitive, String> {
+    let name = text(v, "shape")?;
+    let mut shape = Primitive::DEFAULTS
+        .into_iter()
+        .find(|s| s.label().to_lowercase() == name)
+        .ok_or_else(|| format!("\"{name}\" is not a known shape."))?;
+    let param = |key: &str| v.get("params").and_then(|p| p.get(key));
+    let set = |to: &mut f32, key: &str| {
+        if let Some(n) = param(key).and_then(Value::as_f64) {
+            *to = n as f32;
+        }
+    };
+    match &mut shape {
+        Primitive::Box { x, y, z } | Primitive::Wedge { x, y, z } => {
+            set(x, "x");
+            set(y, "y");
+            set(z, "z");
+        }
+        Primitive::Cylinder {
+            radius,
+            height,
+            sides,
+        }
+        | Primitive::Prism {
+            radius,
+            sides,
+            height,
+        }
+        | Primitive::Pyramid {
+            radius,
+            sides,
+            height,
+        } => {
+            set(radius, "radius");
+            set(height, "height");
+            if let Some(n) = param("sides").and_then(Value::as_u64) {
+                *sides = u32::try_from(n).unwrap_or(u32::MAX);
+            }
+        }
+        Primitive::Cone {
+            bottom,
+            top,
+            height,
+        } => {
+            set(bottom, "bottom");
+            set(top, "top");
+            set(height, "height");
+        }
+        Primitive::Sphere { radius } => set(radius, "radius"),
+        Primitive::Tube {
+            outer,
+            inner,
+            height,
+        } => {
+            set(outer, "outer");
+            set(inner, "inner");
+            set(height, "height");
+        }
+        Primitive::Torus { outer, tube } => {
+            set(outer, "outer");
+            set(tube, "tube");
+        }
+    }
+    Ok(shape)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::group::combine;
+    use super::super::scene::Scene;
+    use super::super::DesignDoc;
+    use super::*;
+
+    /// One of each shape, a drilled and stretched group in a group, and a mesh used by
+    /// two bodies.
+    fn sample() -> Design {
+        let mut d = Design {
+            name: "Bracket".into(),
+            ..Design::default()
+        };
+        for (i, shape) in Primitive::DEFAULTS.into_iter().enumerate() {
+            let id = d.add_primitive(shape);
+            let body = d.body_mut(id).expect("just added");
+            body.position.x = 40.0 * i as f32;
+            body.rotation.z = 12.5;
+        }
+        d.bodies[0].colour = [1, 2, 250];
+        (d.bodies[2].visible, d.bodies[3].locked) = (false, true);
+        let group = |d: &mut Design, ids: &[BodyId]| {
+            let bodies: Vec<Body> = ids.iter().filter_map(|id| d.body(*id)).cloned().collect();
+            let made = combine(GroupOp::Join, &bodies).expect("a shape");
+            d.group(ids, made).expect("a group")
+        };
+        let block = d.add_primitive(Primitive::DEFAULTS[0]);
+        let drill = d.add_primitive(Primitive::DEFAULTS[4]);
+        d.body_mut(drill).expect("the drill").hole = true;
+        let inner = group(&mut d, &[block, drill]);
+        let kind = &mut d.body_mut(inner).expect("the group").kind;
+        *kind = kind.with_size(Vec3::new(30.0, 20.0, 10.0));
+        let ball = d.add_primitive(Primitive::DEFAULTS[3]);
+        let outer = group(&mut d, &[inner, ball]);
+        let baked = d.duplicate(outer).expect("a copy");
+        d.bake(baked);
+        d.duplicate(baked).expect("a copy");
+        d
+    }
+
+    fn volumes(design: Design) -> Vec<f64> {
+        let mut doc = DesignDoc::default();
+        doc.edit(|d| *d = design).expect("valid");
+        let mut scene = Scene::default();
+        scene.settle(&doc);
+        let bodies = doc.design().bodies.iter();
+        bodies
+            .map(|b| scene.body(b.id).expect("a finished shape").volume)
+            .collect()
+    }
+
+    #[test]
+    fn test_a_design_comes_back_as_it_was() {
+        let design = sample();
+        let text = to_json(&design).to_string();
+        let v: Value = serde_json::from_str(&text).expect("valid JSON");
+        assert_eq!(v["meshes"].as_array().map(Vec::len), Some(1));
+        let mut back = from_json(&v).expect("a design");
+        assert_eq!(to_json(&back), to_json(&design));
+        assert_eq!(back.next_id, design.next_id);
+        for (now, was) in volumes(back.clone()).iter().zip(volumes(design)) {
+            assert!((now - was).abs() < 1e-3 * was, "{now} instead of {was}");
+        }
+        back.add_primitive(Primitive::DEFAULTS[0]);
+        assert_eq!(back.validate(), Ok(()));
+    }
+
+    #[test]
+    fn test_missing_values_keep_defaults_and_numbers_are_clamped() {
+        let v = json!({
+            "active_plate": "p1",
+            "plates": [{ "id": "p1", "name": "Plate 1" }],
+            "bodies": [{
+                "id": "b2", "plate": "p1", "kind": "primitive", "shape": "cylinder",
+                "params": { "radius": -4, "sides": 99999 }, "position": [1e30, 2],
+            }],
+        });
+        let d = from_json(&v).expect("a design");
+        let body = &d.bodies[0];
+        assert_eq!(body.kind.size().x, 2.0 * MIN_SIZE_MM);
+        assert_eq!(body.kind.size().z, 20.0);
+        assert_eq!(body.position.y, 2.0);
+        assert!(body.position.x < 1e6 && body.visible && !body.hole);
+    }
+
+    #[test]
+    fn test_damaged_designs_are_refused() {
+        let good = to_json(&sample());
+        let damage: [(&str, Value); 8] = [
+            ("/version", json!(2)),
+            ("/active_plate", json!("p99")),
+            ("/bodies/0/shape", json!("teapot")),
+            ("/bodies/0/kind", json!("sketch")),
+            ("/bodies/0/id", json!("b3")),
+            ("/bodies/0/plate", json!(7)),
+            ("/meshes/0/id", json!("m7")),
+            ("/meshes/0/mesh", json!("====")),
+        ];
+        assert!(from_json(&good).is_ok());
+        for (at, value) in damage {
+            let mut v = good.clone();
+            *v.pointer_mut(at).expect("there") = value;
+            assert!(from_json(&v).is_err(), "{at}");
+        }
+        assert!(from_json(&json!([])).is_err());
+    }
+}

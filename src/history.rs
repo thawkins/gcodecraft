@@ -52,6 +52,16 @@ impl<T> History<T> {
         Some(forward)
     }
 
+    /// The state `undo` would go back to.
+    pub fn undo_state(&self) -> Option<&T> {
+        self.undo.back()
+    }
+
+    /// The state `redo` would go forward to.
+    pub fn redo_state(&self) -> Option<&T> {
+        self.redo.last()
+    }
+
     pub fn can_undo(&self) -> bool {
         !self.undo.is_empty()
     }

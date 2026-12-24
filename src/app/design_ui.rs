@@ -13,7 +13,7 @@ use crate::design::scene::Scene;
 use crate::design::shape_icon::ShapeIcon;
 use crate::design::tools::{self, Grip};
 use crate::design::view::{self, DesignView, ViewCache};
-use crate::design::{BodyId, Design, DesignDoc, DesignError, Selection};
+use crate::design::{file, steps, BodyId, Design, DesignDoc, DesignError, Selection};
 use crate::geometry::Bounds;
 use crate::gizmo::{Frame, Handle, Tool};
 use crate::history::History;
@@ -34,6 +34,11 @@ pub(super) struct DesignTab {
     scene: Scene,
     selection: Selection,
     view_cache: ViewCache,
+    /// The design's revision when the project was last saved or opened.
+    saved: u64,
+    /// A project's design that could not be read, and why. It is kept, and saved again as
+    /// it was, until the user lets it go.
+    unread: Option<(serde_json::Value, String)>,
     /// The design as it was before each change.
     history: History<DesignDoc>,
     /// The design as it was before the change going on now (a drag, a number being
@@ -51,8 +56,11 @@ pub(super) struct DesignTab {
 
 impl Default for DesignTab {
     fn default() -> Self {
+        let doc = DesignDoc::default();
         Self {
-            doc: DesignDoc::default(),
+            saved: doc.revision(),
+            doc,
+            unread: None,
             scene: Scene::default(),
             selection: Selection::default(),
             view_cache: ViewCache::default(),
@@ -69,6 +77,54 @@ impl Default for DesignTab {
 }
 
 impl DesignTab {
+    /// The tab for a project's design, if it has one.
+    pub(super) fn open(saved: Option<serde_json::Value>) -> Self {
+        let mut tab = Self::default();
+        if let Some(raw) = saved {
+            let read = file::from_json(&raw)
+                .and_then(|design| DesignDoc::new(design).map_err(|e| e.to_string()));
+            match read {
+                Ok(doc) => {
+                    tab.saved = doc.revision();
+                    tab.doc = doc;
+                }
+                Err(why) => tab.unread = Some((raw, why)),
+            }
+        }
+        tab
+    }
+
+    /// Why the project's design could not be read, if it could not.
+    pub(super) fn unread(&self) -> Option<&str> {
+        self.unread.as_ref().map(|(_, why)| why.as_str())
+    }
+
+    /// Lets go of a design that could not be read. The next save drops it from the file.
+    fn start_over(&mut self) {
+        self.unread = None;
+        // No design has this number, so the project counts as changed.
+        self.saved = 0;
+    }
+
+    /// What to put in the project file; `None` when there is no design.
+    pub(super) fn to_save(&self) -> Option<serde_json::Value> {
+        if let Some((raw, _)) = &self.unread {
+            return Some(raw.clone());
+        }
+        let design = self.doc.design();
+        (!design.bodies.is_empty()).then(|| file::to_json(design))
+    }
+
+    /// Notes that the design is in the project file as it is now.
+    pub(super) fn mark_saved(&mut self) {
+        self.saved = self.doc.revision();
+    }
+
+    /// Whether the design changed since the project was last saved or opened.
+    pub(super) fn is_changed(&self) -> bool {
+        self.doc.revision() != self.saved
+    }
+
     /// Fills the empty design with a demo and selects its bodies.
     pub(super) fn open_fixture(&mut self, build: Build) {
         if let Err(e) = self.doc.edit(build) {
@@ -117,6 +173,18 @@ impl DesignTab {
 
     pub(super) fn can_redo(&self) -> bool {
         self.drag.is_none() && self.history.can_redo()
+    }
+
+    /// What undo would take back, such as "Moved Box".
+    pub(super) fn undo_name(&self) -> Option<String> {
+        let back = self.before.as_ref().or(self.history.undo_state())?;
+        Some(steps::describe(back.design(), self.doc.design()))
+    }
+
+    /// What redo would do again.
+    pub(super) fn redo_name(&self) -> Option<String> {
+        let forward = self.history.redo_state()?;
+        Some(steps::describe(self.doc.design(), forward.design()))
     }
 
     /// Changes to this tool, if the Design view has it.
@@ -247,6 +315,20 @@ impl DesignTab {
 
     /// The objects' names, to click, with what sets each apart and any that failed marked.
     fn object_list(&mut self, ui: &mut Ui) {
+        if let Some(why) = self.unread() {
+            let text = format!(
+                "The project's design could not be read, but it is still in the project. {why}"
+            );
+            ui.label(RichText::new(text).color(theme::WARNING));
+            if ui
+                .button("Start a new design")
+                .on_hover_text("Drops the unreadable design the next time the project is saved")
+                .clicked()
+            {
+                self.start_over();
+            }
+            return;
+        }
         let bodies = &self.doc.design().bodies;
         if bodies.is_empty() {
             dim(ui, "The design has no objects.");
@@ -255,11 +337,7 @@ impl DesignTab {
         for body in bodies {
             let selected = self.selection.contains(body.id);
             ui.horizontal(|ui| {
-                let name = match body.name.trim() {
-                    "" => body.kind.label(),
-                    name => name,
-                };
-                if ui.selectable_label(selected, name).clicked() {
+                if ui.selectable_label(selected, body.title()).clicked() {
                     clicked = Some(body.id);
                 }
                 let marks = [
@@ -276,7 +354,7 @@ impl DesignTab {
                     ui.horizontal(|ui| {
                         ui.add_space(16.0 * depth as f32);
                         let mark = if part.hole { " (hole)" } else { "" };
-                        dim(ui, &format!("{}{mark}", part.name));
+                        dim(ui, &format!("{}{mark}", part.title()));
                     });
                 }
             });
@@ -344,6 +422,9 @@ impl GcodeCraftApp {
         egui::ScrollArea::vertical().show(ui, |ui| {
             card(ui, "Objects", |ui| self.design.object_list(ui));
             let bed = (self.printer.bed_x, self.printer.bed_y);
+            if self.design.unread().is_some() {
+                return;
+            }
             card(ui, "Properties", |ui| self.design.properties(ui, bed));
             card(ui, "Shapes", |ui| {
                 if let Some(shape) = self.design.shape_buttons(ui) {
@@ -569,5 +650,150 @@ mod tests {
         tab.doc.edit(fill).expect("just within the limit");
         assert!(tab.add_shape(shape).is_err());
         assert!(!tab.can_undo());
+    }
+    /// A temporary project file, deleted when the test ends.
+    struct TempProject(PathBuf);
+
+    impl TempProject {
+        fn new(name: &str) -> Self {
+            let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/temp/design");
+            std::fs::create_dir_all(&dir).expect("a folder");
+            Self(dir.join(format!("{name}.gcodecraft")))
+        }
+    }
+
+    impl Drop for TempProject {
+        fn drop(&mut self) {
+            // INTENTIONAL: the test may have failed before writing it.
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+
+    type Edit = fn(&mut DesignTab);
+
+    #[test]
+    fn test_every_edit_undoes_and_redoes() {
+        let mut tab = DesignTab::default();
+        tab.add_shape(Primitive::DEFAULTS[0]).expect("valid");
+        tab.add_shape(Primitive::DEFAULTS[6]).expect("valid");
+        let edits: [(&str, Edit); 5] = [
+            ("Made a hole of Wedge", |t| t.toggle_hole()),
+            ("Added Wedge", |t| t.duplicate_selected()),
+            ("Deleted Wedge", |t| t.delete_selected()),
+            ("Moved Box", |t| {
+                t.change(|d| d.bodies[0].position.x = 4.0);
+                t.settle();
+            }),
+            ("Sized Box", |t| {
+                t.change(|d| d.bodies[0].resize(Vec3::new(5.0, 6.0, 7.0)));
+                t.settle();
+            }),
+        ];
+        let mut states = vec![tab.doc.design().clone()];
+        for (name, edit) in &edits {
+            edit(&mut tab);
+            assert_eq!(tab.undo_name().as_deref(), Some(*name));
+            states.push(tab.doc.design().clone());
+        }
+        for (state, (name, _)) in states.iter().rev().skip(1).zip(edits.iter().rev()) {
+            tab.undo();
+            assert_eq!(tab.redo_name().as_deref(), Some(*name));
+            // Ids given out by an undone step are given out again.
+            assert_eq!(tab.doc.design(), state);
+        }
+        for state in &states[1..] {
+            tab.redo();
+            assert_eq!(tab.doc.design(), state);
+        }
+        assert!(!tab.can_redo() && tab.redo_name().is_none());
+    }
+
+    #[test]
+    fn test_an_unsaved_design_asks_before_it_is_replaced() {
+        let mut app = GcodeCraftApp::for_tests();
+        assert!(!app.has_work_to_lose());
+        app.add_shape(Primitive::DEFAULTS[0]);
+        app.request(project_ui::ProjectAction::New);
+        assert!(app.pending_project.is_some());
+        assert_eq!(app.design.doc.design().bodies.len(), 1);
+        app.design.undo();
+        assert!(!app.has_work_to_lose());
+        app.design.redo();
+        let file = TempProject::new("asks");
+        app.save_to(&file.0);
+        assert!(!app.has_unsaved_changes());
+        app.run(project_ui::ProjectAction::New);
+        assert!(app.design.doc.design().bodies.is_empty() && !app.design.can_undo());
+        assert!(!app.has_unsaved_changes());
+        app.open_project(&file.0);
+        assert_eq!(app.design.doc.design().bodies.len(), 1);
+        assert!(!app.has_unsaved_changes());
+        // A new shape does not take an id that is in use.
+        app.add_shape(Primitive::DEFAULTS[1]);
+        assert_eq!(app.design.doc.design().bodies.len(), 2);
+    }
+
+    #[test]
+    fn test_an_unreadable_design_stays_in_the_project_until_it_is_let_go() {
+        let file = TempProject::new("unreadable");
+        let raw = serde_json::json!({ "version": 99, "bodies": "?" });
+        let mut app = GcodeCraftApp::for_tests();
+        let mut project = app.current_project();
+        project.design = Some(raw.clone());
+        crate::project::save(&file.0, &project).expect("saved");
+        app.open_project(&file.0);
+        assert!(app.design.unread().is_some());
+        assert!(app.design.doc.design().bodies.is_empty());
+        assert!(!app.has_unsaved_changes());
+        app.save_to(&file.0);
+        let again = crate::project::open(&file.0).expect("opened");
+        assert_eq!(again.project.design, Some(raw));
+        app.design.start_over();
+        assert!(app.has_unsaved_changes());
+        app.save_to(&file.0);
+        let again = crate::project::open(&file.0).expect("opened");
+        assert_eq!(again.project.design, None);
+    }
+
+    #[test]
+    fn test_design_keys_do_nothing_on_other_pages() {
+        let mut app = GcodeCraftApp::for_tests();
+        app.add_shape(Primitive::DEFAULTS[0]);
+        let mut press = |mode, key, modifiers| {
+            app.mode = mode;
+            let input = egui::RawInput {
+                events: vec![
+                    egui::Event::ModifiersChanged(modifiers),
+                    egui::Event::Key {
+                        key,
+                        physical_key: None,
+                        pressed: true,
+                        repeat: false,
+                        modifiers,
+                    },
+                ],
+                ..Default::default()
+            };
+            let ctx = egui::Context::default();
+            let mut frame = ctx.run_ui(input, |ui| app.handle_keys_and_drops(ui.ctx()));
+            frame.textures_delta.clear();
+            let bodies = &app.design.doc.design().bodies;
+            (bodies.len(), bodies.first().is_some_and(|b| b.hole))
+        };
+        let ctrl = egui::Modifiers::COMMAND;
+        for (key, modifiers) in [
+            (egui::Key::H, egui::Modifiers::NONE),
+            (egui::Key::Delete, egui::Modifiers::NONE),
+            (egui::Key::D, ctrl),
+            (egui::Key::Z, ctrl),
+        ] {
+            assert_eq!(press(Mode::Prepare, key, modifiers), (1, false));
+        }
+        let none = egui::Modifiers::NONE;
+        assert_eq!(press(Mode::Design, egui::Key::H, none), (1, true));
+        assert_eq!(press(Mode::Design, egui::Key::D, ctrl), (2, true));
+        assert_eq!(press(Mode::Design, egui::Key::Delete, none), (1, true));
+        assert_eq!(press(Mode::Design, egui::Key::Z, ctrl), (2, true));
+        assert_eq!(press(Mode::Design, egui::Key::Y, ctrl), (1, true));
     }
 }

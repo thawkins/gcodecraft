@@ -7,7 +7,7 @@ use crate::geometry::Vec3;
 use crate::model::Mesh;
 
 /// The colour of a new body.
-const NEW_BODY_COLOUR: [u8; 3] = [0x4a, 0x90, 0xe2];
+pub(super) const NEW_BODY_COLOUR: [u8; 3] = [0x4a, 0x90, 0xe2];
 
 /// What a body is made of.
 #[derive(Clone, Debug, PartialEq)]
@@ -96,6 +96,14 @@ impl Body {
             hole: false,
             visible: true,
             locked: false,
+        }
+    }
+
+    /// Its name, or what it is when it has none.
+    pub fn title(&self) -> &str {
+        match self.name.trim() {
+            "" => self.kind.label(),
+            name => name,
         }
     }
 
