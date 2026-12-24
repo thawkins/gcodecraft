@@ -17,7 +17,8 @@ printer or slicer maker.
 - The Design tab builds models from nine basic shapes, moved, sized and turned with
   on-screen handles or exact numbers.
 - Group shapes, with holes cut out of solids; intersect, merge and mirror them.
-- Import STL, OBJ and 3MF files as shapes, and export the design in the same formats.
+- Import STL, OBJ, 3MF and STEP files as shapes, and export the design in the same formats,
+  its outline as SVG or DXF, and the view as SVG or PNG.
 - One click sends the design to Prepare or slices it. The design is saved in the project.
 
 **Preparing models**

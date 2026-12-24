@@ -2,7 +2,8 @@
 //! as such files. All of it can take a while with large meshes, so it works on its own
 //! copies and can run on a thread.
 
-use super::body::BodyKind;
+use super::body::{Body, BodyKind};
+use super::exact;
 use super::group::Surface;
 use super::handoff;
 use super::kernel::{Kernel, RustManifold};
@@ -23,6 +24,7 @@ const FILE_GAP: f32 = 5.0;
 #[derive(Debug)]
 struct Loaded {
     name: String,
+    colour: Option<Colour>,
     surface: Surface,
     /// Where its middle was in the file.
     middle: Vec3,
@@ -42,6 +44,9 @@ pub struct Imported {
     /// Why files or objects in them can't be used.
     pub problems: Vec<String>,
 }
+
+/// The endings of STEP files.
+pub const STEP: [&str; 2] = ["step", "stp"];
 
 /// The endings of picture files.
 pub const PICTURES: [&str; 3] = ["png", "jpg", "jpeg"];
@@ -78,6 +83,13 @@ pub fn import(paths: &[PathBuf]) -> Imported {
             }
             continue;
         }
+        if has_extension(path, &STEP) {
+            match step_solids(path, &stem) {
+                Ok(file) => imported.files.push(file),
+                Err(why) => imported.problems.push(format!("{stem}: {why}")),
+            }
+            continue;
+        }
         let objects = match objects_in(path) {
             Ok(objects) => objects,
             Err(why) => {
@@ -103,6 +115,7 @@ pub fn import(paths: &[PathBuf]) -> Imported {
             match usable {
                 Ok((surface, middle)) => file.push(Loaded {
                     name,
+                    colour: None,
                     surface,
                     middle,
                 }),
@@ -114,6 +127,22 @@ pub fn import(paths: &[PathBuf]) -> Imported {
         }
     }
     imported
+}
+
+fn step_solids(path: &Path, stem: &str) -> Result<Vec<Loaded>, String> {
+    let bytes = std::fs::read(path).map_err(|e| format!("It can't be read: {e}"))?;
+    let solids = exact::read_step(&bytes)?;
+    let several = solids.len() > 1;
+    let loaded = |(i, (colour, surface, middle)): (usize, _)| Loaded {
+        name: match several {
+            true => format!("{stem} {}", i + 1),
+            false => stem.to_string(),
+        },
+        colour,
+        surface,
+        middle,
+    };
+    Ok(solids.into_iter().enumerate().map(loaded).collect())
 }
 
 fn objects_in(path: &Path) -> Result<Vec<(String, Mesh)>, String> {
@@ -143,7 +172,11 @@ impl Design {
             let shift = Vec3::new(x - middle.x, -middle.y, -around.min.z);
             for object in file {
                 let kind = BodyKind::Mesh(object.surface);
-                ids.push(self.add_body(object.name, kind, object.middle + shift));
+                let id = self.add_body(object.name, kind, object.middle + shift);
+                if let (Some(colour), Some(body)) = (object.colour, self.body_mut(id)) {
+                    body.colour = colour;
+                }
+                ids.push(id);
             }
         }
         ids
@@ -156,10 +189,11 @@ pub enum Format {
     Stl,
     Obj,
     ThreeMf,
+    Step,
 }
 
 impl Format {
-    pub const ALL: [Self; 3] = [Self::Stl, Self::Obj, Self::ThreeMf];
+    pub const ALL: [Self; 4] = [Self::Stl, Self::Obj, Self::ThreeMf, Self::Step];
 
     /// The file name ending, without the dot.
     pub fn extension(self) -> &'static str {
@@ -167,6 +201,7 @@ impl Format {
             Self::Stl => "stl",
             Self::Obj => "obj",
             Self::ThreeMf => "3mf",
+            Self::Step => "step",
         }
     }
 
@@ -174,7 +209,7 @@ impl Format {
     pub fn has_colours(self) -> bool {
         match self {
             Self::Stl => false,
-            Self::Obj | Self::ThreeMf => true,
+            Self::Obj | Self::ThreeMf | Self::Step => true,
         }
     }
 
@@ -183,6 +218,7 @@ impl Format {
             Self::Stl => "STL",
             Self::Obj => "OBJ",
             Self::ThreeMf => "3MF",
+            Self::Step => "STEP",
         }
     }
 }
@@ -190,6 +226,8 @@ impl Format {
 /// One solid to write to a file.
 #[derive(Clone, Debug)]
 pub struct Shape {
+    /// What it was before it was joined with others.
+    body: Body,
     name: String,
     colour: Colour,
     /// Painted places, where they are on the plate.
@@ -241,6 +279,7 @@ pub fn shapes(
     Ok(solids
         .into_iter()
         .map(|(body, done)| Shape {
+            body: body.clone(),
             name: body.title().into(),
             colour: body.colour,
             paint: scene.paint(body),
@@ -251,22 +290,26 @@ pub fn shapes(
 
 /// Writes the shapes as a file of this format. `origin` is added to every point; it takes
 /// the middle of the plate to where the file should have it. `filaments` has the number of
-/// each colour's filament.
+/// each colour's filament. STEP files get each body as it is, not joined with others.
 pub fn write(
     format: Format,
     shapes: Vec<Shape>,
     origin: Vec3,
     filaments: &[(Colour, u8)],
 ) -> Result<Vec<u8>, String> {
-    let mut parts: Vec<Part> = shapes.into_iter().map(Shape::into_part).collect();
-    let points = parts.iter_mut().flat_map(|p| &mut p.mesh.triangles);
-    for v in points.flatten() {
-        *v = *v + origin;
-    }
+    let parts = |shapes: Vec<Shape>| {
+        let mut parts: Vec<Part> = shapes.into_iter().map(Shape::into_part).collect();
+        let points = parts.iter_mut().flat_map(|p| &mut p.mesh.triangles);
+        for v in points.flatten() {
+            *v = *v + origin;
+        }
+        parts
+    };
     match format {
-        Format::Stl => Ok(formats::write_stl(&parts)),
-        Format::Obj => Ok(formats::write_obj(&parts)),
-        Format::ThreeMf => formats::write_3mf(&parts, filaments),
+        Format::Stl => Ok(formats::write_stl(&parts(shapes))),
+        Format::Obj => Ok(formats::write_obj(&parts(shapes))),
+        Format::ThreeMf => formats::write_3mf(&parts(shapes), filaments),
+        Format::Step => exact::write_step(shapes.iter().map(|s| (&s.body, &s.mesh)), origin),
     }
 }
 
@@ -442,11 +485,12 @@ mod tests {
             );
             assert!((around.size() - Vec3::new(70.0, 20.0, 20.0)).length() < 1e-3);
             assert!((around.center() - Vec3::new(0.0, 0.0, 10.0)).length() < 1e-3);
-            // Only 3MF keeps objects apart, with their names.
+            // Only 3MF keeps the names. STEP keeps the objects apart too.
             let names: Vec<&str> = bodies.iter().map(|b| b.title()).collect();
             match format {
                 Format::ThreeMf => assert_eq!(names, ["Base <1> & \"co\"", "Wedge"]),
                 Format::Stl | Format::Obj => assert_eq!(names, ["model"]),
+                Format::Step => assert_eq!(names, ["model 1", "model 2"]),
             }
         }
     }

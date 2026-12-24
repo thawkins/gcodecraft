@@ -9,6 +9,7 @@ use super::array::Pattern;
 use super::body::{Body, BodyKind};
 use super::cut::Stretch;
 use super::exact;
+use super::exact::Kept;
 use super::kernel::{has_no_surface, is_watertight, Kernel, RustManifold};
 use super::primitive::{within, MAX_SIZE_MM, MIN_SIZE_MM};
 use super::{check_triangles, BodyId, Design};
@@ -23,6 +24,8 @@ use std::sync::Arc;
 pub struct Surface {
     mesh: Arc<Mesh>,
     size: Vec3,
+    /// Its true shape, if it is known.
+    exact: Option<Kept>,
 }
 
 impl PartialEq for Surface {
@@ -44,6 +47,7 @@ impl Surface {
         let surface = Self {
             mesh: Arc::new(mesh),
             size: bounds.size(),
+            exact: None,
         };
         (surface, middle)
     }
@@ -65,6 +69,17 @@ impl Surface {
         Ok((surface, middle))
     }
 
+    /// The same, with its true shape.
+    pub(super) fn with_exact(mut self, exact: Kept) -> Self {
+        self.exact = Some(exact);
+        self
+    }
+
+    /// Its true shape, if it is known.
+    pub fn exact(&self) -> Option<&Kept> {
+        self.exact.as_ref()
+    }
+
     /// The triangles.
     pub fn mesh(&self) -> &Mesh {
         &self.mesh
@@ -84,9 +99,16 @@ impl Surface {
         mesh
     }
 
-    /// The surface made this size.
+    /// The surface made this size. It keeps its true shape when all of it grows alike.
     pub fn with_size(&self, size: Vec3) -> Self {
-        Self::centred(self.stretched(factors(self.size, size))).0
+        let by = factors(self.size, size);
+        let mut made = Self::centred(self.stretched(by)).0;
+        let alike = [by.y, by.z].iter().all(|n| (n / by.x - 1.0).abs() < 1e-4);
+        made.exact = self.exact.clone().filter(|_| alike).map(|e| Kept {
+            scale: e.scale * f64::from(by.x),
+            ..e
+        });
+        made
     }
 
     /// The mirror image, left to right (axis 0) or front to back (axis 1).
@@ -94,7 +116,12 @@ impl Surface {
         let mut mesh = self.stretched(flip(axis));
         // Mirroring turns the triangles inside out; this turns them back.
         mesh.triangles.iter_mut().for_each(|t| t.swap(1, 2));
-        Self::centred(mesh).0
+        let mut made = Self::centred(mesh).0;
+        made.exact = self.exact.clone().map(|mut e| {
+            e.mirrored[axis] = !e.mirrored[axis];
+            e
+        });
+        made
     }
 }
 
@@ -492,6 +519,18 @@ impl Design {
         let original = std::slice::from_ref(self.body(id)?);
         let made = combine(GroupOp::Array(pattern.clamped()), original).ok()?;
         self.group(&[id], made)
+    }
+
+    /// Gives a mesh or a ready-made part an exact shape with flat faces, so that it can be
+    /// rounded and hollowed. Does nothing to other bodies. It can take a moment.
+    pub fn make_exact(&mut self, id: BodyId) -> Result<(), String> {
+        let Some(body) = self.body_mut(id).filter(|b| b.kind.is_inexact()) else {
+            return Ok(());
+        };
+        let (surface, middle) = exact::from_mesh(&body.kind.mesh())?;
+        body.kind = BodyKind::Mesh(surface);
+        body.position = body.position + middle.turned(body.rotation);
+        Ok(())
     }
 
     /// Keeps a group's finished shape and drops the bodies it was made from. Does nothing

@@ -48,6 +48,15 @@ impl BodyKind {
         }
     }
 
+    /// Whether it is only known as triangles, and could be made exact.
+    pub fn is_inexact(&self) -> bool {
+        match self {
+            Self::Mesh(surface) => surface.exact().is_none(),
+            Self::Part(_) => true,
+            Self::Primitive(_) | Self::Group(_) | Self::Sketch(_) => false,
+        }
+    }
+
     /// Width, depth and height before the body is turned.
     pub fn size(&self) -> Vec3 {
         match self {

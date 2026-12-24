@@ -372,6 +372,12 @@ impl DesignTab {
             if button(ui, any, "Merge", hint) {
                 self.merge_selected();
             }
+            let hint = "Turn a mesh or a ready-made part with few faces into a shape that can be \
+                        rounded and hollowed. Its sizes stay as they are, and round places become \
+                        flat pieces";
+            if button(ui, self.inexact().is_some(), "Make exact", hint) {
+                self.make_exact();
+            }
         });
     }
 
@@ -599,6 +605,24 @@ impl DesignTab {
                 self.selection.toggle(id);
                 parts.into_iter().for_each(|id| self.selection.toggle(id));
             }
+        }
+        self.settle();
+    }
+
+    /// The one selected body, if it could be made exact.
+    fn inexact(&self) -> Option<BodyId> {
+        let [id] = *self.selection.ids() else {
+            return None;
+        };
+        let body = self.doc.design().body(id)?;
+        body.kind.is_inexact().then_some(id)
+    }
+
+    fn make_exact(&mut self) {
+        self.settle();
+        let Some(id) = self.inexact() else { return };
+        if let Some(Err(why)) = self.change(|d| d.make_exact(id)) {
+            self.refuse(why);
         }
         self.settle();
     }

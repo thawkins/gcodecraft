@@ -13,8 +13,11 @@ pub struct Lines {
     pub hidden: Vec<Line>,
 }
 
-/// How far inside a triangle a line must run to be hidden by it, in units of the drawing.
-const INSIDE: f64 = 0.01;
+/// The shortest part of a line that is drawn, in units of the drawing. Shorter ones are
+/// gaps between triangles, not something to see.
+const LEAST: f64 = 0.3;
+/// Triangles that cover less than this are seen from their side.
+const NO_AREA: f64 = 1e-6;
 /// The most squares along each side of the grid that the triangles are sorted into.
 const MOST_SQUARES: usize = 256;
 
@@ -35,8 +38,7 @@ pub fn cut_up(lines: &[Line], triangles: &[[Place; 3]], slack: f64) -> Lines {
         covered.sort_by(|a, b| a[0].total_cmp(&b[0]));
         let [from, to] = *line;
         let long = (to[0] - from[0]).hypot(to[1] - from[1]);
-        // Parts shorter than this are gaps between triangles, not something to see.
-        let least = 4.0 * INSIDE / long.max(INSIDE);
+        let least = LEAST / long.max(f64::MIN_POSITIVE);
         let at = |t: f64| [0, 1, 2].map(|i| from[i] + (to[i] - from[i]) * t);
         let mut joined: Vec<[f64; 2]> = Vec::new();
         for [start, end] in covered {
@@ -45,6 +47,7 @@ pub fn cut_up(lines: &[Line], triangles: &[[Place; 3]], slack: f64) -> Lines {
                 _ => joined.push([start, end]),
             }
         }
+        let covered_none = joined.is_empty();
         let mut upto = 0.0;
         for [start, end] in joined {
             if start - upto > least {
@@ -53,7 +56,7 @@ pub fn cut_up(lines: &[Line], triangles: &[[Place; 3]], slack: f64) -> Lines {
             found.hidden.push([at(start), at(end)]);
             upto = end;
         }
-        if upto == 0.0 || 1.0 - upto > least {
+        if covered_none || 1.0 - upto > least {
             found.seen.push([at(upto), to]);
         }
     }
@@ -67,7 +70,7 @@ fn hidden_by(line: &Line, triangle: &[Place; 3], slack: f64) -> Option<[f64; 2]>
         (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0])
     };
     let area = side(a, b, c);
-    if area.abs() < INSIDE * INSIDE {
+    if area.abs() < NO_AREA {
         return None;
     }
     let (mut from, mut to) = (0.0f64, 1.0f64);
@@ -84,9 +87,8 @@ fn hidden_by(line: &Line, triangle: &[Place; 3], slack: f64) -> Option<[f64; 2]>
     };
     let mut nearer = line.map(|p| -p[2] - slack);
     for (from, to, opposite) in [(a, b, c), (b, c, a), (c, a, b)] {
-        let long = (to[0] - from[0]).hypot(to[1] - from[1]);
         let share = line.map(|p| side(from, to, p) / area);
-        limit(share.map(|s| s * area.abs() / long - INSIDE));
+        limit(share);
         for (near, share) in nearer.iter_mut().zip(share) {
             *near += share * opposite[2];
         }
@@ -114,7 +116,7 @@ impl Grid {
             }
         }
         let count = ((triangles.len() as f64).sqrt() as usize).clamp(1, MOST_SQUARES);
-        let square = [0, 1].map(|i| ((high[i] - low[i]) / count as f64).max(INSIDE));
+        let square = [0, 1].map(|i| ((high[i] - low[i]) / count as f64).max(LEAST));
         let mut grid = Self {
             corner: low,
             square,
@@ -184,7 +186,7 @@ mod tests {
     fn test_the_walls_own_edges_are_seen() {
         let [a, b, c] = WALL[0];
         let edges = [[a, b], [b, c], [c, a]];
-        let made = cut_up(&edges, &WALL, 0.0);
+        let made = cut_up(&edges, &WALL, 0.01);
         assert!(made.hidden.is_empty(), "{:?}", made.hidden);
         assert_eq!(made.seen.len(), 3);
         assert_eq!(cut_up(&edges, &[], 0.0).seen.len(), 3);

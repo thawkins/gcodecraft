@@ -683,6 +683,10 @@ impl GcodeCraftApp {
         ui.horizontal(|ui| {
             for format in io::Format::ALL {
                 let hint = match format {
+                    io::Format::Step => {
+                        "True round shapes and flat faces, for CAD programs. Each shape is \
+                         written whole; meshes get flat faces only"
+                    }
                     io::Format::Stl => "The shapes only",
                     io::Format::Obj => "With names and colours",
                     io::Format::ThreeMf => {
@@ -778,7 +782,7 @@ impl GcodeCraftApp {
                 .add_filter(format.label(), &[format.extension()])
                 .set_file_name(name)
                 .save_file()?;
-            let shapes = if joined {
+            let shapes = if joined && format != io::Format::Step {
                 io::join_overlapping(shapes, format.has_colours())
             } else {
                 Ok(shapes)

@@ -51,6 +51,7 @@ impl Mesh {
                 crate::formats::parse_obj(&String::from_utf8_lossy(&data))
             }
             "3mf" => crate::formats::load_3mf(path),
+            "step" | "stp" => Err("STEP files are opened on the Design page.".into()),
             _ => Self::load_stl(path),
         }?;
         if !mesh.is_finite() {

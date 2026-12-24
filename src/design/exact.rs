@@ -1,20 +1,26 @@
 //! Exact shapes: true cylinders and flat faces rather than triangles, as needed to round,
 //! bevel and hollow. This is the only code that uses OpenCASCADE, through `cadrum`.
 //!
-//! An imported mesh has no exact shape, and neither has a group that holds one.
+//! An imported mesh has no exact shape until one is made of it, and neither has a group that
+//! holds one. STEP files hold exact shapes.
 
 use super::body::{Body, BodyKind};
 use super::cut::Stretch;
 use super::feature::Feature;
-use super::group::{Group, GroupOp};
+use super::group::{Group, GroupOp, Surface as Skin};
+use super::kernel::indexed;
+use super::paint::Colour;
 use super::primitive::{Primitive, ROUND_SIDES};
 use super::sketch::{Form, Outline, Sketch, Vec2};
 use super::solid::{Making, SketchSolid};
 use crate::geometry::{Bounds, Vec3};
 use crate::model::{Mesh, Triangle};
-use cadrum::{Boundary, DVec3, Edge, Face, Frame, Solid, Surface, SurfaceKind, Tessellation};
+use cadrum::{
+    Boundary, Color, DVec3, Edge, Face, Frame, Solid, Step, Surface, SurfaceKind, Tessellation,
+};
 use std::collections::{HashMap, HashSet};
 use std::f64::consts::TAU;
+use std::sync::Arc;
 
 /// The fewest sides at which a cylinder counts as round.
 const ROUND_FROM: u32 = 32;
@@ -25,7 +31,169 @@ const FIND_WITHIN: f64 = 0.01;
 const UNEVEN: &str = "A shape that is stretched unevenly can't be rounded or hollowed.";
 
 const NOT_EXACT: &str = "Only shapes made in the Design tab can be rounded or hollowed, \
-                         not imported meshes.";
+                         not meshes. \"Make exact\" turns a mesh with few faces into one.";
+
+/// The most triangles a mesh can have to be made exact. More take seconds, and are round
+/// shapes whose flat pieces nobody wants to round one by one.
+pub const MOST_TRIANGLES: usize = 2000;
+
+/// An exact shape that no steps lead to, as it came from a file.
+#[derive(Clone, Debug)]
+pub struct Kept {
+    /// The library's own form, with the middle of the box around it at the origin.
+    pub data: Arc<[u8]>,
+    pub scale: f64,
+    /// Whether it is a mirror image, left to right and front to back.
+    pub mirrored: [bool; 2],
+}
+
+impl Kept {
+    fn solids(&self) -> Result<Vec<Solid>, String> {
+        let solids = Solid::read_brep(&mut &*self.data).map_err(went_wrong)?;
+        let mirrors = [DVec3::X, DVec3::Y].into_iter().zip(self.mirrored);
+        let place = |mut solid: Solid| {
+            if self.scale != 1.0 {
+                solid = solid.scale(DVec3::ZERO, self.scale);
+            }
+            for (across, _) in mirrors.clone().filter(|(_, mirrored)| *mirrored) {
+                solid = solid.mirror(DVec3::ZERO, across);
+            }
+            solid
+        };
+        Ok(solids.into_iter().map(place).collect())
+    }
+}
+
+/// The solids as a surface that keeps its exact shape, and where its middle was.
+fn kept(solids: &[Solid]) -> Result<(Skin, Vec3), String> {
+    let corners = solids.iter().flat_map(Solid::bounding_box).map(single);
+    let (mesh, _) = triangles(solids, longest(Bounds::of(corners).size()))?;
+    let (surface, middle) = Skin::checked(mesh)?;
+    let centred: Vec<Solid> = solids
+        .iter()
+        .map(|s| s.clone().translate(point(middle) * -1.0))
+        .collect();
+    let mut data = Vec::new();
+    Solid::write_brep(&centred, &mut data).map_err(went_wrong)?;
+    let kept = Kept {
+        data: data.into(),
+        scale: 1.0,
+        mirrored: [false; 2],
+    };
+    Ok((surface.with_exact(kept), middle))
+}
+
+/// A closed mesh as an exact shape with flat faces, and where its middle was.
+pub fn from_mesh(mesh: &Mesh) -> Result<(Skin, Vec3), String> {
+    kept(&faceted(mesh)?)
+}
+
+/// A closed mesh as solids: triangles that lie flat against each other become one face.
+fn faceted(mesh: &Mesh) -> Result<Vec<Solid>, String> {
+    let count = mesh.triangles.len();
+    if count > MOST_TRIANGLES {
+        return Err(format!(
+            "It has {count} triangles, and a mesh can be made exact up to {MOST_TRIANGLES}. \
+             \"Simplify\" can make it fewer."
+        ));
+    }
+    let (mut solids, mut hollows) = (Vec::new(), Vec::new());
+    for piece in connected(mesh) {
+        let faces: Result<Vec<Face>, _> = piece.iter().map(|t| flat(&t.map(point))).collect();
+        let solid = Solid::sew(&faces.map_err(went_wrong)?, 1e-6).map_err(went_wrong)?;
+        let volume = |[a, b, c]: &Triangle| point(*a).dot(point(*b).cross(point(*c)));
+        match piece.iter().map(volume).sum::<f64>() < 0.0 {
+            true => hollows.push(solid),
+            false => solids.push(solid),
+        }
+    }
+    match hollows.is_empty() {
+        true => tidy(Ok(solids)),
+        false => join(&solids, &hollows),
+    }
+}
+
+/// The triangles sorted into closed surfaces that don't touch.
+fn connected(mesh: &Mesh) -> Vec<Vec<Triangle>> {
+    let (numbers, corners) = indexed(mesh);
+    let mut leader: Vec<usize> = (0..numbers.len() / 3).collect();
+    let find = |leader: &mut Vec<usize>, mut i: usize| {
+        while leader[i] != i {
+            leader[i] = leader[leader[i]];
+            i = leader[i];
+        }
+        i
+    };
+    let corners = corners.as_chunks::<3>().0;
+    for [a, b, c] in corners {
+        for other in [b, c] {
+            let (a, b) = (
+                find(&mut leader, *a as usize),
+                find(&mut leader, *other as usize),
+            );
+            leader[b] = a;
+        }
+    }
+    let mut pieces: HashMap<usize, Vec<Triangle>> = HashMap::new();
+    for (triangle, [a, ..]) in mesh.triangles.iter().zip(corners) {
+        let piece = find(&mut leader, *a as usize);
+        pieces.entry(piece).or_default().push(*triangle);
+    }
+    let mut pieces: Vec<_> = pieces.into_iter().collect();
+    pieces.sort_unstable_by_key(|(leader, _)| *leader);
+    pieces.into_iter().map(|(_, piece)| piece).collect()
+}
+
+/// A flat face with these corners.
+fn flat(corners: &[DVec3]) -> Result<Face, cadrum::Error> {
+    let along = (corners[1] - corners[0]).normalize();
+    let normal = along.cross(corners[2] - corners[0]).normalize();
+    let plane = Surface {
+        origin: corners[0],
+        axis_z: normal,
+        axis_x: along,
+        kind: SurfaceKind::Plane,
+    };
+    Face::face(&plane, &Edge::polygon(corners)?)
+}
+
+/// The shapes in a STEP file: each with its colour if it has one, and where its middle is.
+pub fn read_step(file: &[u8]) -> Result<Vec<(Option<Colour>, Skin, Vec3)>, String> {
+    let solids = Solid::read_step(&mut &*file, Step::default())
+        .map_err(|_| "It is not a STEP file that can be read.".to_string())?;
+    if solids.is_empty() {
+        return Err("There are no solids in it.".into());
+    }
+    let shape = |solid: Solid| {
+        let part = |n: f32| (n.clamp(0.0, 1.0) * 255.0).round() as u8;
+        let colour = solid.colormap().get(&solid.id());
+        let colour = colour.map(|c| [part(c.r), part(c.g), part(c.b)]);
+        kept(&[solid]).map(|(surface, middle)| (colour, surface, middle))
+    };
+    solids.into_iter().map(shape).collect()
+}
+
+/// These bodies with their finished meshes as a STEP file, moved by `origin`. A body
+/// without an exact shape is written with flat faces.
+pub fn write_step<'a>(
+    bodies: impl Iterator<Item = (&'a Body, &'a Mesh)>,
+    origin: Vec3,
+) -> Result<Vec<u8>, String> {
+    let mut all = Vec::new();
+    for (body, mesh) in bodies {
+        let [r, g, b] = body.colour.map(|part| f32::from(part) / 255.0);
+        let solids = placed(body).or_else(|_| faceted(mesh));
+        let solids = solids.map_err(|why| format!("{}: {why}", body.title()))?;
+        all.extend(
+            solids
+                .into_iter()
+                .map(|s| s.translate(point(origin)).color(Color { r, g, b })),
+        );
+    }
+    let mut file = Vec::new();
+    Solid::write_step(&all, &mut file, Step::default()).map_err(went_wrong)?;
+    Ok(file)
+}
 
 /// A body's shape with its features, with its middle at the origin. It can take a moment
 /// with many edges.
@@ -149,7 +317,11 @@ fn placed(body: &Body) -> Result<Vec<Solid>, String> {
 fn plain(kind: &BodyKind) -> Result<Vec<Solid>, String> {
     match kind {
         BodyKind::Primitive(shape) => primitive(*shape).map(|s| vec![s]),
-        BodyKind::Mesh(_) | BodyKind::Part(_) => Err(NOT_EXACT.into()),
+        BodyKind::Mesh(surface) => match surface.exact() {
+            Some(kept) => kept.solids(),
+            None => Err(NOT_EXACT.into()),
+        },
+        BodyKind::Part(_) => Err(NOT_EXACT.into()),
         BodyKind::Group(group) => combined(group),
         BodyKind::Sketch(solid) => from_sketch(solid),
     }
@@ -238,17 +410,6 @@ fn corners(radius: f32, sides: u32, z: f64) -> Vec<DVec3> {
 fn pyramid(radius: f32, sides: u32, height: f32) -> Result<Solid, String> {
     let half = f64::from(height) / 2.0;
     let (base, tip) = (corners(radius, sides, -half), DVec3::Z * half);
-    let flat = |corners: &[DVec3]| {
-        let along = (corners[1] - corners[0]).normalize();
-        let normal = along.cross(corners[2] - corners[0]).normalize();
-        let plane = Surface {
-            origin: corners[0],
-            axis_z: normal,
-            axis_x: along,
-            kind: SurfaceKind::Plane,
-        };
-        Face::face(&plane, &Edge::polygon(corners)?)
-    };
     let next = base.iter().cycle().skip(1);
     let sides = base.iter().zip(next).map(|(a, b)| flat(&[*a, *b, tip]));
     let faces: Result<Vec<Face>, _> = std::iter::once(flat(&base)).chain(sides).collect();
@@ -887,7 +1048,7 @@ mod tests {
         assert!(b.solid().is_err_and(|e| e.contains("no longer")));
         // Rounding an imported mesh.
         b.kind = BodyKind::Mesh(super::super::group::Surface::centred(b.kind.mesh()).0);
-        assert!(b.solid().is_err_and(|e| e.contains("imported")));
+        assert!(b.solid().is_err_and(|e| e.contains("Make exact")));
     }
 
     #[test]
@@ -1053,5 +1214,102 @@ mod tests {
         b.features = vec![Feature::Fillet { radius: 3.0, edges }];
         let once = mesh(&b).expect("a mesh").triangles;
         assert_eq!(once, mesh(&b).expect("a mesh").triangles);
+    }
+
+    /// A group of a box with rounded edges and a drill through it.
+    fn drilled() -> Body {
+        let mut base = cube();
+        base.features = vec![Feature::Fillet {
+            radius: 3.0,
+            edges: upright_edges(),
+        }];
+        let mut drill = round(4.0);
+        drill.hole = true;
+        let mut design = Design {
+            bodies: vec![base, drill],
+            ..Default::default()
+        };
+        design.bodies[1].id = "b9".parse().expect("an id");
+        let ids: Vec<_> = design.bodies.iter().map(|b| b.id).collect();
+        let made = combine(GroupOp::Join, &design.bodies).expect("a shape");
+        let id = design.group(&ids, made).expect("a group");
+        design.body(id).expect("the group").clone()
+    }
+
+    #[test]
+    fn test_step_files_give_back_the_same_shapes() {
+        let mut turned = drilled();
+        turned.position = at(30.0, -10.0, 12.0);
+        turned.rotation = at(0.0, 20.0, 45.0);
+        turned.colour = [200, 40, 90];
+        let mut plain = turned.clone();
+        plain.kind = BodyKind::Mesh(Skin::centred(Mesh::cube(at(10.0, 10.0, 10.0))).0);
+        let bodies = [turned, plain];
+        let meshes: Vec<Mesh> = bodies.iter().map(|b| b.placed_mesh()).collect();
+        let file = write_step(bodies.iter().zip(&meshes), at(110.0, 110.0, 0.0));
+        let shapes = read_step(&file.expect("a file")).expect("its own file");
+        assert_eq!(shapes.len(), 2);
+        for ((colour, surface, middle), was) in shapes.iter().zip(&bodies) {
+            assert_eq!(*colour, Some(was.colour));
+            assert!((*middle - was.position - at(110.0, 110.0, 0.0)).length() < 0.02);
+            let mut body = was.clone();
+            body.kind = BodyKind::Mesh(surface.clone());
+            assert!((volume(&body) / volume(was) - 1.0).abs() < 2e-3);
+        }
+        // The hole and the round edges are still round.
+        let kept = shapes[0].1.exact().expect("exact");
+        let faces = kept.solids().expect("a solid")[0].iter_face().count();
+        assert_eq!(faces, 11);
+        assert!(read_step(b"solid").is_err());
+    }
+
+    #[test]
+    fn test_a_mesh_made_exact_can_be_rounded_and_saved() {
+        let mut design = Design::default();
+        let surface = Skin::centred(Mesh::cube(at(20.0, 20.0, 20.0))).0;
+        let id = design.add_body("Cube".into(), BodyKind::Mesh(surface), at(0.0, 0.0, 10.0));
+        design.make_exact(id).expect("few faces");
+        let body = design.body_mut(id).expect("the body");
+        assert!(!body.kind.is_inexact());
+        body.features = vec![Feature::Fillet {
+            radius: 3.0,
+            edges: upright_edges(),
+        }];
+        let rounded = 8000.0 - (4.0 - PI) * 9.0 * 20.0;
+        assert_volume(body, rounded);
+        body.mirror(0, 5.0);
+        body.resize(at(40.0, 40.0, 40.0));
+        // The edges stay as round as they were.
+        let rounded = 64000.0 - (4.0 - PI) * 9.0 * 40.0;
+        assert_volume(body, rounded);
+        let saved = super::super::file::to_json(&design);
+        let opened = super::super::file::from_json(&saved).expect("its own file");
+        let body = opened.body(id).expect("the body");
+        assert_volume(body, rounded);
+        // Stretched, it is only a mesh.
+        let mut body = cube();
+        body.kind = opened.body(id).expect("the body").kind.clone();
+        body.resize(at(40.0, 40.0, 10.0));
+        assert!(body.kind.is_inexact());
+    }
+
+    #[test]
+    fn test_hollows_stay_and_large_meshes_are_refused() {
+        let outer = Mesh::cube(at(20.0, 20.0, 20.0));
+        let mut inner = Mesh::cube(at(10.0, 10.0, 10.0));
+        for v in inner.triangles.iter_mut().flatten() {
+            v.z += 5.0;
+        }
+        inner.triangles.iter_mut().for_each(|t| t.swap(1, 2));
+        let mut mesh = outer;
+        mesh.triangles.extend(inner.triangles);
+        let (surface, _) = from_mesh(&mesh).expect("a box with a hollow");
+        let mut body = cube();
+        body.kind = BodyKind::Mesh(surface);
+        assert_volume(&body, 7000.0);
+        let mut ball = body.kind.mesh();
+        let one = ball.triangles[0];
+        ball.triangles.resize(MOST_TRIANGLES + 1, one);
+        assert!(from_mesh(&ball).is_err_and(|why| why.contains("Simplify")));
     }
 }

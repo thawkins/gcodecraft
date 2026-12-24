@@ -7,6 +7,7 @@ use super::array::Pattern;
 use super::body::{Body, BodyKind};
 use super::bundle::Bundle;
 use super::cut::Stretch;
+use super::exact::Kept;
 use super::feature::Feature;
 use super::group::{Group, GroupOp, Surface};
 use super::marks::{Mark, MarkKind};
@@ -46,10 +47,7 @@ pub fn to_json(design: &Design) -> Value {
         "meshes": meshes
             .iter()
             .enumerate()
-            .map(|(i, s)| json!({
-                "id": mesh_id(i),
-                "mesh": base64(&mesh_bytes(&s.mesh().triangles)),
-            }))
+            .map(|(i, s)| surface_json(i, s))
             .collect::<Vec<Value>>(),
     });
     if !design.filaments.is_empty() {
@@ -135,6 +133,22 @@ fn vec3_json(v: Vec3) -> Value {
 
 fn colour_text([r, g, b]: [u8; 3]) -> String {
     format!("#{r:02x}{g:02x}{b:02x}")
+}
+
+/// One mesh, with its exact shape if it has one.
+fn surface_json(index: usize, surface: &Surface) -> Value {
+    let mut v = json!({
+        "id": mesh_id(index),
+        "mesh": base64(&mesh_bytes(&surface.mesh().triangles)),
+    });
+    if let Some(exact) = surface.exact() {
+        v["exact"] = json!({
+            "brep": base64(&exact.data),
+            "scale": exact.scale,
+            "mirrored": exact.mirrored,
+        });
+    }
+    v
 }
 
 /// One body; the meshes it needs are added to `meshes`.
@@ -451,7 +465,20 @@ fn colour_from(text: &str) -> Option<[u8; 3]> {
 fn surface_from(m: &Value) -> Result<Surface, String> {
     let bytes = base64_decode(text(m, "mesh")?);
     let triangles = bytes.and_then(|b| mesh_from_bytes(&b)).unwrap_or_default();
-    Surface::checked(Mesh { triangles }).map(|(surface, _)| surface)
+    let (surface, _) = Surface::checked(Mesh { triangles })?;
+    let exact = m.get("exact").and_then(|e| {
+        let scale = e.get("scale").and_then(Value::as_f64);
+        let mirrored = |axis| e.pointer(axis).and_then(Value::as_bool).unwrap_or(false);
+        Some(Kept {
+            data: base64_decode(e.get("brep")?.as_str()?)?.into(),
+            scale: scale.filter(|s| s.is_finite() && *s > 0.0)?,
+            mirrored: ["/mirrored/0", "/mirrored/1"].map(mirrored),
+        })
+    });
+    Ok(match exact {
+        Some(exact) => surface.with_exact(exact),
+        None => surface,
+    })
 }
 
 fn part_from(v: &Value) -> Result<Part, String> {
