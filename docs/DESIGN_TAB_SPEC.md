@@ -545,6 +545,7 @@ Written inside the existing `.gcodecraft` JSON object (see `src/project.rs`):
 | `src/design/io.rs` | Design import/export (STL/OBJ/3MF/SVG/DXF/STEP/PNG/PDF) |
 | `src/raster.rs` | Paints solids into a picture with a depth per pixel, so overlapping bodies hide each other correctly |
 | `src/design/outline.rs` | A body's outline as seen from the eye |
+| `src/design/shape_icon.rs` | Line drawings of the shapes for the Shapes card |
 | `src/design/view.rs` | Design-specific drawing on top of `view3d` (holes, guides, workplane) |
 | `src/app/design_ui.rs` | Design tab UI: top-bar additions, right panel, tool strip, overlays |
 | `src/theme.rs` | New design colours added as constants |

@@ -67,6 +67,21 @@ impl Edges {
         Self { points, edges }
     }
 
+    /// The lines of a drawing of the shape seen from `eye`: its outline and the sharp
+    /// edges of the faces turned towards the eye.
+    pub fn drawing(&self, eye: Vec3) -> Vec<[Vec3; 2]> {
+        // Faces that turn less than about 25 degrees stand in for a curve.
+        const SHARP: f32 = 0.9;
+        self.edges
+            .iter()
+            .filter(|e| {
+                let [a, b] = e.faces.map(|f| f.faces(eye));
+                a != b || (a && e.faces[0].normal.dot(e.faces[1].normal) < SHARP)
+            })
+            .map(|e| e.ends.map(|i| self.points[i as usize]))
+            .collect()
+    }
+
     /// The outline seen from `eye`, as lines of joined points. A line that closes ends
     /// with the point it began with.
     pub fn around(&self, eye: Vec3) -> Vec<Vec<Vec3>> {

@@ -383,6 +383,18 @@ mod tests {
     }
 
     #[test]
+    fn test_new_shapes_stand_on_the_plate_at_their_size() {
+        for shape in Primitive::DEFAULTS {
+            let (doc, id) = with_body(shape);
+            let mut scene = Scene::default();
+            settle(&mut scene, &doc);
+            let bounds = scene.body(id).expect("a finished shape").bounds;
+            assert!(bounds.min.z.abs() < 1e-3, "{shape:?}");
+            assert!((bounds.size().z - shape.size().z).abs() < 1e-3, "{shape:?}");
+        }
+    }
+
+    #[test]
     fn test_bodies_are_turned_then_placed() {
         let (mut doc, id) = with_body(Primitive::Box {
             x: 20.0,

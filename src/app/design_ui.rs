@@ -1,21 +1,40 @@
 //! The Design screen's layout: the design's bodies on a plate in the 3D view, with cards
 //! for its objects, properties and shapes on the right.
 //!
-//! Nothing can be added here yet; docs/DESIGN_TAB_PLAN.md lists the steps that follow.
+//! Bodies can't be moved or changed yet; docs/DESIGN_TAB_PLAN.md lists what follows.
 
 use super::*;
 use crate::design::fixture::Build;
+use crate::design::primitive::Primitive;
 use crate::design::scene::Scene;
+use crate::design::shape_icon::ShapeIcon;
 use crate::design::view::{self, DesignView, ViewCache};
-use crate::design::{BodyId, DesignDoc, Selection};
+use crate::design::{BodyId, DesignDoc, DesignError, Selection};
+use crate::history::History;
 
 /// What the Design screen works with.
-#[derive(Default)]
 pub(super) struct DesignTab {
     doc: DesignDoc,
     scene: Scene,
     selection: Selection,
     view_cache: ViewCache,
+    /// The design as it was before each change.
+    history: History<DesignDoc>,
+    /// The Shapes card's buttons.
+    shapes: [(Primitive, ShapeIcon); Primitive::DEFAULTS.len()],
+}
+
+impl Default for DesignTab {
+    fn default() -> Self {
+        Self {
+            doc: DesignDoc::default(),
+            scene: Scene::default(),
+            selection: Selection::default(),
+            view_cache: ViewCache::default(),
+            history: History::new(UNDO_STEPS),
+            shapes: Primitive::DEFAULTS.map(|shape| (shape, ShapeIcon::of(shape))),
+        }
+    }
 }
 
 impl DesignTab {
@@ -27,6 +46,60 @@ impl DesignTab {
         for body in &self.doc.design().bodies {
             self.selection.toggle(body.id);
         }
+    }
+
+    /// Adds a body of this shape at the middle of the plate and selects it, as one undo
+    /// step.
+    fn add_shape(&mut self, shape: Primitive) -> Result<(), DesignError> {
+        let before = self.doc.clone();
+        let id = self.doc.edit(|d| d.add_primitive(shape))?;
+        self.history.record(before);
+        self.selection.set(Some(id));
+        Ok(())
+    }
+
+    pub(super) fn can_undo(&self) -> bool {
+        self.history.can_undo()
+    }
+
+    pub(super) fn can_redo(&self) -> bool {
+        self.history.can_redo()
+    }
+
+    /// Goes back one step.
+    pub(super) fn undo(&mut self) {
+        if let Some(back) = self.history.undo(self.doc.clone()) {
+            self.restore(back);
+        }
+    }
+
+    /// Goes forward again one undone step.
+    pub(super) fn redo(&mut self) {
+        if let Some(forward) = self.history.redo(self.doc.clone()) {
+            self.restore(forward);
+        }
+    }
+
+    fn restore(&mut self, doc: DesignDoc) {
+        self.selection.keep_existing(doc.design());
+        self.doc = doc;
+    }
+
+    /// The Shapes card: a button for each shape. Gives the one that was clicked.
+    fn shape_buttons(&self, ui: &mut Ui) -> Option<Primitive> {
+        const COLUMNS: usize = 3;
+        const HEIGHT: f32 = 76.0;
+        let mut clicked = None;
+        for shapes in self.shapes.chunks(COLUMNS) {
+            ui.columns(COLUMNS, |columns| {
+                for (ui, (shape, icon)) in columns.iter_mut().zip(shapes) {
+                    if shape_button(ui, *shape, icon, HEIGHT).clicked() {
+                        clicked = Some(*shape);
+                    }
+                }
+            });
+        }
+        clicked
     }
 
     /// Whether shapes are still being worked out.
@@ -64,6 +137,36 @@ impl DesignTab {
     }
 }
 
+/// A button showing a shape's drawing above its name.
+fn shape_button(ui: &mut Ui, shape: Primitive, icon: &ShapeIcon, height: f32) -> egui::Response {
+    const NAME_HEIGHT: f32 = 20.0;
+    let size = egui::vec2(ui.available_width(), height);
+    let response = ui.add_sized(size, egui::Button::new(""));
+    let color = if response.hovered() {
+        Color32::WHITE
+    } else {
+        theme::TEXT
+    };
+    let (mut above, mut below) = (response.rect.shrink(6.0), response.rect.shrink(4.0));
+    above.max.y -= NAME_HEIGHT;
+    below.min.y = above.max.y;
+    icon.draw(ui.painter(), above, egui::Stroke::new(1.5, color));
+    ui.painter().text(
+        below.center(),
+        egui::Align2::CENTER_CENTER,
+        shape.label(),
+        egui::FontId::proportional(13.0),
+        color,
+    );
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), shape.label())
+    });
+    response.on_hover_text(format!(
+        "Add a {} in the middle of the plate",
+        shape.label().to_lowercase()
+    ))
+}
+
 /// A card's quiet text, for when it has nothing to show.
 fn dim(ui: &mut Ui, text: &str) {
     ui.label(RichText::new(text).color(theme::TEXT_DIM));
@@ -79,9 +182,19 @@ impl GcodeCraftApp {
                 _ => dim(ui, "There are no properties to change yet."),
             });
             card(ui, "Shapes", |ui| {
-                dim(ui, "There are no shapes to add yet.")
+                if let Some(shape) = self.design.shape_buttons(ui) {
+                    self.add_shape(shape);
+                }
             });
         });
+    }
+
+    /// Adds a shape to the design, or says why it can't be.
+    pub(super) fn add_shape(&mut self, shape: Primitive) {
+        self.status = match self.design.add_shape(shape) {
+            Ok(()) => format!("{} added to the design.", shape.label()),
+            Err(why) => why.to_string(),
+        };
     }
 
     /// The Design 3D view: the plate and the design's bodies. It shares the camera with
@@ -137,7 +250,48 @@ impl GcodeCraftApp {
             ui,
             rect,
             rect.right(),
-            "Drag to turn the view, right-drag to pan, scroll to zoom",
+            "Click a shape to select it, drag to turn the view, right-drag to pan, scroll to zoom",
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_adding_a_shape_selects_it_and_undo_removes_it() {
+        let mut tab = DesignTab::default();
+        let names = |tab: &DesignTab| -> Vec<String> {
+            let bodies = &tab.doc.design().bodies;
+            bodies.iter().map(|b| b.name.clone()).collect()
+        };
+        tab.add_shape(Primitive::DEFAULTS[0]).expect("valid");
+        tab.add_shape(Primitive::DEFAULTS[3]).expect("valid");
+        assert_eq!(names(&tab), ["Box", "Sphere"]);
+        let sphere = tab.doc.design().bodies[1].id;
+        assert_eq!(tab.selection.ids(), [sphere]);
+        tab.undo();
+        assert_eq!(names(&tab), ["Box"]);
+        assert!(tab.selection.ids().is_empty());
+        tab.redo();
+        assert_eq!(names(&tab), ["Box", "Sphere"]);
+        tab.undo();
+        tab.undo();
+        assert!(names(&tab).is_empty() && !tab.can_undo());
+    }
+
+    #[test]
+    fn test_a_refused_shape_leaves_no_undo_step() {
+        let mut tab = DesignTab::default();
+        let shape = Primitive::DEFAULTS[0];
+        let fill = |d: &mut crate::design::Design| {
+            for _ in 0..crate::design::MAX_BODIES {
+                d.add_primitive(shape);
+            }
+        };
+        tab.doc.edit(fill).expect("just within the limit");
+        assert!(tab.add_shape(shape).is_err());
+        assert!(!tab.can_undo());
     }
 }

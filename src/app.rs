@@ -714,19 +714,29 @@ impl GcodeCraftApp {
         self.settled_fp = self.project_fingerprint();
     }
 
-    /// Undo and redo cover the plate and settings, so they are off on the Design page,
-    /// where those changes could not be seen.
+    /// The Design page has its own steps; the other pages share those of the plate and
+    /// settings.
     fn can_undo(&self) -> bool {
-        self.mode != Mode::Design
-            && (self.history.can_undo() || self.project_fingerprint() != self.settled_fp)
+        if self.mode == Mode::Design {
+            return self.design.can_undo();
+        }
+        self.history.can_undo() || self.project_fingerprint() != self.settled_fp
     }
 
     fn can_redo(&self) -> bool {
-        self.mode != Mode::Design && self.history.can_redo()
+        if self.mode == Mode::Design {
+            return self.design.can_redo();
+        }
+        self.history.can_redo()
     }
 
     /// Goes back one step.
     fn undo(&mut self) {
+        if self.mode == Mode::Design {
+            self.design.undo();
+            self.status = "Undone.".into();
+            return;
+        }
         // A change not yet recorded (still being typed) becomes its own step first.
         self.note_changes(true);
         if let Some(back) = self.history.undo(self.capture()) {
@@ -739,6 +749,11 @@ impl GcodeCraftApp {
 
     /// Goes forward again one undone step.
     fn redo(&mut self) {
+        if self.mode == Mode::Design {
+            self.design.redo();
+            self.status = "Redone.".into();
+            return;
+        }
         if let Some(forward) = self.history.redo(self.capture()) {
             self.restore(forward);
             self.settled = self.capture();
@@ -3164,15 +3179,19 @@ mod tests {
     }
 
     #[test]
-    fn test_undo_is_off_on_the_design_page() {
+    fn test_undo_on_the_design_page_leaves_the_plate_alone() {
         let mut app = GcodeCraftApp::for_tests();
         app.add_object(cube("a"));
         app.note_changes(true);
         assert!(app.can_undo());
         app.mode = Mode::Design;
         assert!(!app.can_undo() && !app.can_redo());
+        app.add_shape(crate::design::primitive::Primitive::DEFAULTS[0]);
+        app.undo();
+        assert_eq!(app.objects.len(), 1);
+        assert!(!app.can_undo() && app.can_redo());
         app.mode = Mode::Prepare;
-        assert!(app.can_undo());
+        assert!(app.can_undo() && !app.can_redo());
     }
 
     #[test]
