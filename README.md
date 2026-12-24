@@ -85,6 +85,9 @@ supported and what is not yet.
 This folder holds the Rust project. It builds with the stable Rust toolchain, pinned in
 `rust-toolchain.toml` (rustup installs it on first use); run these from here.
 
+It also needs a C++ compiler. The first build downloads OpenCASCADE (22 MB), the library
+that rounds and hollows shapes; set `OCCT_ROOT` to use a copy you have already.
+
 ```bash
 cargo run --release
 ```

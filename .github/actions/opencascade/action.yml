@@ -1,0 +1,25 @@
+name: OpenCASCADE
+description: Downloads the compiled OpenCASCADE that cadrum 0.9.3 needs, and checks that it is the known one.
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        RUNNER: ${{ runner.os }}-${{ runner.arch }}
+      run: |
+        case "$RUNNER" in
+          Linux-X64) target=x86_64_unknown_linux_gnu sha=a9c4378a0e9d5f4bda3da6892656f1073b350922658a504528940a66cc34626b ;;
+          macOS-ARM64) target=aarch64_apple_darwin sha=953d8087ee14c8cdcd3c4ddc07efcd89bfede85ea3250a2300e35190249a3ef0 ;;
+          Windows-X64) target=x86_64_pc_windows_msvc sha=0019dfc4b32d63c1392aa264aed2253c1e0c2fb09216f8e2cc269bbfb8bb49b5 ;;
+          *) echo "No known OpenCASCADE for $RUNNER"; exit 1 ;;
+        esac
+        release=occt-8_0_2_rev0
+        cd "$RUNNER_TEMP"
+        curl --fail --silent --show-error --location --retry 5 --output occt.tar.xz \
+          "https://github.com/lzpel/cadrum/releases/download/$release/$release-$target.tar.xz"
+        if command -v sha256sum > /dev/null; then sum="sha256sum"; else sum="shasum -a 256"; fi
+        echo "$sha  occt.tar.xz" | $sum --check
+        tar -xf occt.tar.xz
+        root="$PWD/$release-$target"
+        if [ "$RUNNER_OS" = Windows ]; then root="$(cygpath -w "$root")"; fi
+        echo "OCCT_ROOT=$root" >> "$GITHUB_ENV"

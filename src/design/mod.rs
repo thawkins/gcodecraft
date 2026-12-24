@@ -7,6 +7,8 @@
 pub mod array;
 pub mod body;
 pub mod bundle;
+pub mod exact;
+pub mod feature;
 pub mod file;
 pub mod fixture;
 pub mod group;

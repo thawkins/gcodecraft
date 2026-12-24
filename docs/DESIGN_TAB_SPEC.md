@@ -450,9 +450,9 @@ DesignDoc {
   name, units, active_plate: PlateId,
   plates: Vec<DesignPlate>,        // id, name
   bodies: Vec<Body>,               // id, name, plate, kind, transform, colour,
-                                   // hole, visible, locked, pivot, bundle
+                                   // hole, visible, locked, pivot, bundle,
+                                   // features
   bundles: Vec<Bundle>,            // id, name
-  features: Vec<Feature>,          // id, kind, target, params, operands
   sketches: Vec<Sketch>,           // id, workplane, curves, constraints
   workplane: Option<Workplane>,    // base, offset, rotation; none = the plate
   marks: Vec<Mark>,                // reference points and guide lines
@@ -460,7 +460,7 @@ DesignDoc {
 }
 ```
 
-- `BodyId`, `FeatureId`, `SketchId` and `PlateId` are opaque ids
+- `BodyId`, `SketchId` and `PlateId` are opaque ids
   serialised as short strings; references are by id, never by array position,
   including the document's `active_plate`. The design-plate-to-Prepare-plate
   mapping at handoff (FR-13.2) is an ordering rule between the two plate lists,
@@ -476,12 +476,10 @@ DesignDoc {
 - A bundle (non-boolean group) is only a name: its bodies stay in the document's
   list, next to each other, and each says which bundle it is in. A bundle can't
   hold another bundle.
+- A body's `features` (`Fillet`, `Chamfer`, `Shell`, ...) are worked into its shape in
+  order, and stay adjustable. Each names its edges or faces by a point on them, kept as a
+  share of the body's size, so they are found again when the body is sized.
 - Imported meshes are stored once in a design-level mesh table keyed by id.
-- `Feature`: `Fillet`, `Chamfer`, `Shell`, `Mirror`, `Split`,
-  `Offset`, `DeleteFace`, `Extrude`, `Revolve`, `Sweep`, `Loft`,
-  `Simplify`, `MakeExact`, `Thread`, `Gear`, `Pulley`, ... Each feature names
-  its target body and its operands by id; evaluation order is a topological
-  sort with cycle rejection.
 - Derived meshes are cached per body against a revision counter; they are not
   part of the document that is saved, except imported mesh assets.
 
@@ -504,7 +502,8 @@ Written inside the existing `.gcodecraft` JSON object (see `src/project.rs`):
         "id": "b1", "name": "Box", "plate": "p0", "kind": "primitive",
         "shape": "box", "params": { "x": 20.0, "y": 20.0, "z": 10.0 },
         "position": [0.0, 0.0, 5.0], "rotation": [0.0, 0.0, 0.0],
-        "colour": "#4a90e2", "hole": false, "visible": true, "locked": false
+        "colour": "#4a90e2", "hole": false, "visible": true, "locked": false,
+        "features": [ { "kind": "fillet", "size": 2.0, "at": [[1.0, 1.0, 0.0]] } ]
       },
       {
         "id": "b4", "name": "Group", "plate": "p0", "kind": "group",
@@ -513,7 +512,6 @@ Written inside the existing `.gcodecraft` JSON object (see `src/project.rs`):
       { "id": "b7", "name": "Solid", "plate": "p0", "kind": "mesh",
         "mesh": "m1", ... }
     ],
-    "features": [],
     "sketches": [],
     "workplane": { "base": [0.0, -10.0, 5.0], "offset": 0.0, "rotation": [90.0, 0.0, 0.0] },
     "guides": [],
@@ -527,7 +525,7 @@ Written inside the existing `.gcodecraft` JSON object (see `src/project.rs`):
 - A project with no design omits `design` and keeps the version written today
   (`ONE_PLATE_VERSION` = 1 for one plate, `VERSION` = 2 for several plates) and
   the current JSON shape byte-for-byte.
-- `features`, `sketches` and `notes` are written from the milestone that adds them,
+- `sketches` and `notes` are written from the milestone that adds them,
   `guides` (the marks) when there are any, and `workplane` when it is not on the plate.
 - A design that can't be read is reported, kept in the project and saved again as
   it was, until the user starts a new design. A group's shape is worked out again
@@ -539,7 +537,7 @@ Written inside the existing `.gcodecraft` JSON object (see `src/project.rs`):
 
 ### 5.3 Validation and limits
 
-- Ids are unique and references resolve; a feature tree is acyclic.
+- Ids are unique and references resolve.
 - Numbers are clamped on load (sizes above 0 and at most 100000 mm, rotation
   finite, radii positive).
 - Limits: 2000 bodies, 32 nesting depth, 2M triangles per evaluated body.
@@ -558,7 +556,8 @@ Written inside the existing `.gcodecraft` JSON object (see `src/project.rs`):
 | `src/design/file.rs` | Writes and reads the project file's `design` block |
 | `src/design/steps.rs` | Names undo steps from how the design changed |
 | `src/design/handoff.rs` | Sends finished solids to Prepare as plate objects |
-| `src/design/feature.rs` | Features, dependency order, evaluation graph |
+| `src/design/feature.rs` | Features: what a body's shape is changed by afterwards |
+| `src/design/exact.rs` | Exact shapes for features (OpenCASCADE) |
 | `src/design/kernel.rs` | Geometry kernel trait and the selected implementation adapter |
 | `src/design/scene.rs` | Evaluation job (thread + mpsc + progress), derived mesh cache, bounds/volume |
 | `src/design/sketch.rs` | Sketch data, constraint solver, profile extraction |
@@ -680,10 +679,10 @@ without touching the document model, UI or tests of the scene layer.
 
 ### 7.2 Edge treatments and B-rep
 
-**Trial (M3.1, 2026-12-24): OpenCASCADE, through the `cadrum` crate, is the recommended
-B-rep kernel. It is not a dependency yet: it is LGPL-2.1, which NFR-7 does not allow
-today, so the project owner decides first.** Until then, edge treatment features are not
-exposed in the UI.
+**Decision (M3.1, 2026-12-24): OpenCASCADE 8.0.2, through the `cadrum` 0.9.3 crate.** The
+project owner allowed its LGPL-2.1 licence (NFR-7). `src/design/exact.rs` is the only code
+that uses it: it builds the exact shape of a body from its basic shapes and groups, and
+works the body's features into that. Bodies without features never touch it.
 
 Manifold has no fillet, chamfer or STEP, and shells or offsets only by moving a ball
 over the whole surface (below). The trial ran 17 shapes and checked their volumes (fillets and
@@ -709,21 +708,22 @@ volume; there the first two libraries agree within 0.01 mm3:
 `truck` itself was not run: its last release is from September 2024 and `monstertruck`
 continues it. `BREP_kernel` was first published in August 2026.
 
-What using OpenCASCADE would ask for: allow this LGPL dependency in NFR-7, ship its
-licence text and a notice with every download, and keep the source and build steps
-public so that anyone can link another OpenCASCADE version (GcodeCraft's own code stays
-MIT). The prebuilt download should be pinned by checksum or hosted by this project. The
-caller must check the volume after a shell, since one that does not fit is not reported.
+What using OpenCASCADE asks for: every download carries its licence text with a notice
+that says where its source is and how to build with another version of it
+(`docs/licenses/opencascade.txt`); GcodeCraft's own code stays MIT. CI and release builds
+take the compiled library from a fixed download that is checked against a known SHA-256
+(`.github/actions/opencascade`); other builds let `cadrum` download it. A shell that does
+not fit is not reported by the library, so the volume is checked after it.
 
-It works on exact shapes, so edge treatments would apply to bodies made in the Design
-tab, not to imported meshes.
+Edge treatments apply to bodies made in the Design tab, not to imported meshes, nor to a
+group that was stretched unevenly.
 
-**Fallback without a new library.** `manifold-rust` can cut fillets and chamfers on
+**The fallback without a new library** was not needed. `manifold-rust` can cut fillets and chamfers on
 single straight edges and round rims with ready-made cutters (within 0.1 % of the exact
 volume, about 10 ms). Offsets, closed shells and rounding of all edges work with a ball
 moved over the surface: under 0.5 s for a box, but 6 s for a cylinder and 26 to 54 s for a
-box with one hole. Edges that meet, pipe joints and STEP would be reported as
-unavailable rather than shipped broken.
+box with one hole. Edges that meet, pipe joints and STEP
+would not have been possible.
 
 ## 8. Non-functional requirements
 
@@ -735,7 +735,7 @@ unavailable rather than shipped broken.
 | NFR-4 | Robust: malformed project data, degenerate meshes, failed booleans, out-of-range numbers and oversized designs produce messages, never panics or hangs. No `.unwrap()`/`.expect()` on user-facing paths; no `unsafe`. |
 | NFR-5 | Portable: CI runs `cargo check --all-targets` and `cargo nextest run` on Linux, macOS and Windows, and `cargo fmt --all -- --check`, `cargo clippy --all-targets -- -D warnings` and the release build on Linux only (as `.github/workflows/ci.yml` does today); the selected geometry kernel must also build inside the three-OS check and test job. |
 | NFR-6 | Local-first: no network access, accounts, telemetry or background downloads. |
-| NFR-7 | Licence hygiene: MIT-compatible dependencies only, recorded with their licence; no Layerling code or assets (section 2). |
+| NFR-7 | Licence hygiene: MIT-compatible dependencies only, and OpenCASCADE under the LGPL-2.1 with its exception (section 7.2), recorded with their licence; no Layerling code or assets (section 2). |
 | NFR-8 | Accessibility: every action has a keyboard shortcut and a tooltip; holes, selection and errors are distinguishable without relying on colour alone. |
 | NFR-9 | Style: ASCII-only source comments and UI strings; GcodeCraft theme constants; zero compiler and clippy warnings. |
 | NFR-10 | Project safety: a project written without a design is byte-identical to today's format; a project with a design is flagged as newer by older builds, which warn that saving drops the design, so a version 3 file is never silently rewritten as version 1 or 2. |

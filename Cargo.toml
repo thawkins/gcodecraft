@@ -16,6 +16,8 @@ assets = [
     ["README.md", "usr/share/doc/gcodecraft/README.md", "644"],
     ["CHANGELOG.md", "usr/share/doc/gcodecraft/CHANGELOG.md", "644"],
     ["docs/licenses/manifold-rust.txt", "usr/share/doc/gcodecraft/licenses/manifold-rust.txt", "644"],
+    ["docs/licenses/cadrum.txt", "usr/share/doc/gcodecraft/licenses/cadrum.txt", "644"],
+    ["docs/licenses/opencascade.txt", "usr/share/doc/gcodecraft/licenses/opencascade.txt", "644"],
 ]
 
 [package.metadata.generate-rpm]
@@ -24,6 +26,8 @@ assets = [
     { source = "README.md", dest = "/usr/share/doc/gcodecraft/README.md", mode = "644" },
     { source = "CHANGELOG.md", dest = "/usr/share/doc/gcodecraft/CHANGELOG.md", mode = "644" },
     { source = "docs/licenses/manifold-rust.txt", dest = "/usr/share/doc/gcodecraft/licenses/manifold-rust.txt", mode = "644" },
+    { source = "docs/licenses/cadrum.txt", dest = "/usr/share/doc/gcodecraft/licenses/cadrum.txt", mode = "644" },
+    { source = "docs/licenses/opencascade.txt", dest = "/usr/share/doc/gcodecraft/licenses/opencascade.txt", mode = "644" },
 ]
 
 [package.metadata.wix]
@@ -40,6 +44,7 @@ zip = { version = "9", default-features = false, features = ["deflate"] }
 md-5 = "0.10"
 serialport = { version = "4", default-features = false }
 manifold-rust = "0.19.10"
+cadrum = { version = "=0.9.3", default-features = false }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 
 # macOS only: the event-loop setting that keeps a check picture from taking focus. The

@@ -64,6 +64,22 @@
                                 Source='docs\licenses\manifold-rust.txt'
                                 KeyPath='yes'/>
                         </Component>
+                        <Component Id='licenses1' Guid='*'>
+                            <File
+                                Id='cadrumLicense'
+                                Name='cadrum.txt'
+                                DiskId='1'
+                                Source='docs\licenses\cadrum.txt'
+                                KeyPath='yes'/>
+                        </Component>
+                        <Component Id='licenses2' Guid='*'>
+                            <File
+                                Id='opencascadeLicense'
+                                Name='opencascade.txt'
+                                DiskId='1'
+                                Source='docs\licenses\opencascade.txt'
+                                KeyPath='yes'/>
+                        </Component>
                     </Directory>
                 </Directory>
             </Directory>
@@ -80,6 +96,8 @@
             Absent='disallow'>
             <ComponentRef Id='binary0'/>
             <ComponentRef Id='licenses0'/>
+            <ComponentRef Id='licenses1'/>
+            <ComponentRef Id='licenses2'/>
             <Feature
                 Id='Environment'
                 Title='PATH Environment Variable'

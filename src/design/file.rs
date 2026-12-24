@@ -6,6 +6,7 @@
 use super::array::Pattern;
 use super::body::{Body, BodyKind};
 use super::bundle::Bundle;
+use super::feature::Feature;
 use super::group::{Group, GroupOp, Surface};
 use super::marks::{Mark, MarkKind};
 use super::primitive::Primitive;
@@ -136,6 +137,9 @@ fn body_json<'a>(body: &'a Body, meshes: &mut Vec<&'a Surface>) -> Value {
     if body.pivot != Vec3::default() {
         v["pivot"] = vec3_json(body.pivot);
     }
+    if !body.features.is_empty() {
+        v["features"] = body.features.iter().map(feature_json).collect();
+    }
     if let Some(bundle) = body.bundle {
         v["bundle"] = json!(bundle.to_string());
     }
@@ -170,6 +174,35 @@ fn body_json<'a>(body: &'a Body, meshes: &mut Vec<&'a Surface>) -> Value {
         }
     }
     v
+}
+
+fn feature_json(feature: &Feature) -> Value {
+    let (size, picks) = feature.parts();
+    json!({
+        "kind": feature.label().to_lowercase(),
+        "size": size,
+        "at": picks.iter().copied().map(vec3_json).collect::<Vec<Value>>(),
+    })
+}
+
+fn feature_from(v: &Value) -> Result<Feature, String> {
+    let size = number(v, "size");
+    let picks = list(v, "at").map(|p| vec3_or(p, 0.0)).collect();
+    Ok(match text(v, "kind")? {
+        "fillet" => Feature::Fillet {
+            radius: size,
+            edges: picks,
+        },
+        "chamfer" => Feature::Chamfer {
+            distance: size,
+            edges: picks,
+        },
+        "hollow" => Feature::Shell {
+            wall: size,
+            open: picks,
+        },
+        other => return Err(format!("\"{other}\" is not a known kind of feature.")),
+    })
 }
 
 fn pattern_json(pattern: Pattern) -> Value {
@@ -317,8 +350,15 @@ fn text<'a>(v: &'a Value, key: &str) -> Result<&'a str, String> {
 }
 
 fn vec3_from(v: &Value, key: &str, default: f32) -> Vec3 {
+    v.get(key)
+        .map_or(Vec3::new(default, default, default), |a| {
+            vec3_or(a, default)
+        })
+}
+
+fn vec3_or(v: &Value, default: f32) -> Vec3 {
     let at = |i: usize| {
-        let n = v.get(key).and_then(|a| a.get(i)).and_then(Value::as_f64);
+        let n = v.get(i).and_then(Value::as_f64);
         n.map_or(default, |n| n as f32)
     };
     Vec3::new(at(0), at(1), at(2))
@@ -371,6 +411,9 @@ fn body_from(v: &Value, meshes: &[(&str, Surface)]) -> Result<Body, String> {
             .into(),
         plate: text(v, "plate")?.parse()?,
         kind,
+        features: list(v, "features")
+            .map(feature_from)
+            .collect::<Result<_, String>>()?,
         position: vec3_from(v, "position", 0.0),
         rotation: vec3_from(v, "rotation", 0.0),
         pivot: vec3_from(v, "pivot", 0.0),
@@ -564,6 +607,28 @@ mod tests {
         assert_eq!(back.bodies[1].pivot, Vec3::new(1.0, 0.0, -1.0));
         let far = |d: &Design| d.bodies[2].bounds().max;
         assert!((far(&back) - far(&design)).length() < 1e-3);
+    }
+
+    #[test]
+    fn test_features_come_back() {
+        let mut design = Design::default();
+        design.add_primitive(Primitive::DEFAULTS[0]);
+        let (edges, open) = (vec![Vec3::new(1.0, -1.0, 0.0)], vec![]);
+        design.bodies[0].features = vec![
+            Feature::Fillet {
+                radius: 2.5,
+                edges: edges.clone(),
+            },
+            Feature::Chamfer {
+                distance: 1.0,
+                edges,
+            },
+            Feature::Shell { wall: 0.8, open },
+        ];
+        assert_eq!(from_json(&to_json(&design)), Ok(design.clone()));
+        let mut v = to_json(&design);
+        v["bodies"][0]["features"][0]["kind"] = json!("wobble");
+        assert!(from_json(&v).is_err_and(|e| e.contains("wobble")));
     }
 
     #[test]
