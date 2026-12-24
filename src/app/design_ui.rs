@@ -17,7 +17,7 @@ use crate::design::{BodyId, Design, DesignDoc, DesignError, Selection};
 use crate::geometry::Bounds;
 use crate::gizmo::{Frame, Handle, Tool};
 use crate::history::History;
-use properties::MeasuredFrom;
+use properties::{Grouping, MeasuredFrom};
 
 const HINT: &str = "Click a shape to select it · drag it or its handles to move (M), scale (S) or rotate (R) · Alt-drag to copy · drag empty space to turn the view · right-drag to pan · scroll to zoom";
 
@@ -40,6 +40,9 @@ pub(super) struct DesignTab {
     /// typed), which becomes one undo step when it ends.
     before: Option<DesignDoc>,
     measured_from: MeasuredFrom,
+    /// Whether mirroring adds a copy.
+    mirror_copy: bool,
+    grouping: Option<Grouping>,
     tool: Tool,
     drag: Option<BodyDrag>,
     /// The Shapes card's buttons.
@@ -56,6 +59,8 @@ impl Default for DesignTab {
             history: History::new(UNDO_STEPS),
             before: None,
             measured_from: MeasuredFrom::default(),
+            mirror_copy: false,
+            grouping: None,
             tool: Tool::default(),
             drag: None,
             shapes: Primitive::DEFAULTS.map(|shape| (shape, ShapeIcon::of(shape))),
@@ -237,7 +242,7 @@ impl DesignTab {
 
     /// Whether shapes are still being worked out.
     pub(super) fn is_working(&self) -> bool {
-        self.scene.progress().is_some()
+        self.scene.progress().is_some() || self.grouping.is_some()
     }
 
     /// The objects' names, to click, with what sets each apart and any that failed marked.
@@ -250,9 +255,8 @@ impl DesignTab {
         for body in bodies {
             let selected = self.selection.contains(body.id);
             ui.horizontal(|ui| {
-                let BodyKind::Primitive(shape) = &body.kind;
                 let name = match body.name.trim() {
-                    "" => shape.label(),
+                    "" => body.kind.label(),
                     name => name,
                 };
                 if ui.selectable_label(selected, name).clicked() {
@@ -265,6 +269,15 @@ impl DesignTab {
                 ];
                 for (_, mark) in marks.iter().filter(|(on, _)| *on) {
                     dim(ui, mark);
+                }
+            });
+            body.each(0, &mut |part, depth| {
+                if depth > 0 {
+                    ui.horizontal(|ui| {
+                        ui.add_space(16.0 * depth as f32);
+                        let mark = if part.hole { " (hole)" } else { "" };
+                        dim(ui, &format!("{}{mark}", part.name));
+                    });
                 }
             });
             if let Some(why) = self.scene.error(body.id) {
@@ -372,6 +385,9 @@ impl GcodeCraftApp {
         );
         let pointer = response.interact_pointer_pos().or(response.hover_pos());
         let keys = ui.input(|i| i.modifiers);
+        if let Some(why) = self.design.take_group() {
+            self.status = why;
+        }
         let (cam, tab) = (&mut self.camera, &mut self.design);
         tab.scene.update(&tab.doc);
         if response.drag_started_by(egui::PointerButton::Primary) {

@@ -48,16 +48,14 @@ impl Recipe {
 type Answer = Result<Evaluated, String>;
 
 /// Works out one body.
-fn evaluate(id: BodyId, recipe: &Recipe) -> Answer {
-    let mut mesh = match &recipe.kind {
-        BodyKind::Primitive(shape) => shape.mesh(),
-    };
+fn evaluate(_: BodyId, recipe: &Recipe) -> Answer {
+    let mut mesh = recipe.kind.mesh();
     for v in mesh.triangles.iter_mut().flatten() {
         *v = v.turned(recipe.rotation) + recipe.position;
     }
     let solid = RustManifold::from_mesh(&mesh)?;
     let mesh = solid.to_mesh();
-    check_triangles(id, mesh.triangles.len()).map_err(|e| e.to_string())?;
+    check_triangles(mesh.triangles.len()).map_err(|e| e.to_string())?;
     if !is_watertight(&mesh) {
         return Err("The shape is too small or too far away to stay closed.".into());
     }

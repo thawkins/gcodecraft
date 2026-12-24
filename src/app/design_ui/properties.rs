@@ -2,10 +2,20 @@
 //! whole selection.
 
 use super::*;
+use crate::design::group::{combine, Combined, GroupOp};
 use crate::design::primitive::{Measure, MAX_SIZE_MM, MIN_SIZE_MM};
+use std::sync::mpsc::{Receiver, TryRecvError};
 
 /// The gap left between a body and its copy, in mm.
 const COPY_GAP: f32 = 5.0;
+
+/// A group whose shape is being worked out on a thread.
+pub(super) struct Grouping {
+    ids: Vec<BodyId>,
+    /// The design it was started from.
+    revision: u64,
+    rx: Receiver<Result<Combined, String>>,
+}
 
 /// Which point of a body its position is given for.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -57,12 +67,15 @@ fn body_fields(ui: &mut Ui, body: &mut Body, from: &mut MeasuredFrom, bed: (f32,
             body.position = shown - offset;
         }
 
-        let BodyKind::Primitive(shape) = &mut body.kind;
-        let mut size = shape.size();
+        let mut size = body.kind.size();
         let mut resized = mm_field(ui, "Size X", &mut size.x, MIN_SIZE_MM);
         resized |= mm_field(ui, "Size Y", &mut size.y, MIN_SIZE_MM);
         resized |= mm_field(ui, "Size Z", &mut size.z, MIN_SIZE_MM);
-        for (label, measure) in shape.other_measures() {
+        let others = match &mut body.kind {
+            BodyKind::Primitive(shape) => shape.other_measures(),
+            BodyKind::Mesh(_) | BodyKind::Group(_) => Vec::new(),
+        };
+        for (label, measure) in others {
             match measure {
                 Measure::Length(value) => {
                     mm_field(ui, label, value, 0.0);
@@ -189,6 +202,168 @@ impl DesignTab {
                 self.change_selected(|b| b.locked = !locked);
             }
         });
+        let free = self.all_selected(|b| !b.locked);
+        ui.add_enabled_ui(free, |ui| {
+            self.group_buttons(ui);
+            self.mirror_buttons(ui);
+        });
+    }
+
+    fn group_buttons(&mut self, ui: &mut Ui) {
+        let several = self.selection.ids().len() > 1;
+        let button = |ui: &mut Ui, on: bool, name: &str, hint: &str| {
+            let button = ui.add_enabled(on, egui::Button::new(name));
+            button.on_hover_text(hint).clicked()
+        };
+        ui.horizontal_wrapped(|ui| {
+            let hint = "Join the shapes into one and cut the holes out of it (G)";
+            if button(ui, several, "Group", hint) {
+                self.group_selected(GroupOp::Join);
+            }
+            let hint = "Keep only the space that all the shapes share";
+            if button(ui, several, "Intersect", hint) {
+                self.group_selected(GroupOp::Intersect);
+            }
+            let any = !self.selected_groups().is_empty();
+            let hint = "Take the group apart again (Ctrl+Shift+G)";
+            if button(ui, any, "Ungroup", hint) {
+                self.ungroup_selected();
+            }
+            let hint = "Keep the group's shape as one object and drop its parts";
+            if button(ui, any, "Merge", hint) {
+                self.merge_selected();
+            }
+        });
+    }
+
+    fn mirror_buttons(&mut self, ui: &mut Ui) {
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Mirror");
+            for (axis, (name, hint)) in [
+                ("X", "Left to right"),
+                ("Y", "Front to back"),
+                ("Z", "Top to bottom"),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                if ui.button(name).on_hover_text(hint).clicked() {
+                    self.mirror_selected(axis);
+                }
+            }
+            ui.checkbox(&mut self.mirror_copy, "Keep the original")
+                .on_hover_text("Puts the mirror image against the original");
+        });
+    }
+
+    /// The groups among the selected bodies that are not locked.
+    fn selected_groups(&self) -> Vec<BodyId> {
+        let is_group = |id: &BodyId| {
+            let body = self.doc.design().body(*id);
+            body.is_some_and(|b| !b.locked && matches!(b.kind, BodyKind::Group(_)))
+        };
+        self.selection
+            .ids()
+            .iter()
+            .copied()
+            .filter(is_group)
+            .collect()
+    }
+
+    /// Starts working out one shape from the selected bodies. `take_group` puts it in the
+    /// design when it is ready. Does nothing with fewer than two bodies or a locked one.
+    pub(in crate::app) fn group_selected(&mut self, op: GroupOp) {
+        self.settle();
+        let ids = self.selection.ids().to_vec();
+        if ids.len() < 2 || !self.all_selected(|b| !b.locked) {
+            return;
+        }
+        // In the design's order, so that the result does not depend on that of the clicks.
+        let design = self.doc.design();
+        let bodies = design.bodies.iter().filter(|b| ids.contains(&b.id));
+        let bodies: Vec<Body> = bodies.cloned().collect();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            // No one is listening when another group was started since.
+            let _ = tx.send(combine(op, &bodies));
+        });
+        self.grouping = Some(Grouping {
+            ids,
+            revision: self.doc.revision(),
+            rx,
+        });
+    }
+
+    /// Puts a group in the design once its shape has been worked out, as one undo step.
+    /// Gives the reason when there will be no group.
+    pub(super) fn take_group(&mut self) -> Option<String> {
+        let made = match self.grouping.as_ref()?.rx.try_recv() {
+            Err(TryRecvError::Empty) => return None,
+            Ok(made) => made,
+            Err(TryRecvError::Disconnected) => Err("The shape could not be worked out.".into()),
+        };
+        let Grouping { ids, revision, .. } = self.grouping.take()?;
+        let made = match made {
+            Ok(made) => made,
+            Err(why) => return Some(why),
+        };
+        if revision != self.doc.revision() {
+            return Some("The design changed meanwhile, so nothing was grouped.".into());
+        }
+        self.settle();
+        match self.try_change(|d| d.group(&ids, made)) {
+            Ok(id) => self.selection.set(id),
+            Err(why) => return Some(why.to_string()),
+        }
+        self.settle();
+        None
+    }
+
+    /// Takes the selected groups apart and selects what was in them.
+    pub(in crate::app) fn ungroup_selected(&mut self) {
+        self.settle();
+        for id in self.selected_groups() {
+            if let Some(Some(parts)) = self.change(|d| d.ungroup(id)) {
+                self.selection.toggle(id);
+                parts.into_iter().for_each(|id| self.selection.toggle(id));
+            }
+        }
+        self.settle();
+    }
+
+    /// Makes the selected groups plain solids.
+    fn merge_selected(&mut self) {
+        self.settle();
+        let ids = self.selected_groups();
+        self.change(|d| ids.into_iter().for_each(|id| d.bake(id)));
+        self.settle();
+    }
+
+    /// Mirrors the selected bodies about their common middle, or adds a mirrored copy
+    /// against their right, back or top side and selects that.
+    fn mirror_selected(&mut self, axis: usize) {
+        self.settle();
+        let (ids, copy) = (self.selection.ids().to_vec(), self.mirror_copy);
+        let mirrored = self.change(|d| {
+            let around = bounds_of(d, &ids);
+            let middle = around.center();
+            let plane = if copy { around.max } else { middle };
+            let at = [plane.x, plane.y, plane.z][axis];
+            let mut mirrored = Vec::new();
+            for id in ids {
+                let id = if copy { d.duplicate(id) } else { Some(id) };
+                if let Some(body) = id.and_then(|id| d.body_mut(id)) {
+                    body.mirror(axis, at);
+                    mirrored.push(body.id);
+                }
+            }
+            mirrored
+        });
+        self.settle();
+        if let Some(ids) = mirrored {
+            self.selection.set(None);
+            ids.into_iter().for_each(|id| self.selection.toggle(id));
+        }
     }
 
     /// Makes a change to every selected body, as one undo step.
@@ -238,15 +413,15 @@ impl DesignTab {
     }
 }
 
+/// The box around all of these bodies.
+fn bounds_of(design: &Design, ids: &[BodyId]) -> Bounds {
+    let bodies = ids.iter().filter_map(|id| design.body(*id));
+    Bounds::of(bodies.map(Body::bounds).flat_map(|b| [b.min, b.max]))
+}
+
 /// Copies bodies, moved right together until they clear the originals.
 fn copy_beside(design: &mut Design, ids: &[BodyId]) -> Vec<BodyId> {
-    let mut around = Bounds::empty();
-    for body in ids.iter().filter_map(|id| design.body(*id)) {
-        let b = body.bounds();
-        around.include(b.min);
-        around.include(b.max);
-    }
-    let step = around.size().x + COPY_GAP;
+    let step = bounds_of(design, ids).size().x + COPY_GAP;
     let copy = |id: &BodyId| {
         let new = design.duplicate(*id)?;
         design.body_mut(new)?.position.x += step;
@@ -314,6 +489,74 @@ mod tests {
         assert_eq!(tab.doc.design().bodies.len(), 1);
         assert!(tab.doc.design().bodies[0].locked);
         assert_eq!(tab.selection.ids().len(), 1);
+    }
+
+    /// Waits for the group being worked out.
+    fn finish_group(tab: &mut DesignTab) -> Option<String> {
+        let start = std::time::Instant::now();
+        while tab.grouping.is_some() {
+            if let Some(why) = tab.take_group() {
+                return Some(why);
+            }
+            assert!(start.elapsed().as_secs() < 20, "still working");
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        None
+    }
+
+    #[test]
+    fn test_group_and_ungroup_are_one_undo_step_each() {
+        let mut tab = with_shapes(2);
+        tab.change(|d| d.bodies[1].hole = true);
+        select_all(&mut tab);
+        let parts = tab.selection.ids().to_vec();
+        tab.group_selected(GroupOp::Join);
+        assert_eq!(finish_group(&mut tab), None);
+        assert_eq!(tab.doc.design().bodies.len(), 1);
+        assert_eq!(tab.selection.ids(), [tab.doc.design().bodies[0].id]);
+        tab.ungroup_selected();
+        assert_eq!(tab.selection.ids(), parts);
+        tab.undo();
+        assert_eq!(tab.doc.design().bodies.len(), 1);
+        tab.undo();
+        assert_eq!(tab.doc.design().bodies.len(), 2);
+    }
+
+    #[test]
+    fn test_a_group_is_dropped_when_the_design_changed_or_nothing_is_left() {
+        let mut tab = with_shapes(2);
+        select_all(&mut tab);
+        tab.group_selected(GroupOp::Join);
+        tab.change(|d| d.bodies[0].position.x = 3.0);
+        assert!(finish_group(&mut tab).is_some());
+        assert_eq!(tab.doc.design().bodies.len(), 2);
+        tab.change(|d| d.bodies[0].position.x = 300.0);
+        tab.group_selected(GroupOp::Intersect);
+        assert!(finish_group(&mut tab).is_some());
+        assert_eq!(tab.doc.design().bodies.len(), 2);
+        // Locked bodies are left alone.
+        tab.change(|d| d.bodies[0].locked = true);
+        tab.group_selected(GroupOp::Join);
+        assert!(tab.grouping.is_none());
+    }
+
+    #[test]
+    fn test_mirroring_stays_in_place_or_adds_a_copy_against_the_original() {
+        let mut tab = with_shapes(2);
+        tab.change(|d| d.bodies[1].position.x = 30.0);
+        select_all(&mut tab);
+        tab.mirror_selected(0);
+        let xs = |tab: &DesignTab| -> Vec<f32> {
+            let bodies = tab.doc.design().bodies.iter();
+            bodies.map(|b| b.position.x.round()).collect()
+        };
+        assert_eq!(xs(&tab), [30.0, 0.0]);
+        tab.mirror_copy = true;
+        tab.mirror_selected(0);
+        assert_eq!(xs(&tab), [30.0, 0.0, 50.0, 80.0]);
+        assert_eq!(tab.selection.ids().len(), 2);
+        tab.undo();
+        assert_eq!(xs(&tab), [30.0, 0.0]);
     }
 
     #[test]

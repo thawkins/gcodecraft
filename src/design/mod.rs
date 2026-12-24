@@ -1,4 +1,4 @@
-//! The Design tab's document: plates, bodies and groups, with the rules that keep them
+//! The Design tab's document: plates and bodies, with the rules that keep them
 //! consistent. Only `view`, `tools` and `shape_icon` know about windows and drawing.
 //!
 //! A `DesignDoc` can only be changed through `DesignDoc::edit`, which tidies the numbers,
@@ -11,6 +11,7 @@
 
 pub mod body;
 pub mod fixture;
+pub mod group;
 pub mod kernel;
 pub mod outline;
 pub mod primitive;
@@ -19,12 +20,12 @@ pub mod shape_icon;
 pub mod tools;
 pub mod view;
 
-use body::Body;
-use std::collections::{HashMap, HashSet};
+use body::{Body, BodyKind};
+use std::collections::HashSet;
 use std::fmt;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-/// The most bodies a design may hold.
+/// The most bodies a design may hold, counting those in groups.
 pub const MAX_BODIES: usize = 2000;
 /// The most groups a body may sit inside, one within another.
 pub const MAX_GROUP_DEPTH: usize = 32;
@@ -48,22 +49,12 @@ macro_rules! id_type {
 
 id_type!(PlateId, "p", "Names one design plate.");
 id_type!(BodyId, "b", "Names one body.");
-id_type!(GroupId, "g", "Names one group.");
 
 /// A design plate: bodies belong to the plate they stand on.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Plate {
     pub id: PlateId,
     pub name: String,
-}
-
-/// A set of bodies and other groups. Members name their group, so nothing can be in two.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Group {
-    pub id: GroupId,
-    pub name: String,
-    /// The group this one is inside, if any.
-    pub parent: Option<GroupId>,
 }
 
 /// Why a design was refused.
@@ -73,14 +64,12 @@ pub enum DesignError {
     DuplicateId(String),
     /// `item` names `missing`, which is not in the design.
     Missing { item: String, missing: String },
-    /// This group is inside itself, directly or through other groups.
-    GroupCycle(GroupId),
     /// More than `MAX_BODIES` bodies.
     TooManyBodies(usize),
     /// This group is more than `MAX_GROUP_DEPTH` groups deep.
-    GroupsTooDeep(GroupId),
-    /// A body came out with more than `MAX_TRIANGLES` triangles.
-    TooManyTriangles { body: BodyId, count: usize },
+    GroupsTooDeep(BodyId),
+    /// A shape came out with this many triangles, more than `MAX_TRIANGLES`.
+    TooManyTriangles(usize),
 }
 
 impl fmt::Display for DesignError {
@@ -90,7 +79,6 @@ impl fmt::Display for DesignError {
             Self::Missing { item, missing } => {
                 write!(f, "{item} refers to {missing}, which is not in the design.")
             }
-            Self::GroupCycle(id) => write!(f, "Group {id} is inside itself."),
             Self::TooManyBodies(n) => write!(
                 f,
                 "The design would have {n} bodies; the most allowed is {MAX_BODIES}."
@@ -99,9 +87,9 @@ impl fmt::Display for DesignError {
                 f,
                 "Group {id} is nested too deeply; the most allowed is {MAX_GROUP_DEPTH} groups."
             ),
-            Self::TooManyTriangles { body, count } => write!(
+            Self::TooManyTriangles(count) => write!(
                 f,
-                "Body {body} has {count} triangles; the most allowed is {MAX_TRIANGLES}."
+                "The shape has {count} triangles; the most allowed is {MAX_TRIANGLES}."
             ),
         }
     }
@@ -110,9 +98,9 @@ impl fmt::Display for DesignError {
 impl std::error::Error for DesignError {}
 
 /// Checks a finished body's triangle count against `MAX_TRIANGLES`.
-pub fn check_triangles(body: BodyId, count: usize) -> Result<(), DesignError> {
+pub fn check_triangles(count: usize) -> Result<(), DesignError> {
     if count > MAX_TRIANGLES {
-        return Err(DesignError::TooManyTriangles { body, count });
+        return Err(DesignError::TooManyTriangles(count));
     }
     Ok(())
 }
@@ -123,8 +111,8 @@ pub struct Design {
     pub name: String,
     pub active_plate: PlateId,
     pub plates: Vec<Plate>,
+    /// Those in a group are held by the group.
     pub bodies: Vec<Body>,
-    pub groups: Vec<Group>,
     /// The number for the next id. It only goes up, so a deleted item's id never comes
     /// back as something else.
     next_id: u32,
@@ -142,7 +130,6 @@ impl Default for Design {
                 name: "Plate 1".into(),
             }],
             bodies: Vec::new(),
-            groups: Vec::new(),
             next_id: 2,
         }
     }
@@ -167,78 +154,39 @@ impl Design {
     /// such body.
     pub fn duplicate(&mut self, id: BodyId) -> Option<BodyId> {
         let mut copy = self.body(id)?.clone();
-        copy.id = BodyId(self.take_id());
+        copy.each_mut(&mut |b| b.id = BodyId(self.take_id()));
         let id = copy.id;
         self.bodies.push(copy);
         Some(id)
     }
 
-    /// Adds an empty group inside `parent` (or at the top) and returns its id.
-    pub fn add_group(&mut self, name: impl Into<String>, parent: Option<GroupId>) -> GroupId {
-        let id = GroupId(self.take_id());
-        self.groups.push(Group {
-            id,
-            name: name.into(),
-            parent,
-        });
-        id
-    }
-
-    /// The body with this id.
+    /// The body with this id, unless it is in a group.
     pub fn body(&self, id: BodyId) -> Option<&Body> {
         self.bodies.iter().find(|b| b.id == id)
     }
 
-    /// The body with this id, to change.
+    /// The body with this id, to change, unless it is in a group.
     pub fn body_mut(&mut self, id: BodyId) -> Option<&mut Body> {
         self.bodies.iter_mut().find(|b| b.id == id)
     }
 
-    /// Checks that ids are unique, that everything named exists, that no group is inside
-    /// itself, and that the size limits are kept. Gives the first problem found.
+    /// Checks that ids are unique, that everything named exists, and that the size limits
+    /// are kept. Gives the first problem found.
     pub fn validate(&self) -> Result<(), DesignError> {
-        if self.bodies.len() > MAX_BODIES {
-            return Err(DesignError::TooManyBodies(self.bodies.len()));
+        let mut bodies = Vec::new();
+        for body in &self.bodies {
+            body.each(1, &mut |b, depth| bodies.push((b, depth)));
+        }
+        if bodies.len() > MAX_BODIES {
+            return Err(DesignError::TooManyBodies(bodies.len()));
         }
         let plates = unique(self.plates.iter().map(|p| p.id))?;
-        unique(self.bodies.iter().map(|b| b.id))?;
-        let groups = unique(self.groups.iter().map(|g| g.id))?;
+        unique(bodies.iter().map(|(b, _)| b.id))?;
         require(&plates, self.active_plate, || "The design".into())?;
-        for b in &self.bodies {
-            let item = || format!("Body {}", b.id);
-            require(&plates, b.plate, item)?;
-            if let Some(g) = b.group {
-                require(&groups, g, item)?;
-            }
-        }
-        for g in &self.groups {
-            if let Some(parent) = g.parent {
-                require(&groups, parent, || format!("Group {}", g.id))?;
-            }
-        }
-        self.check_nesting()
-    }
-
-    /// Checks that following each group's parents ends, and within the depth limit.
-    fn check_nesting(&self) -> Result<(), DesignError> {
-        let parents: HashMap<GroupId, Option<GroupId>> =
-            self.groups.iter().map(|g| (g.id, g.parent)).collect();
-        for g in &self.groups {
-            let mut depth = 1;
-            let mut at = g.parent;
-            while let Some(parent) = at {
-                depth += 1;
-                // A loop that `g` only leads into is reported for a group on the loop.
-                if parent == g.id {
-                    return Err(DesignError::GroupCycle(g.id));
-                }
-                if depth > self.groups.len() {
-                    break;
-                }
-                at = parents.get(&parent).copied().flatten();
-            }
-            if at.is_none() && depth > MAX_GROUP_DEPTH {
-                return Err(DesignError::GroupsTooDeep(g.id));
+        for (b, depth) in bodies {
+            require(&plates, b.plate, || format!("Body {}", b.id))?;
+            if depth > MAX_GROUP_DEPTH && matches!(b.kind, BodyKind::Group(_)) {
+                return Err(DesignError::GroupsTooDeep(b.id));
             }
         }
         Ok(())
@@ -370,43 +318,38 @@ mod tests {
         }
     }
 
-    /// A document with a body in a group that is inside another group.
-    fn nested() -> (DesignDoc, BodyId, GroupId, GroupId) {
+    fn one_body() -> (DesignDoc, BodyId) {
         let mut doc = DesignDoc::default();
-        let (body, outer, inner) = doc
-            .edit(|d| {
-                let body = d.add_primitive(cube());
-                let outer = d.add_group("Outer", None);
-                let inner = d.add_group("Inner", Some(outer));
-                d.body_mut(body).expect("just added").group = Some(inner);
-                (body, outer, inner)
-            })
-            .expect("a valid design");
-        (doc, body, outer, inner)
+        let body = doc.edit(|d| d.add_primitive(cube())).expect("valid");
+        (doc, body)
+    }
+
+    /// Puts these bodies in a group.
+    fn grouped(d: &mut Design, ids: &[BodyId]) -> BodyId {
+        let bodies: Vec<Body> = ids.iter().filter_map(|id| d.body(*id)).cloned().collect();
+        let made = group::combine(group::GroupOp::Join, &bodies).expect("a shape");
+        d.group(ids, made).expect("a group")
     }
 
     #[test]
     fn test_valid_documents_are_accepted() {
         assert_eq!(Design::default().validate(), Ok(()));
-        let (doc, body, ..) = nested();
-        assert_eq!(doc.design().validate(), Ok(()));
-        assert_eq!(doc.design().body(body).map(|b| b.id), Some(body));
+        let (mut doc, body) = one_body();
+        let outer = doc.edit(|d| grouped(d, &[body])).expect("valid");
+        assert!(doc.design().body(outer).is_some() && doc.design().body(body).is_none());
     }
 
     #[test]
     fn test_duplicate_ids_are_rejected() {
-        let (doc, body, outer, _) = nested();
+        let (doc, body) = one_body();
         let mut d = doc.design().clone();
-        d.bodies.push(d.bodies[0].clone());
+        let copy = d.bodies[0].clone();
+        // Also when one of the two is in a group.
+        grouped(&mut d, &[body]);
+        d.bodies.push(copy);
         assert_eq!(
             d.validate(),
             Err(DesignError::DuplicateId(body.to_string()))
-        );
-        let mut d = doc.design().clone();
-        d.groups.push(d.groups[0].clone());
-        assert_eq!(
-            d.validate(),
-            Err(DesignError::DuplicateId(outer.to_string()))
         );
         let mut d = doc.design().clone();
         d.plates.push(d.plates[0].clone());
@@ -414,41 +357,31 @@ mod tests {
     }
 
     #[test]
+    fn test_a_copied_group_gets_new_ids_all_through() {
+        let (mut doc, body) = one_body();
+        let copy = doc.edit(|d| {
+            let id = grouped(d, &[body]);
+            d.duplicate(id)
+        });
+        assert!(copy.is_ok_and(|id| id.is_some()));
+        assert_eq!(doc.design().bodies.len(), 2);
+    }
+
+    #[test]
     fn test_references_to_missing_items_are_rejected() {
-        let (doc, body, outer, inner) = nested();
+        let (doc, body) = one_body();
         let missing = |d: &Design| match d.validate() {
             Err(DesignError::Missing { item, missing }) => (item, missing),
             other => panic!("expected a missing item, got {other:?}"),
         };
-        // The inner group is gone: its body points at nothing.
-        let mut d = doc.design().clone();
-        d.groups.retain(|g| g.id != inner);
-        assert_eq!(missing(&d), (format!("Body {body}"), inner.to_string()));
-        // The outer group is gone: the inner one points at nothing.
-        let mut d = doc.design().clone();
-        d.groups.retain(|g| g.id != outer);
-        assert_eq!(missing(&d), (format!("Group {inner}"), outer.to_string()));
         let mut d = doc.design().clone();
         d.bodies[0].plate = PlateId(99);
+        grouped(&mut d, &[body]);
+        d.bodies[0].plate = PlateId(1);
         assert_eq!(missing(&d), (format!("Body {body}"), "p99".into()));
         let mut d = doc.design().clone();
         d.active_plate = PlateId(99);
         assert_eq!(missing(&d), ("The design".into(), "p99".into()));
-    }
-
-    #[test]
-    fn test_group_cycles_are_rejected() {
-        let (doc, _, outer, inner) = nested();
-        let mut d = doc.design().clone();
-        d.groups[0].parent = Some(inner);
-        assert_eq!(d.validate(), Err(DesignError::GroupCycle(outer)));
-        d.groups[0].parent = Some(outer);
-        assert_eq!(d.validate(), Err(DesignError::GroupCycle(outer)));
-        // A group that leads into a loop, listed before it, does not hang the check.
-        let lead = d.add_group("Lead", Some(outer));
-        d.groups.rotate_right(1);
-        assert_eq!(d.groups[0].id, lead);
-        assert_eq!(d.validate(), Err(DesignError::GroupCycle(outer)));
     }
 
     #[test]
@@ -470,27 +403,27 @@ mod tests {
         assert_eq!(doc.design().bodies.len(), MAX_BODIES);
         assert_eq!(doc.revision(), before);
 
-        let mut d = Design::default();
-        let mut last = None;
+        let (doc, mut last) = one_body();
+        let mut d = doc.design().clone();
         for _ in 0..MAX_GROUP_DEPTH {
-            last = Some(d.add_group("Group", last));
+            last = grouped(&mut d, &[last]);
         }
         assert_eq!(d.validate(), Ok(()));
-        let deepest = d.add_group("Group", last);
-        assert_eq!(d.validate(), Err(DesignError::GroupsTooDeep(deepest)));
+        let innermost = BodyId(3);
+        grouped(&mut d, &[last]);
+        assert_eq!(d.validate(), Err(DesignError::GroupsTooDeep(innermost)));
 
-        let body = BodyId(7);
-        assert_eq!(check_triangles(body, MAX_TRIANGLES), Ok(()));
+        assert_eq!(check_triangles(MAX_TRIANGLES), Ok(()));
         let count = MAX_TRIANGLES + 1;
         assert_eq!(
-            check_triangles(body, count),
-            Err(DesignError::TooManyTriangles { body, count })
+            check_triangles(count),
+            Err(DesignError::TooManyTriangles(count))
         );
     }
 
     #[test]
     fn test_edits_clamp_numbers_and_give_a_new_revision() {
-        let (mut doc, body, ..) = nested();
+        let (mut doc, body) = one_body();
         let before = doc.clone();
         doc.edit(|d| {
             let b = d.body_mut(body).expect("the body");
@@ -510,7 +443,7 @@ mod tests {
 
     #[test]
     fn test_a_deleted_bodys_id_is_not_used_again() {
-        let (mut doc, body, ..) = nested();
+        let (mut doc, body) = one_body();
         let new = doc
             .edit(|d| {
                 d.bodies.clear();
@@ -522,7 +455,7 @@ mod tests {
 
     #[test]
     fn test_selection() {
-        let (mut doc, a, ..) = nested();
+        let (mut doc, a) = one_body();
         let b = doc.edit(|d| d.add_primitive(cube())).expect("valid");
         let mut s = Selection::default();
         s.toggle(a);

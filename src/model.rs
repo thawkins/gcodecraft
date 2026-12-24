@@ -585,6 +585,30 @@ pub fn rotation_turned_about(rotation: Vec3, axis: usize, degrees: f32) -> Vec3 
     angles_of(&mat_mul(&turn, &rotation_matrix(rotation)))
 }
 
+/// The angles of a turn by `inner` followed by a turn by `outer`.
+pub fn rotation_inside(outer: Vec3, inner: Vec3) -> Vec3 {
+    tidy(angles_of(&mat_mul(
+        &rotation_matrix(outer),
+        &rotation_matrix(inner),
+    )))
+}
+
+/// The angles that show a turned shape's mirror image across world axis `axis`, when the
+/// shape itself was mirrored along its `own` axis (0 = X, 1 = Y, 2 = Z).
+pub fn rotation_mirrored(rotation: Vec3, axis: usize, own: usize) -> Vec3 {
+    let mut m = rotation_matrix(rotation);
+    m[axis].iter_mut().for_each(|v| *v = -*v);
+    m.iter_mut().for_each(|row| row[own] = -row[own]);
+    tidy(angles_of(&m))
+}
+
+/// Takes out the last digits that working with a matrix leaves, so that 90 stays 90.
+fn tidy(angles: Vec3) -> Vec3 {
+    // Adding zero turns -0 into 0.
+    let round = |a: f32| (a * 1000.0).round() / 1000.0 + 0.0;
+    Vec3::new(round(angles.x), round(angles.y), round(angles.z))
+}
+
 type Mat3 = [[f64; 3]; 3];
 
 /// A turn of `rad` about world axis 0 (X), 1 (Y) or 2 (Z).
