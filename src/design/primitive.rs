@@ -250,6 +250,67 @@ impl Primitive {
 }
 
 impl Primitive {
+    /// The shape made as close to this size as it can be. A shape as wide as it is deep
+    /// stays so: it follows whichever of the two changed more, and a ball follows the
+    /// largest change of all.
+    pub fn with_size(self, size: Vec3) -> Self {
+        let now = self.size();
+        let by = Vec3::new(size.x / now.x, size.y / now.y, size.z / now.z);
+        let larger = |a: f32, b: f32| {
+            if (b - 1.0).abs() > (a - 1.0).abs() {
+                b
+            } else {
+                a
+            }
+        };
+        let across = larger(by.x, by.y);
+        match self {
+            Self::Box { .. } => Self::Box {
+                x: size.x,
+                y: size.y,
+                z: size.z,
+            },
+            Self::Wedge { .. } => Self::Wedge {
+                x: size.x,
+                y: size.y,
+                z: size.z,
+            },
+            Self::Cylinder { radius, sides, .. } => Self::Cylinder {
+                radius: radius * across,
+                height: size.z,
+                sides,
+            },
+            Self::Cone { bottom, top, .. } => Self::Cone {
+                bottom: bottom * across,
+                top: top * across,
+                height: size.z,
+            },
+            Self::Sphere { radius } => Self::Sphere {
+                radius: radius * larger(across, by.z),
+            },
+            Self::Tube { outer, inner, .. } => Self::Tube {
+                outer: outer * across,
+                inner: inner * across,
+                height: size.z,
+            },
+            Self::Torus { outer, tube } => Self::Torus {
+                outer: outer * across,
+                tube: tube * by.z,
+            },
+            Self::Prism { radius, sides, .. } => Self::Prism {
+                radius: radius * across,
+                sides,
+                height: size.z,
+            },
+            Self::Pyramid { radius, sides, .. } => Self::Pyramid {
+                radius: radius * across,
+                sides,
+                height: size.z,
+            },
+        }
+        .clamped()
+    }
+
     /// The shape's closed surface, with the middle of its height at the origin.
     pub fn mesh(self) -> Mesh {
         // From the middle of the underside, out and up, to the middle of the top.
@@ -376,6 +437,19 @@ fn wedge(x: f32, y: f32, z: f32) -> Mesh {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_every_shape_can_be_doubled_and_made_taller() {
+        for shape in Primitive::DEFAULTS {
+            let size = shape.size();
+            let doubled = shape.with_size(size * 2.0).size();
+            assert!((doubled - size * 2.0).length() < 1e-3, "{shape:?}");
+            assert_eq!(shape.with_size(size), shape);
+            let taller = Vec3::new(size.x, size.y, size.z * 1.5);
+            let taller = shape.with_size(taller).size();
+            assert!((taller.z - size.z * 1.5).abs() < 1e-3, "{shape:?}");
+        }
+    }
 
     #[test]
     fn test_there_is_one_default_of_each_shape_in_range() {
