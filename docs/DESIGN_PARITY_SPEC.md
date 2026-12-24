@@ -103,8 +103,8 @@ because main covers them; the plan lists each one with its place in main.
 | FR-18.4 | With several shapes selected, position acts on their common box, a typed turn goes about its middle, and a value that differs shows `---`. A change applies to all of them in one undo step, and to the shapes it was typed for. | P7, done |
 | FR-18.6 | Standard gear modules, chains and belts are offered as lists. Other values can be typed. | P3, done |
 | FR-18.7 | X and Y can be locked to each other while a size is typed. | P7, done |
-| FR-19.5 | Cut, Copy and Paste. Paste puts the copies' middle on the point that was right-clicked, or 10 mm to the right and back when the keyboard is used. | P9 |
-| FR-19.6 | Turn by 45 and 90 (each way) and 180 degrees from the right-click menu, about the upright line through the selection's middle. Two turns of 45 degrees do the same as one of 90. | P9 |
+| FR-19.5 | Cut, Copy and Paste. Paste puts the copies' middle on the point that was right-clicked, or 10 mm to the right and back when the keyboard is used. | P9, done |
+| FR-19.6 | Turn by 45 and 90 (each way) and 180 degrees from the right-click menu, about the upright line through the selection's middle. Two turns of 45 degrees do the same as one of 90. | P9, done |
 | FR-19.8 | Outline to sketch, and To rectangle. | P10 |
 | FR-20.3 | Zoom in, zoom out and fit to shapes. | P11 |
 | FR-20.4 | The view shows the pointer's X and Y on the workplane. | P11 |
@@ -216,7 +216,7 @@ Rules at handoff:
 | Mirror, Align | Mirror X, Y, Z; Align sides and middles with the first shape | Main |
 | Image Mask | Intersect | Main |
 | Duplicate, Delete, Array | The same; an array stays adjustable | Main |
-| Cut, Copy, Paste, Rotate | The same | P9 |
+| Cut, Copy, Paste, Rotate | The same | P9, done |
 | Convert to Path, Convert to Rectangle | Outline to sketch, To rectangle | P10 |
 | Divide, Join | Sketch lines are separate pieces, and join where their ends meet | Main |
 | Shade | Hatch | P13 |
@@ -226,9 +226,9 @@ Rules at handoff:
 | Action | gcodekit6 | Design tab |
 |---|---|---|
 | Duplicate, delete, ungroup | Ctrl+D, Del, Ctrl+Shift+G | Same, in main |
-| Cut, copy, paste | Ctrl+X, C, V | Same, P9 |
-| Group | Ctrl+G | Ctrl+G makes a bundle, P9; G joins shapes, in main |
-| Align left, right, back, front, middle X, middle Y | Alt+L, R, T, O, C, V | Same, P9 |
+| Cut, copy, paste | Ctrl+X, C, V | Same, P9, done |
+| Group | Ctrl+G | Ctrl+G makes a bundle, P9, done; G joins shapes, in main |
+| Align left, right, back, front, middle X, middle Y | Alt+L, R, T, O, C, V | Same, P9, done |
 | Zoom | + and - | Same, P11 |
 | Fit | F | No key at first: F picks the Face tool |
 

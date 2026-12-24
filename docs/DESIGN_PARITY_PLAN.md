@@ -26,7 +26,7 @@ P3 to P16 were compared with the code at `c18a11d` (main `0c2ebef` merged). What
 | P6 Drawing tools | Done |
 | P7 Properties | Done |
 | P8 Combine, bundle, align, Objects card | **Dropped**; its keys move to P9 |
-| P9 Clipboard, turns and keys | Smaller: arrays dropped |
+| P9 Clipboard, turns and keys | Done |
 | P10 Outline to sketch | Smaller: divide and join dropped |
 | P11 View | Smaller: gallery and grid settings dropped |
 | P12 Image reliefs | Smaller: mask dropped |
@@ -371,14 +371,14 @@ Main has all of it. The keys for aligning are in P9.
 
 **Interfaces:**
 - Produces:
-  - `pub struct Clipboard { bodies: Vec<Body>, bundles: Vec<Bundle> }`, `Design::copy(&self, ids: &[BodyId]) -> Clipboard`, `Design::paste(&mut self, from: &Clipboard, middle: Option<Vec2>) -> Vec<BodyId>` (new ids; without a place, 10 mm to the right and back)
+  - `pub struct Clipboard`, a design with only the copied shapes, `Design::copy(&self, ids: &[BodyId]) -> Clipboard`, `Design::paste(&mut self, from: &Clipboard, middle: Option<Vec2>) -> Vec<BodyId>` (new ids; without a place, 10 mm to the right and back)
   - `Design::turn_together(&mut self, ids: &[BodyId], degrees: f32)`, about the upright line through their common middle
   - commands Cut (Ctrl+X), Copy (Ctrl+C), Paste (Ctrl+V), Turn 45 left, 45 right, 90 left, 90 right, 180, and the six Align commands with Alt+L, R, T (back), O (front), C (middle X), V (middle Y); Bundle gets Ctrl+G
   - Cut, Copy, Paste and the turns in the right-click menu; Paste there uses the clicked place
 
 egui reports Ctrl+C, X and V as `Event::Copy`, `Cut` and `Paste`, not as keys, so `Shortcut::pressed` must read those too. The clipboard belongs to the program, not the system. It works between design plates.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 | Test | Asserts |
 |---|---|
@@ -390,10 +390,10 @@ egui reports Ctrl+C, X and V as `Event::Copy`, `Cut` and `Paste`, not as keys, s
 | `test_turn_about_the_common_middle` | two boxes by 90: the middle stays, places swap axes |
 | `test_no_two_commands_have_the_same_keys` | over all commands |
 
-- [ ] **Step 2:** Run `cargo nextest run -E 'test(design)'`. Expected: fails to compile.
-- [ ] **Step 3:** Implement.
-- [ ] **Step 4:** Run again. Expected: PASS.
-- [ ] **Step 5:** Commit: `feat: add cut, copy, paste, quick turns and align keys to the Design tab`.
+- [x] **Step 2:** Run `cargo nextest run -E 'test(design)'`. Expected: fails to compile.
+- [x] **Step 3:** Implement.
+- [x] **Step 4:** Run again. Expected: PASS.
+- [x] **Step 5:** Commit: `feat: add cut, copy, paste, quick turns and align keys to the Design tab`.
 
 ---
 
