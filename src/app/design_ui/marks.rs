@@ -49,9 +49,17 @@ impl Entry {
 }
 
 impl GcodeCraftApp {
-    /// What the right-click menu can do with shapes: the clipboard, then the turns.
+    /// What the right-click menu can do with shapes: the clipboard, what they can become,
+    /// then the turns.
     pub(super) fn menu_entries(&self) -> Vec<Entry> {
-        let commands = [Command::Cut, Command::Copy, Command::Paste].into_iter();
+        let commands = [
+            Command::Cut,
+            Command::Copy,
+            Command::Paste,
+            Command::OutlineToSketch,
+            Command::ToRectangle,
+        ]
+        .into_iter();
         let entry = |command: Command| Entry {
             keys: self
                 .keys_of(&command)
@@ -505,5 +513,16 @@ mod tests {
         whole.frame(Vec::new());
         right_click(&mut whole, at);
         assert_eq!(whole.app.design.selection.ids().len(), 2);
+    }
+
+    #[test]
+    fn test_the_menu_makes_a_sketch_of_the_outline() {
+        let mut whole = Whole::new(three_boxes());
+        let third = whole.in_view(2);
+        right_click(&mut whole, third);
+        choose(&mut whole, "Outline to sketch");
+        let design = whole.app.design.doc.design();
+        assert_eq!((design.sketches.len(), design.bodies.len()), (1, 3));
+        assert_eq!(design.sketches[0].curves.len(), 4);
     }
 }

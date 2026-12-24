@@ -3,12 +3,16 @@
 
 use super::body::{Body, BodyKind};
 use super::exact;
+use super::flat;
 use super::group::{factors, scaled, Surface};
+use super::parts::Part;
+use super::pieces::check_lines;
 use super::primitive::{within, MAX_SIZE_MM, MIN_SIZE_MM};
+use super::scene::{Evaluated, Scene};
 use super::sketch::{Form, Sketch, Vec2};
 use super::workplane::{BasePlane, Workplane};
 use super::{check_triangles, BodyId, Design, SketchId};
-use crate::geometry::Vec3;
+use crate::geometry::{Bounds, Vec3};
 use crate::model::{rotation_inside, rotation_mirrored, rotation_undone, Mesh};
 
 /// The line that a revolved outline turns about.
@@ -277,6 +281,14 @@ fn put_back(sheet: &Workplane, sketch: &Sketch) -> Workplane {
     }
 }
 
+/// The box around these shapes.
+fn around(shapes: &[(&Body, &Evaluated)]) -> Bounds {
+    let corners = shapes
+        .iter()
+        .flat_map(|(_, s)| [s.bounds.min, s.bounds.max]);
+    Bounds::of(corners)
+}
+
 impl Design {
     fn sketch(&self, id: SketchId) -> Result<&Sketch, String> {
         let found = self.sketches.iter().find(|s| s.id == id);
@@ -419,6 +431,63 @@ impl Design {
         Ok(ids)
     }
 
+    /// Adds a sketch on the plate with the outline of these bodies seen from above, where
+    /// they stand. The bodies stay. Gives the sketch's id, or the reason why it can't be.
+    pub fn outline_to_sketch(&mut self, ids: &[BodyId], scene: &Scene) -> Result<SketchId, String> {
+        let shapes = self.finished(ids, scene)?;
+        let meshes = shapes.iter().map(|(_, shape)| &shape.mesh);
+        let pieces = flat::pieces(&flat::from_above(meshes)?.0);
+        check_lines(pieces.len())?;
+        // The outline has its corner at zero.
+        let corner = around(&shapes).min;
+        let mut sketch = self.blank_sketch();
+        sketch.plane = BasePlane::Plate.into();
+        sketch.add_in_place(&pieces);
+        for point in &mut sketch.points {
+            *point = *point + Vec2::new(corner.x.into(), corner.y.into());
+        }
+        let id = sketch.id;
+        self.put_sketch(sketch);
+        Ok(id)
+    }
+
+    /// Puts one flat rectangle, as large as the box around these bodies, in their place. It
+    /// has the first one's colour, and is a hole when all of them are. Gives its id, or the
+    /// reason why it can't be.
+    pub fn replace_by_rectangle(
+        &mut self,
+        ids: &[BodyId],
+        scene: &Scene,
+    ) -> Result<BodyId, String> {
+        let shapes = self.finished(ids, scene)?;
+        let around = around(&shapes);
+        let part = Part::rectangle(around.size())?;
+        let colour = shapes.first().map(|(body, _)| body.colour);
+        let hole = shapes.iter().all(|(body, _)| body.hole);
+        self.bodies.retain(|b| !ids.contains(&b.id));
+        let label = part.values().sort().label.into();
+        let id = self.add_body(label, BodyKind::Part(part), around.center());
+        if let (Some(body), Some(colour)) = (self.body_mut(id), colour) {
+            (body.colour, body.hole) = (colour, hole);
+        }
+        Ok(id)
+    }
+
+    /// These bodies with their finished shapes, or the reason why one has none.
+    fn finished<'a>(
+        &'a self,
+        ids: &[BodyId],
+        scene: &'a Scene,
+    ) -> Result<Vec<(&'a Body, &'a Evaluated)>, String> {
+        let shape = |body: &'a Body| match (scene.error(body.id), scene.body(body.id)) {
+            (None, Some(shape)) => Ok((body, shape)),
+            (Some(why), _) => Err(format!("\"{}\" can't be used: {why}", body.title())),
+            (None, None) => Err(format!("\"{}\" has no finished shape.", body.title())),
+        };
+        let bodies = ids.iter().filter_map(|id| self.body(*id));
+        bodies.map(shape).collect()
+    }
+
     /// Makes the body that a sketch belongs to anew from it. While that can't be done, as
     /// with an open outline, the body stays as it was and the reason is given.
     pub fn follow_sketch(&mut self, id: SketchId) -> Result<(), String> {
@@ -459,7 +528,10 @@ impl Design {
 #[cfg(test)]
 mod tests {
     use super::super::feature::Feature;
-    use super::super::kernel::Kernel;
+    use super::super::kernel::{Kernel, RustManifold};
+    use super::super::parts::{Values, SORTS};
+    use super::super::primitive::Primitive;
+    use super::super::sketch::MAX_PARTS;
     use super::super::{file, DesignDoc};
     use super::*;
     use std::f64::consts::PI;
@@ -778,5 +850,163 @@ mod tests {
             assert!(far < 1e-2, "{far}");
         }
         assert!(DesignDoc::new(d).is_ok());
+    }
+
+    /// The design with its shapes worked out.
+    fn worked_out(design: Design) -> (DesignDoc, Scene) {
+        let (mut doc, mut scene) = (DesignDoc::default(), Scene::default());
+        doc.edit(|d| *d = design).expect("valid");
+        scene.settle(&doc);
+        (doc, scene)
+    }
+
+    fn values(id: &str) -> Values {
+        Values::new(SORTS.iter().find(|s| s.id == id).expect("a sort"))
+    }
+
+    fn round(radius: f32) -> Primitive {
+        Primitive::Cylinder {
+            radius,
+            height: 6.0,
+            sides: 64,
+        }
+    }
+
+    fn bounds_on_plate(sketch: &Sketch) -> (Vec2, Vec2) {
+        let places = (0..sketch.curves.len()).flat_map(|i| sketch.flattened(i, 1e-4));
+        let (xs, ys): (Vec<f64>, Vec<f64>) = places.map(|p| (p.x, p.y)).unzip();
+        let least = |v: &[f64]| v.iter().copied().fold(f64::INFINITY, f64::min);
+        let most = |v: &[f64]| v.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        (at(least(&xs), least(&ys)), at(most(&xs), most(&ys)))
+    }
+
+    #[test]
+    fn test_a_text_becomes_a_sketch() {
+        let mut design = Design::default();
+        let text = values("text");
+        let foot = Vec3::new(20.0, -30.0, 0.0);
+        let id = design.add_part_at(text, foot, 0.0, false).expect("a text");
+        let (doc, scene) = worked_out(design);
+        let was = scene.body(id).expect("worked out").clone();
+        let mut design = doc.design().clone();
+        let sketch = design.outline_to_sketch(&[id], &scene).expect("a sketch");
+        assert_eq!(design.bodies.len(), 1, "the text stays");
+        let made = design.extrude(sketch, was.bounds.size().z, false);
+        let made = design.body(made.expect("closed outlines")).expect("a body");
+        let solid = made.solid().expect("a solid");
+        // The arcs go round a little outside of the text's short straight sides.
+        let volume = solid.volume();
+        assert!((volume / was.volume - 1.0).abs() < 2e-3, "{volume}");
+        let text = RustManifold::from_mesh(&was.mesh).expect("solid").shadow();
+        for (one, other) in [(solid.shadow(), text.clone()), (text, solid.shadow())] {
+            let outside = one.without(&other.grown_round(0.02, 32)).area();
+            assert!(outside < 1e-6, "{outside}");
+        }
+        assert!((made.bounds().center() - was.bounds.center()).length() < 1e-2);
+    }
+
+    #[test]
+    fn test_round_parts_stay_round() {
+        let mut design = Design::default();
+        let id = design.add_primitive(round(10.0));
+        design.body_mut(id).expect("a body").position = Vec3::new(30.0, 12.0, 3.0);
+        let (doc, scene) = worked_out(design);
+        let mut design = doc.design().clone();
+        // On the plate, wherever the workplane is.
+        design.workplane = Some(lifted(BasePlane::Front, 5.0));
+        let id = design.outline_to_sketch(&[id], &scene).expect("a sketch");
+        let sketch = design.sketch(id).expect("in the design");
+        assert_eq!(sketch.plane, BasePlane::Plate.into());
+        let [curve] = sketch.curves.as_slice() else {
+            panic!("{:?}", sketch.curves);
+        };
+        let Form::Circle { middle, radius } = curve.form else {
+            panic!("{curve:?}");
+        };
+        assert!((radius - 10.0).abs() < 1e-3);
+        assert!((sketch.points[middle] - at(30.0, 12.0)).length() < 1e-3);
+    }
+
+    #[test]
+    fn test_a_turned_mesh_keeps_its_place() {
+        let mut design = Design::default();
+        let id = design.add_primitive(round(10.0));
+        let body = design.body_mut(id).expect("a body");
+        body.position = Vec3::new(-41.0, 17.0, 20.0);
+        body.rotation = Vec3::new(35.0, 20.0, 70.0);
+        body.kind = BodyKind::Mesh(Surface::centred(body.kind.mesh()).0);
+        let (doc, scene) = worked_out(design);
+        let mut design = doc.design().clone();
+        let bounds = scene.body(id).expect("worked out").bounds;
+        let id = design.outline_to_sketch(&[id], &scene).expect("a sketch");
+        let (low, high) = bounds_on_plate(design.sketch(id).expect("a sketch"));
+        let on_plate = |p: Vec3| at(p.x.into(), p.y.into());
+        assert!((low - on_plate(bounds.min)).length() < 1e-2, "{low:?}");
+        assert!((high - on_plate(bounds.max)).length() < 1e-2, "{high:?}");
+    }
+
+    #[test]
+    fn test_too_many_parts_are_refused() {
+        let mut mesh = Mesh::default();
+        for i in 0..=MAX_PARTS / 4 {
+            let place = Vec3::new((i % 100) as f32, (i / 100) as f32, 0.0) * 2.0;
+            let cube = Mesh::cube(Vec3::new(1.0, 1.0, 1.0));
+            let corners = cube.triangles.iter().map(|t| t.map(|v| v + place));
+            mesh.triangles.extend(corners);
+        }
+        let mut design = Design::default();
+        let id = design.add_primitive(round(10.0));
+        design.body_mut(id).expect("a body").kind = BodyKind::Mesh(Surface::centred(mesh).0);
+        let (doc, scene) = worked_out(design);
+        let mut design = doc.design().clone();
+        let why = design
+            .outline_to_sketch(&[id], &scene)
+            .expect_err("refused");
+        assert!(why.contains("too many for a sketch"), "{why}");
+        assert_eq!(design, *doc.design());
+    }
+
+    #[test]
+    fn test_to_rectangle() {
+        let mut design = Design::default();
+        let ids = [20.0, 40.0].map(|x| {
+            let id = design.add_primitive(round(10.0));
+            let body = design.body_mut(id).expect("a body");
+            body.position = Vec3::new(x, 5.0, 8.0);
+            body.colour = [1, 2, 3];
+            id
+        });
+        let (mut doc, scene) = worked_out(design);
+        let made = doc
+            .edit(|d| d.replace_by_rectangle(&ids, &scene))
+            .expect("valid");
+        let made = made.expect("a rectangle");
+        let [body] = doc.design().bodies.as_slice() else {
+            panic!("one body");
+        };
+        assert_eq!((body.id, body.colour, body.hole), (made, [1, 2, 3], false));
+        let BodyKind::Part(part) = &body.kind else {
+            panic!("a flat shape");
+        };
+        assert_eq!(part.values().sort().id, "flat-rectangle");
+        assert!((body.kind.size() - Vec3::new(40.0, 20.0, 6.0)).length() < 1e-3);
+        assert!((body.position - Vec3::new(30.0, 5.0, 8.0)).length() < 1e-3);
+    }
+
+    #[test]
+    fn test_a_box_too_large_for_a_rectangle_is_refused() {
+        let mut design = Design::default();
+        let ids = [-600.0, 600.0].map(|x| {
+            let id = design.add_primitive(round(10.0));
+            design.body_mut(id).expect("a body").position.x = x;
+            id
+        });
+        let (doc, scene) = worked_out(design);
+        let mut design = doc.design().clone();
+        let why = design
+            .replace_by_rectangle(&ids, &scene)
+            .expect_err("refused");
+        assert!(why.contains("1000 mm"), "{why}");
+        assert_eq!(design, *doc.design());
     }
 }

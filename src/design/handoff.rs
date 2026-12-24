@@ -24,6 +24,9 @@ pub struct Sent {
     pub lowered: usize,
 }
 
+/// Said when shapes are needed that are not finished yet.
+pub const NOT_READY: &str = "The design is still being worked out. Try again in a moment.";
+
 /// The visible solids of one plate that `wanted` picks, with their finished shapes.
 /// Gives the reason when there are none, or when one is not finished.
 pub fn solids<'a>(
@@ -33,7 +36,7 @@ pub fn solids<'a>(
     wanted: impl Fn(&Body) -> bool,
 ) -> Result<Vec<(&'a Body, &'a Evaluated)>, String> {
     if !scene.is_current(doc) {
-        return Err("The design is still being worked out. Try again in a moment.".into());
+        return Err(NOT_READY.into());
     }
     let mut solids = Vec::new();
     for body in &doc.design().bodies {

@@ -314,6 +314,20 @@ impl Part {
         Ok(if mirrored { part.mirrored() } else { part })
     }
 
+    /// A flat rectangle of this size, or the reason why it can't have it.
+    pub fn rectangle(size: Vec3) -> Result<Self, String> {
+        let mut values = Values::new(&profiles::RECTANGLE);
+        for (key, mm) in [("x", size.x), ("y", size.y), ("height", size.z)] {
+            values.set(key, mm.into());
+        }
+        let asked = values.clone();
+        values.clamp();
+        match values == asked {
+            true => Self::of(values, false),
+            false => Err("A flat rectangle can be 0.01 to 1000 mm on each side.".into()),
+        }
+    }
+
     pub fn values(&self) -> &Values {
         &self.values
     }

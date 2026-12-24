@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::design::drawing::{snapped, trim, Pen, Stroke, MAX_SIDES};
+use crate::design::handoff;
 use crate::design::pieces::Piece;
 use crate::design::primitive::MAX_SIZE_MM;
 use crate::design::sketch::{Form, Rule, Sketch, Vec2};
@@ -520,6 +521,48 @@ impl DesignTab {
         self.settle();
         self.sketching.take_pen(Pen::Pick);
         refused
+    }
+
+    /// Makes a sketch of the outline of the selected bodies, as one undo step, and opens it.
+    /// Says what went wrong, if anything did.
+    pub(super) fn outline_selected(&mut self) -> Option<String> {
+        match self.convert(Design::outline_to_sketch) {
+            Ok(id) => {
+                self.open_sketch(Some(id));
+                None
+            }
+            Err(why) => Some(why),
+        }
+    }
+
+    /// Puts one rectangle in the place of the selected bodies, as one undo step, and selects
+    /// it. Says what went wrong, if anything did.
+    pub(super) fn selected_to_rectangle(&mut self) -> Option<String> {
+        match self.convert(Design::replace_by_rectangle) {
+            Ok(id) => {
+                self.selection.set(Some(id));
+                None
+            }
+            Err(why) => Some(why),
+        }
+    }
+
+    /// Makes something of the selected bodies' finished shapes, as one undo step.
+    fn convert<T>(
+        &mut self,
+        make: impl FnOnce(&mut Design, &[BodyId], &Scene) -> Result<T, String>,
+    ) -> Result<T, String> {
+        self.settle();
+        self.scene.update(&self.doc);
+        if !self.scene.is_current(&self.doc) {
+            return Err(handoff::NOT_READY.into());
+        }
+        let ids = self.selection.ids().to_vec();
+        let scene = std::mem::take(&mut self.scene);
+        let made = self.try_change(|d| make(d, &ids, &scene));
+        self.scene = scene;
+        self.settle();
+        made.map_err(|e| e.to_string())?
     }
 
     /// Lays a picture under the open sketch, or under a new one, as one undo step.

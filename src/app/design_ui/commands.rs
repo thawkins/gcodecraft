@@ -32,6 +32,9 @@ pub(super) enum Command {
     Merge,
     MakeExact,
     Mirror(usize),
+    /// Of what is selected, seen from above.
+    OutlineToSketch,
+    ToRectangle,
     Split,
     Mold,
     /// To the left by so many degrees, or to the right when below 0.
@@ -101,6 +104,8 @@ impl Command {
             all.extend([Part::Low, Part::Middle, Part::High].map(|p| Self::Align(axis, p)));
         }
         all.extend([
+            Self::OutlineToSketch,
+            Self::ToRectangle,
             Self::Split,
             Self::Mold,
             Self::Cut,
@@ -160,6 +165,8 @@ impl Command {
             Self::Mirror(0) => "Mirror left to right",
             Self::Mirror(1) => "Mirror front to back",
             Self::Mirror(_) => "Mirror top to bottom",
+            Self::OutlineToSketch => "Outline to sketch",
+            Self::ToRectangle => "To rectangle",
             Self::Split => "Split",
             Self::Mold => "Mold",
             Self::Turn(180) => "Turn 180\u{b0}",
@@ -220,6 +227,8 @@ impl Command {
             Self::Treat(Treat::Delete) => "fill",
             Self::Group(GroupOp::Join) => "union join combine cut",
             Self::Merge => "bake",
+            Self::OutlineToSketch => "convert path shadow from above",
+            Self::ToRectangle => "convert box around",
             Self::Turn(_) => "rotate degrees",
             Self::Align(..) => "line up centre",
             Self::Cut | Self::Copy | Self::Paste => "clipboard",
@@ -427,6 +436,8 @@ impl GcodeCraftApp {
             Command::Ungroup
             | Command::Merge
             | Command::MakeExact
+            | Command::OutlineToSketch
+            | Command::ToRectangle
             | Command::Mirror(_)
             | Command::Split
             | Command::Mold
@@ -444,7 +455,11 @@ impl GcodeCraftApp {
         // These change no shape that is locked.
         let copies = matches!(
             command,
-            Command::Copy | Command::Duplicate | Command::SaveShape | Command::Align(..)
+            Command::Copy
+                | Command::Duplicate
+                | Command::SaveShape
+                | Command::OutlineToSketch
+                | Command::Align(..)
         );
         let is_locked = |id: &BodyId| tab.doc.design().body(*id).is_some_and(|b| b.locked);
         // The first one stays where it is anyway.
@@ -482,6 +497,8 @@ impl GcodeCraftApp {
             Command::Merge => tab.merge_selected(),
             Command::MakeExact => tab.make_exact(),
             Command::Mirror(axis) => tab.mirror_selected(*axis),
+            Command::OutlineToSketch => why = tab.outline_selected(),
+            Command::ToRectangle => why = tab.selected_to_rectangle(),
             Command::Split => tab.split_selected(Keep::Both),
             Command::Mold => tab.mold_selected(),
             Command::Turn(degrees) => tab.turn_selected(f32::from(*degrees)),
@@ -1008,5 +1025,39 @@ mod tests {
         app.design.change(|d| d.bodies[1].locked = true);
         app.run_command(&Command::Align(Axis::X, Part::Low));
         assert_eq!(app.status, "What is selected is locked.");
+    }
+
+    #[test]
+    fn test_outline_to_sketch_opens_it_and_to_rectangle_is_one_step() {
+        let mut app = with_two();
+        let sketches = |app: &GcodeCraftApp| app.design.doc.design().sketches.len();
+        app.run_command(&Command::OutlineToSketch);
+        assert_eq!((sketches(&app), bodies(&app).len()), (0, 2));
+        assert!(app.status.contains("still being worked out"));
+        app.design.scene.settle(&app.design.doc);
+        app.run_command(&Command::OutlineToSketch);
+        assert_eq!((sketches(&app), bodies(&app).len()), (1, 2));
+        assert_eq!(app.design.tool, Tool::Sketch);
+        app.run_command(&Command::Undo);
+        assert_eq!(sketches(&app), 0);
+        app.design.pick_tool(Tool::Move);
+        app.design.scene.settle(&app.design.doc);
+        app.run_command(&Command::ToRectangle);
+        assert_eq!(bodies(&app).len(), 1);
+        assert_eq!(app.design.selection.ids(), [bodies(&app)[0].id]);
+        app.run_command(&Command::Undo);
+        assert_eq!(bodies(&app).len(), 2);
+    }
+
+    #[test]
+    fn test_a_locked_shape_gives_its_outline_but_stays() {
+        let mut app = with_two();
+        app.design.change(|d| d.bodies[0].locked = true);
+        app.design.settle();
+        app.design.scene.settle(&app.design.doc);
+        assert_eq!(app.why_not(&Command::OutlineToSketch), None);
+        app.run_command(&Command::ToRectangle);
+        assert_eq!(app.status, "What is selected is locked.");
+        assert_eq!(bodies(&app).len(), 2);
     }
 }

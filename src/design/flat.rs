@@ -1,7 +1,9 @@
 //! The outline of solids seen from above, for laser cutters and drawing programs. Lines of
 //! short pieces that stand in for a curve become arcs and circles again.
 
+use super::dxf;
 use super::kernel::{Kernel, RustManifold};
+use super::pieces::Piece;
 use super::section::Section;
 use super::sketch::Vec2;
 use crate::model::Mesh;
@@ -45,6 +47,18 @@ pub fn from_above<'a>(
         true => Err("There is nothing to draw.".into()),
         false => Ok((outlines, high - low)),
     }
+}
+
+/// The lines, arcs and circles of these outlines.
+pub fn pieces(outlines: &[Outline]) -> Vec<Piece> {
+    let of = |outline: &Outline| match outline {
+        Outline::Circle { middle, radius } => vec![Piece::Circle {
+            middle: *middle,
+            radius: *radius,
+        }],
+        Outline::Corners(corners) => dxf::polyline(corners, true),
+    };
+    outlines.iter().flat_map(of).collect()
 }
 
 /// Leaves out the corners that lie on the line between their neighbours.

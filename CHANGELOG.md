@@ -20,6 +20,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Cut, copy and paste in the Design tab (Ctrl+X, C, V), also between plates and projects.
   The right-click menu has them too, and pastes where it was opened; it now selects the
   shape it opens on.
+- Outline to sketch in the Design tab, which makes a sketch of what the selected shapes cover
+  seen from above, with round parts as circles and arcs, and To rectangle, which puts one
+  flat rectangle in their place. Both are in the right-click menu and the command search.
 - Quick turns by 45, 90 and 180 degrees in the right-click menu, keys to align shapes
   (Alt+L, R, T, O, C, V) and Ctrl+G to bundle them.
 - With several shapes selected in the Design tab, the Properties card moves, turns and

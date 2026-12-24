@@ -90,33 +90,45 @@ pub fn read(path: &Path) -> Result<Drawing, String> {
     }
     match drawing.pieces.iter().filter(|p| !p.is_nothing()).count() {
         0 => Err("There are no lines or curves in it.".into()),
-        n if n > MAX_PARTS / 2 => Err(format!("Its {n} lines are too many for a sketch.")),
-        _ => Ok(drawing),
+        n => check_lines(n).map(|()| drawing),
+    }
+}
+
+/// Refuses more lines than a sketch can take.
+pub(super) fn check_lines(count: usize) -> Result<(), String> {
+    match count > MAX_PARTS / 2 {
+        true => Err(format!("Its {count} lines are too many for a sketch.")),
+        false => Ok(()),
     }
 }
 
 impl Sketch {
-    /// Adds a drawing with its middle at the middle of the sheet.
-    pub fn add_pieces(&mut self, pieces: &[Piece]) {
-        let mut own = Self::new(self.id, self.plate, self.plane);
+    /// Adds a drawing where its places are on the sheet.
+    pub(super) fn add_in_place(&mut self, pieces: &[Piece]) {
         for piece in pieces.iter().filter(|p| !p.is_nothing()) {
             let form = match *piece {
                 Piece::Line { from, to } => Form::Line {
-                    from: own.point(from),
-                    to: own.point(to),
+                    from: self.point(from),
+                    to: self.point(to),
                 },
                 Piece::Arc { middle, from, to } => Form::Arc {
-                    middle: own.point(middle),
-                    from: own.point(from),
-                    to: own.point(to),
+                    middle: self.point(middle),
+                    from: self.point(from),
+                    to: self.point(to),
                 },
                 Piece::Circle { middle, radius } => Form::Circle {
-                    middle: own.point(middle),
+                    middle: self.point(middle),
                     radius,
                 },
             };
-            own.add(form);
+            self.add(form);
         }
+    }
+
+    /// Adds a drawing with its middle at the middle of the sheet.
+    pub fn add_pieces(&mut self, pieces: &[Piece]) {
+        let mut own = Self::new(self.id, self.plate, self.plane);
+        own.add_in_place(pieces);
         let outlines = (0..own.curves.len()).flat_map(|i| own.flattened(i, WITHIN_MM));
         let far = f64::INFINITY;
         let (low, high) = outlines.fold(

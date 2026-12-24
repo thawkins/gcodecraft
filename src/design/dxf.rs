@@ -225,7 +225,8 @@ fn corners(entity: &Entity) -> Vec<Corner> {
     corners
 }
 
-fn polyline(corners: &[Corner], closed: bool) -> Vec<Piece> {
+/// The sides of a polyline.
+pub(super) fn polyline(corners: &[Corner], closed: bool) -> Vec<Piece> {
     let next = corners.iter().cycle().skip(1);
     let count = corners.len().saturating_sub(usize::from(!closed));
     let sides = corners.iter().zip(next).take(count);

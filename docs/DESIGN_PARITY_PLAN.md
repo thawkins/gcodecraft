@@ -409,13 +409,13 @@ This is gcodekit6's Convert to Path, Convert to Rectangle and "STL shadow".
 - Produces:
   - `pub fn pieces(outlines: &[Outline]) -> Vec<Piece>` in `flat.rs`
   - `Design::outline_to_sketch(&mut self, ids: &[BodyId], scene: &Scene) -> Result<SketchId, String>`: a new sketch on the plate with the outline from above, where it stands; the shapes stay
-  - `Design::to_rectangle(&mut self, ids: &[BodyId], scene: &Scene) -> Result<BodyId, String>`: replaces them by one flat rectangle as large as their common box
+  - `Design::replace_by_rectangle(&mut self, ids: &[BodyId], scene: &Scene) -> Result<BodyId, String>`: replaces them by one flat rectangle as large as their common box
 
 - [ ] **Step 1: Write the failing tests**
 
 | Test | Asserts |
 |---|---|
-| `test_a_text_becomes_a_sketch` | extruding the sketch by the text's height gives its volume within 0.1 % |
+| `test_a_text_becomes_a_sketch` | extruding the sketch by the text's height gives its volume within 0.2 %, as arcs are rounder than the text's mesh; no edge is off by more than 0.02 mm |
 | `test_round_parts_stay_round` | a cylinder gives one circle |
 | `test_a_turned_mesh_keeps_its_place` | the sketch's bounds are the body's bounds from above |
 | `test_too_many_parts_are_refused` | more than `MAX_PARTS`: `Err`, design unchanged |
