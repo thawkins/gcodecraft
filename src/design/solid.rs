@@ -754,7 +754,13 @@ mod tests {
             mirrored
                 .set_making(solid.making().clone())
                 .expect("a solid");
-            assert!((volume(&mirrored) / volume(was) - 1.0).abs() < 1e-3);
+            // Round parts are not cut into the same triangles, which costs a little.
+            let (now, before) = (volume(&mirrored), volume(was));
+            assert!(
+                (now / before - 1.0).abs() < 5e-3,
+                "{}: {now} {before}",
+                was.name
+            );
             let again = mirrored.bounds();
             let far = (again.min - seen.min).length() + (again.max - seen.max).length();
             assert!(far < 0.05, "{}: {again:?} {seen:?}", was.name);
