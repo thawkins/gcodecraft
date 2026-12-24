@@ -12,6 +12,9 @@ use crate::model::Mesh;
 const OFF_ARC_MM: f64 = 1e-3;
 /// How far a corner may be from the line through its neighbours to be left out, in mm.
 const OFF_LINE_MM: f64 = 5e-5;
+/// Sides that are this far off the arc between their ends, in mm, must be about as long as
+/// those beside them.
+const EVEN_FROM_MM: f64 = 0.01;
 /// The most that one side of a curve turns, in degrees. Shapes with fewer sides than this
 /// makes (18) are meant to have corners.
 const MOST_TURN: f64 = 20.0;
@@ -62,7 +65,13 @@ pub fn pieces(outlines: &[Outline]) -> Vec<Piece> {
 }
 
 /// Leaves out the corners that lie on the line between their neighbours.
-fn without_needless(line: Vec<Vec2>) -> Vec<Vec2> {
+fn without_needless(mut line: Vec<Vec2>) -> Vec<Vec2> {
+    // Of two points in one place each would be needless beside the other.
+    let same = |a: Vec2, b: Vec2| (a - b).length() < OFF_LINE_MM;
+    line.dedup_by(|a, b| same(*a, *b));
+    while line.len() > 1 && same(line[0], line[line.len() - 1]) {
+        line.pop();
+    }
     let mut kept: Vec<Vec2> = Vec::with_capacity(line.len());
     let first = line.first().copied();
     for (i, p) in line.iter().enumerate() {
@@ -130,7 +139,8 @@ fn longest(most: usize, at: impl Fn(usize) -> Vec2 + Copy) -> (usize, f64) {
 }
 
 /// The circle that the corners at both ends of these many sides lie on, when the sides are
-/// short enough to stand for it.
+/// short enough to stand for it. The sides of a curve are about as long as each other: a
+/// long one between short ones is a straight side, though its ends may lie on a circle too.
 fn arc_through(sides: usize, at: impl Fn(usize) -> Vec2) -> Option<(Vec2, f64)> {
     let (a, b, c) = (at(0), at(sides / 3), at(sides * 2 / 3));
     let (ab, ac) = (b - a, c - a);
@@ -147,11 +157,21 @@ fn arc_through(sides: usize, at: impl Fn(usize) -> Vec2) -> Option<(Vec2, f64)> 
         let off = (at(i) - middle).length() - radius;
         off.abs() < OFF_ARC_MM && (i == 0 || (at(i) - at(i - 1)).length() < longest)
     };
-    (0..=sides).all(fits).then_some((middle, radius))
+    let long = |i: usize| (at(i) - at(i - 1)).length();
+    let is_even = |i: usize| {
+        let half = long(i) / 2.0;
+        let off = radius - (radius * radius - half * half).max(0.0).sqrt();
+        let beside = [i - 1, i + 1]
+            .into_iter()
+            .filter(|j| (1..=sides).contains(j));
+        off < EVEN_FROM_MM || beside.into_iter().all(|j| long(i) < 2.0 * long(j))
+    };
+    ((0..=sides).all(fits) && (1..=sides).all(is_even)).then_some((middle, radius))
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::parts::{Values, SORTS};
     use super::super::pieces::tests::volume;
     use super::super::primitive::Primitive;
     use super::super::{dxf, svg, Design};
@@ -228,5 +248,119 @@ mod tests {
             };
             assert_eq!(corners.len(), sides as usize);
         }
+    }
+
+    /// The area that outlines go round, with their arcs in small steps.
+    fn filled(outlines: &[Outline]) -> Section {
+        let line = |outline: &Outline| match outline {
+            Outline::Circle { middle, radius } => (0..720)
+                .map(|i| *middle + Vec2::polar(*radius, 2.0 * PI * f64::from(i) / 720.0))
+                .collect(),
+            Outline::Corners(corners) => {
+                let next = corners.iter().cycle().skip(1);
+                let side = |(&(a, bulge), &(b, _)): (&(Vec2, f64), &(Vec2, f64))| {
+                    if bulge == 0.0 {
+                        return vec![a];
+                    }
+                    let half = (b - a) * 0.5;
+                    let left = Vec2::new(-half.y, half.x);
+                    let middle = a + half + left * ((1.0 - bulge * bulge) / (2.0 * bulge));
+                    let (start, turn) = (a - middle, 4.0 * bulge.atan());
+                    let place = |i: i32| {
+                        let angle = start.angle() + turn * f64::from(i) / 200.0;
+                        middle + Vec2::polar(start.length(), angle)
+                    };
+                    (0..200).map(place).collect()
+                };
+                corners.iter().zip(next).flat_map(side).collect()
+            }
+        };
+        // A line inside another is a hole in it, whichever way round it goes.
+        let lines = outlines.iter().map(line).map(|mut line: Vec<Vec2>| {
+            let next = line.iter().cycle().skip(1);
+            if line.iter().zip(next).map(|(a, b)| a.cross(*b)).sum::<f64>() < 0.0 {
+                line.reverse();
+            }
+            Section::filled(&[line])
+        });
+        lines.fold(Section::default(), |all, one| {
+            Section::all_of(&[all.without(&one), one.without(&all)])
+        })
+    }
+
+    /// Asserts that the outline of a body is nowhere further than `within` from its shadow.
+    fn assert_true_outline(values: Values, rotation: Vec3, within: f64) {
+        let what = format!("{} turned {rotation:?}", values.sort().id);
+        let mut design = Design::default();
+        let id = design.add_part_at(values, Vec3::default(), 0.0, false);
+        let body = design.body_mut(id.expect("a part")).expect("a body");
+        body.rotation = rotation;
+        let mesh = body.solid().expect("a solid").to_mesh();
+        let shadow = RustManifold::from_mesh(&mesh).expect("closed").shadow();
+        let (outlines, _) = from_above([&mesh].into_iter()).expect("an outline");
+        let corner = mesh.bounds().min;
+        let place = |p: Vec2| p - Vec2::new(corner.x.into(), corner.y.into());
+        let lines = shadow.outlines().into_iter();
+        let lines: Vec<Vec<Vec2>> = lines.map(|l| l.into_iter().map(place).collect()).collect();
+        let (shadow, drawn) = (Section::filled(&lines), filled(&outlines));
+        for (one, other) in [(&shadow, &drawn), (&drawn, &shadow)] {
+            let off = one.without(&other.grown_round(within, 32)).area();
+            // The tip of a cusp can stick out by a speck.
+            assert!(off < 1e-3, "{what}: {off} mm2 off");
+        }
+    }
+
+    fn values(id: &str) -> Values {
+        Values::new(SORTS.iter().find(|s| s.id == id).expect("a sort"))
+    }
+
+    #[test]
+    fn test_a_corner_with_two_points_is_not_lost() {
+        let near = 1e-6;
+        let line = [
+            (0.0, 0.0),
+            (20.0, 0.0),
+            (20.0, 10.0),
+            (0.0, 10.0),
+            (0.0, near),
+        ];
+        for first in 0..line.len() {
+            let corner = |i: usize| line[(first + i) % line.len()];
+            let line = (0..line.len()).map(corner).map(|(x, y)| Vec2::new(x, y));
+            assert_eq!(without_needless(line.collect()).len(), 4, "from {first}");
+        }
+    }
+
+    #[test]
+    fn test_long_sides_between_short_ones_stay_straight() {
+        let mut plate = values("flat-rectangle");
+        for (key, mm) in [("x", 60.0), ("y", 40.0), ("fillet", 1.0)] {
+            plate.set(key, mm);
+        }
+        for turned in [(0.0, 0.0, 30.0), (5.0, 0.0, 0.0), (30.0, 0.0, 0.0)] {
+            let turned = Vec3::new(turned.0, turned.1, turned.2);
+            assert_true_outline(plate.clone(), turned, 0.02);
+        }
+    }
+
+    #[test]
+    fn test_outlines_of_all_parts_are_true_however_they_are_turned() {
+        let turns = [
+            (0.0, 0.0, 0.0),
+            (180.0, 0.0, 0.0),
+            (90.0, 0.0, 0.0),
+            (0.0, 90.0, 0.0),
+            (0.0, 0.0, 30.0),
+            (30.0, 0.0, 0.0),
+        ];
+        std::thread::scope(|threads| {
+            for (x, y, z) in turns {
+                threads.spawn(move || {
+                    for sort in SORTS {
+                        assert_true_outline(Values::new(sort), Vec3::new(x, y, z), 0.06);
+                    }
+                });
+            }
+        });
     }
 }
