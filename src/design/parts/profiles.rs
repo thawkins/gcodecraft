@@ -263,12 +263,12 @@ fn step(
 
 /// Gives a flat shape the numbers for a new width and depth; other parts are left as they
 /// are. A circle or polygon follows the side that changed most, and a line keeps its
-/// width. False when no numbers in range give that size.
-pub(super) fn sized(values: &mut Values, was: Vec3, size: Vec3) -> bool {
+/// width. When no numbers in range give that size, it stops at the nearest found.
+pub(super) fn sized(values: &mut Values, was: Vec3, size: Vec3) {
     const ROUNDS: u32 = 12;
     let sort = values.sort();
     if sort.family != FAMILY {
-        return true;
+        return;
     }
     let (across, along) = (f64::from(size.x / was.x), f64::from(size.y / was.y));
     let diameter: &[(&str, usize)] = if (across - 1.0).abs() >= (along - 1.0).abs() {
@@ -292,7 +292,7 @@ pub(super) fn sized(values: &mut Values, was: Vec3, size: Vec3) -> bool {
     };
     let (shape, numbers) = sizing;
     let Some(mut found) = extent(shape, values) else {
-        return false;
+        return;
     };
     // By how much it is to change, so that a side left alone stays exactly as it is.
     let target = [
@@ -301,7 +301,8 @@ pub(super) fn sized(values: &mut Values, was: Vec3, size: Vec3) -> bool {
     ];
     let miss = |found: [f64; 2]| {
         let each = numbers.iter().map(|&(_, a)| (target[a] - found[a]).abs());
-        each.fold(0.0, f64::max)
+        // Summed, so that one side at its limit does not hide what the other gains.
+        each.sum::<f64>()
     };
     let mut best = values.clone();
     for _ in 0..ROUNDS {
@@ -326,12 +327,7 @@ pub(super) fn sized(values: &mut Values, was: Vec3, size: Vec3) -> bool {
         };
         (best, found) = better;
     }
-    // Round corners are only this exact, being drawn with flat sides.
-    let reached = miss(found) < 0.01;
-    if reached {
-        *values = best;
-    }
-    reached
+    *values = best;
 }
 
 pub(super) static RECTANGLE: Sort = Sort {
@@ -648,14 +644,42 @@ mod tests {
         assert!((now.y - was.y).abs() < 0.01, "{now:?}, was {was:?}");
     }
 
-    #[test]
-    fn test_a_size_that_no_numbers_give_changes_nothing() {
-        let mut values = Values::new(&CIRCLE);
-        values.set("offset", 5.0);
+    /// The measurements after a body of these is made this size.
+    fn resized(values: Values, size: impl Fn(Vec3) -> Vec3) -> (Values, Vec3) {
         let (mut body, was) = body_with(values);
-        let before = body.kind.clone();
-        body.resize(Vec3::new(5.0, 5.0, was.z + 2.0));
-        assert_eq!(body.kind, before);
+        body.resize(size(was));
+        let BodyKind::Part(part) = &body.kind else {
+            panic!("a part");
+        };
+        (part.values().clone(), body.kind.size())
+    }
+
+    #[test]
+    fn test_sizing_past_a_limit_stops_there() {
+        let is = |values: &Values, key: &str, expected: f64| {
+            let found = values.get(key);
+            assert!((found - expected).abs() < 1e-3, "{key} {found}");
+        };
+        let rectangle = Values::new(&RECTANGLE);
+        let narrow = |was: Vec3| Vec3::new(0.001, was.y, was.z);
+        let (values, _) = resized(rectangle.clone(), narrow);
+        is(&values, "x", 0.01);
+        is(&values, "y", 20.0);
+        let (values, _) = resized(rectangle, |was| Vec3::new(2000.0, was.y, was.z));
+        is(&values, "x", 1000.0);
+        is(&values, "y", 20.0);
+
+        let mut circle = Values::new(&CIRCLE);
+        circle.set("offset", 5.0);
+        let (values, size) = resized(circle, |was| Vec3::new(5.0, 5.0, was.z + 2.0));
+        is(&values, "diameter", 0.01);
+        is(&values, "height", 12.0);
+        assert!((size.z - 12.0).abs() < 1e-3, "{size:?}");
+
+        let line = Values::new(&LINE);
+        let (values, _) = resized(line, |was| Vec3::new(1.0, was.y, was.z));
+        is(&values, "length", 0.01);
+        is(&values, "line", 2.0);
     }
 
     #[test]

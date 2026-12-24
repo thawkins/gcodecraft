@@ -292,9 +292,7 @@ impl Part {
             return self.clone();
         };
         let mut values = self.values.clone();
-        if !profiles::sized(&mut values, self.size(), size) {
-            return self.clone();
-        }
+        profiles::sized(&mut values, self.size(), size);
         let more = f64::from(size.z - self.size().z);
         values.set(key, values.get(key) + more);
         Self::of(values, self.mirrored).unwrap_or_else(|_| self.clone())
