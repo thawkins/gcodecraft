@@ -32,6 +32,7 @@ pub mod solid;
 pub mod solver;
 pub mod steps;
 pub mod tools;
+pub mod underlay;
 pub mod view;
 pub mod workplane;
 

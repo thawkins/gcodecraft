@@ -5,6 +5,7 @@
 //! be measured from and moved like any other.
 
 use super::primitive::MAX_SIZE_MM;
+use super::underlay::Underlay;
 use super::workplane::Workplane;
 use super::{BodyId, PlateId, SketchId};
 use crate::geometry::Vec3;
@@ -167,6 +168,8 @@ pub struct Sketch {
     pub points: Vec<Vec2>,
     pub curves: Vec<Curve>,
     pub rules: Vec<Rule>,
+    /// A picture to draw over.
+    pub underlay: Option<Underlay>,
 }
 
 /// A closed outline: curves one after the other, each with whether it is walked from its
@@ -191,6 +194,7 @@ impl Sketch {
             points: Vec::new(),
             curves: Vec::new(),
             rules: Vec::new(),
+            underlay: None,
         }
     }
 
@@ -507,6 +511,10 @@ impl Sketch {
                 *mm *= by;
             }
         }
+        if let Some(underlay) = &mut self.underlay {
+            underlay.width *= by;
+            underlay.middle = underlay.middle * by;
+        }
     }
 
     /// Turns it into its mirror image, left to right.
@@ -522,6 +530,9 @@ impl Sketch {
                 let straight = if from.is_some() { 0.0 } else { 180.0 };
                 *degrees = straight - *degrees;
             }
+        }
+        if let Some(underlay) = &mut self.underlay {
+            underlay.mirror();
         }
     }
 
@@ -608,6 +619,11 @@ impl Sketch {
             if let Form::Circle { radius, .. } = &mut curve.form {
                 *radius = size(*radius);
             }
+        }
+        if let Some(underlay) = &mut self.underlay {
+            underlay.width = size(underlay.width);
+            underlay.middle = Vec2::new(tidy(underlay.middle.x), tidy(underlay.middle.y));
+            underlay.opacity = underlay.opacity.clamp(0.0, 1.0);
         }
         self.rules.truncate(MAX_PARTS);
         self.rules.retain_mut(|rule| match rule {

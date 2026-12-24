@@ -6,6 +6,7 @@ use super::measure::Measurement;
 use super::scene::{Evaluated, Scene};
 use super::sketch::Sketch;
 use super::snap::Guide;
+use super::underlay::Underlay;
 use super::workplane::Workplane;
 use super::{BodyId, DesignDoc, Selection};
 use crate::geometry::{Bounds, Vec3};
@@ -353,6 +354,40 @@ pub enum SketchLook<'a> {
     Closed,
     /// Its lines and points, and which of its curves are picked.
     Open { picked: &'a [usize] },
+}
+
+/// Draws the picture under a sketch.
+pub fn draw_underlay(
+    painter: &egui::Painter,
+    cam: &Camera,
+    rect: Rect,
+    sketch: &Sketch,
+    underlay: &Underlay,
+    texture: egui::TextureId,
+) {
+    /// Each way in this many pieces: within one, the picture is not drawn in perspective.
+    const PIECES: u32 = 24;
+    let view = View::new(cam, rect);
+    let mut mesh = egui::Mesh::with_texture(texture);
+    let color = Color32::WHITE.gamma_multiply(underlay.opacity);
+    let part = |i: u32| i as f32 / PIECES as f32;
+    for (j, i) in (0..=PIECES).flat_map(|j| (0..=PIECES).map(move |i| (j, i))) {
+        let (across, down) = (part(i), part(j));
+        let at = sketch.placed(underlay.placed(across.into(), down.into()));
+        let Some((pos, _)) = view.project(at) else {
+            // Partly behind the camera: too near to be of use.
+            return;
+        };
+        let uv = Pos2::new(across, down);
+        mesh.vertices.push(egui::epaint::Vertex { pos, uv, color });
+        if i < PIECES && j < PIECES {
+            let first = j * (PIECES + 1) + i;
+            let below = first + PIECES + 1;
+            mesh.add_triangle(first, first + 1, below);
+            mesh.add_triangle(first + 1, below, below + 1);
+        }
+    }
+    painter.add(Shape::mesh(mesh));
 }
 
 /// Draws a sketch on its sheet; guides are dashed.

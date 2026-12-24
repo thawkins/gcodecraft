@@ -3,7 +3,9 @@
 
 use super::*;
 use crate::design::drawing::{snapped, trim, Pen, Stroke, MAX_SIDES};
+use crate::design::primitive::MAX_SIZE_MM;
 use crate::design::sketch::{Form, Rule, Sketch, Vec2};
+use crate::design::underlay::{Picture, Underlay};
 use crate::design::view::SketchLook;
 use crate::design::SketchId;
 
@@ -22,6 +24,10 @@ pub(super) struct Sketching {
     picked: Vec<usize>,
     /// The point being dragged.
     dragged: Option<usize>,
+    /// The picture last drawn under a sketch, as the graphics card has it.
+    texture: Option<(Arc<Picture>, egui::TextureHandle)>,
+    /// How dark a part of a picture must be to be traced, from 0 to 1.
+    darkness: f32,
 }
 
 impl Default for Sketching {
@@ -36,6 +42,8 @@ impl Default for Sketching {
             mouse: Vec2::default(),
             picked: Vec::new(),
             dragged: None,
+            texture: None,
+            darkness: 0.5,
         }
     }
 }
@@ -56,6 +64,21 @@ impl Sketching {
     #[cfg(test)]
     pub(super) fn pen(&self) -> Pen {
         self.stroke.pen
+    }
+
+    fn texture_of(&mut self, picture: &Arc<Picture>, ctx: &egui::Context) -> egui::TextureId {
+        let same = |(p, _): &&(Arc<Picture>, _)| Arc::ptr_eq(p, picture);
+        if let Some((_, texture)) = self.texture.as_ref().filter(same) {
+            return texture.id();
+        }
+        let pixels = picture.pixels();
+        let size = [pixels.width() as usize, pixels.height() as usize];
+        let image = egui::ColorImage::from_rgba_unmultiplied(size, pixels);
+        let options = egui::TextureOptions::LINEAR;
+        let texture = ctx.load_texture("sketch picture", image, options);
+        let id = texture.id();
+        self.texture = Some((picture.clone(), texture));
+        id
     }
 
     fn take_pen(&mut self, pen: Pen) {
@@ -303,10 +326,14 @@ impl DesignTab {
             hovered = near.map(|(curve, _)| curve).filter(|_| !pen.draws());
         }
         let sketch = self.sketch();
-        let now = &self.sketching;
         if self.doc.design().workplane != Some(sketch.plane) {
             view::draw_workplane(painter, cam, rect, &sketch.plane);
         }
+        if let Some(underlay) = &sketch.underlay {
+            let texture = self.sketching.texture_of(&underlay.picture, painter.ctx());
+            view::draw_underlay(painter, cam, rect, &sketch, underlay, texture);
+        }
+        let now = &self.sketching;
         let mut picked = now.picked.clone();
         picked.extend(hovered);
         let look = SketchLook::Open { picked: &picked };
@@ -334,7 +361,8 @@ impl DesignTab {
     }
 
     /// The Sketch card: what the mouse draws, sizes to type, and the design's sketches.
-    pub(super) fn sketch_card(&mut self, ui: &mut Ui, cam: &mut Camera) {
+    /// Whether a picture was asked for.
+    pub(super) fn sketch_card(&mut self, ui: &mut Ui, cam: &mut Camera) -> bool {
         if self.tool == Tool::Sketch {
             self.pen_fields(ui, cam);
             ui.separator();
@@ -377,6 +405,10 @@ impl DesignTab {
         {
             self.open_sketch(None);
         }
+        let picture = ui.button("Add picture...");
+        picture
+            .on_hover_text("Put a photo or drawing (PNG, JPEG) under the sketch, to draw over")
+            .clicked()
     }
 
     /// The length, radius or angle of what is picked, to change and to fix; with two picked,
@@ -459,6 +491,84 @@ impl DesignTab {
         }
         if let Some(why) = self.put_sketch(sketch) {
             self.refuse(why);
+        }
+    }
+
+    /// Lays a picture under the open sketch, or under a new one, as one undo step.
+    pub(super) fn add_picture(&mut self, picture: Picture) -> Option<String> {
+        self.settle();
+        if self.tool != Tool::Sketch {
+            self.open_sketch(None);
+        }
+        let mut sketch = self.sketch();
+        sketch.underlay = Some(Underlay::new(picture));
+        let refused = self.put_sketch(sketch);
+        self.settle();
+        refused
+    }
+
+    /// Where the picture lies, how clearly it shows, and tracing it.
+    fn picture_fields(&mut self, ui: &mut Ui, mut sketch: Sketch) {
+        let Some(underlay) = &mut sketch.underlay else {
+            return;
+        };
+        let before = underlay.clone();
+        settings_grid(ui, "sketch_picture", |ui| {
+            let mm = |v| {
+                egui::DragValue::new(v)
+                    .speed(0.2)
+                    .max_decimals(2)
+                    .suffix(" mm")
+            };
+            ui.label("Picture width");
+            ui.add(mm(&mut underlay.width).range(0.1..=f64::from(MAX_SIZE_MM)));
+            ui.end_row();
+            ui.label("Middle X, Y");
+            ui.horizontal(|ui| {
+                ui.add(mm(&mut underlay.middle.x));
+                ui.add(mm(&mut underlay.middle.y));
+            });
+            ui.end_row();
+            ui.label("Clearness");
+            ui.add(egui::Slider::new(&mut underlay.opacity, 0.0..=1.0));
+            ui.end_row();
+            ui.label("Trace darker than");
+            ui.add(egui::Slider::new(&mut self.sketching.darkness, 0.05..=0.95));
+            ui.end_row();
+        });
+        let (mut trace, mut remove) = (false, false);
+        ui.horizontal(|ui| {
+            let hint = "Draw lines around the dark parts of the picture";
+            trace = ui.button("Trace").on_hover_text(hint).clicked();
+            remove = ui.button("Remove picture").clicked();
+        });
+        if trace {
+            match underlay.traced(self.sketching.darkness) {
+                Ok(outlines) => {
+                    let refused = self.draw_in(|sketch, _| {
+                        for outline in outlines {
+                            sketch.add_path(&outline, true);
+                        }
+                    });
+                    if let Some(why) = refused {
+                        self.refuse(why);
+                    }
+                }
+                Err(why) => self.refuse(why),
+            }
+            return;
+        }
+        if *underlay == before && !remove {
+            return;
+        }
+        if remove {
+            self.settle();
+            sketch.underlay = None;
+        }
+        // INTENTIONAL: an outline that is still open is told of in the card.
+        let _ = self.put_sketch(sketch);
+        if remove {
+            self.settle();
         }
     }
 
@@ -561,6 +671,7 @@ impl DesignTab {
         } else if there {
             self.solid_buttons(ui, sketch.id);
         }
+        self.picture_fields(ui, sketch.clone());
         let look = ui.button("Look straight at it");
         if look
             .on_hover_text("Turn the view to face the sheet")

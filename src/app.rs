@@ -328,6 +328,10 @@ impl GcodeCraftApp {
                 crate::presets::UserPresets::load(crate::presets::UserPresets::default_path());
             app.refresh_filaments();
         }
+        if start.design_page {
+            // Files named with --design are for the design.
+            app.mode = Mode::Design;
+        }
         app.load_paths(&start.models);
         // The models opened at start are where the undo history begins.
         app.reset_history();
@@ -341,9 +345,6 @@ impl GcodeCraftApp {
             {
                 app.tool = found;
             }
-        }
-        if start.design_page {
-            app.mode = Mode::Design;
         }
         if let Some(build) = start.design_fixture {
             app.design.open_fixture(build);

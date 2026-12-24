@@ -31,7 +31,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   deleted by their faces. One shape can be punched through another, and an adapter can
   join two. Sketches can be drawn on the plate or the workplane with lines, arcs, circles,
   rectangles, polygons and smooth curves, with typed sizes, and trimmed; lengths,
-  angles and radii can be fixed, and lines or circles kept equal. A sketch
+  angles and radii can be fixed, and lines or circles kept equal. A
+  photo can be put under a sketch to draw over, or its dark parts traced into lines. A sketch
   can be pulled up into a solid, turned about a line, led along a path or stretched on
   through other sketches, and the solid follows later changes to it. Shapes can be wrapped in a hull, grouped, with holes cut out, intersected,
   merged and mirrored, or kept together as a bundle without being joined. The Objects

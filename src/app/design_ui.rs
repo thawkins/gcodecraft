@@ -617,7 +617,13 @@ impl GcodeCraftApp {
             }
             if self.design.shows_sketches() {
                 let cam = &mut self.camera;
-                card(ui, "Sketch", |ui| self.design.sketch_card(ui, cam));
+                let mut wants_picture = false;
+                card(ui, "Sketch", |ui| {
+                    wants_picture = self.design.sketch_card(ui, cam);
+                });
+                if wants_picture {
+                    self.ask_picture();
+                }
             }
             card(ui, "Properties", |ui| self.design.properties(ui, bed));
             card(ui, "Shapes", |ui| {
@@ -691,10 +697,25 @@ impl GcodeCraftApp {
         });
     }
 
+    /// Asks for a picture to put under a sketch.
+    fn ask_picture(&mut self) {
+        self.ask_file(|| {
+            let path = rfd::FileDialog::new()
+                .add_filter(
+                    "Pictures (PNG, JPEG)",
+                    &["png", "PNG", "jpg", "JPG", "jpeg", "JPEG"],
+                )
+                .pick_file()?;
+            Some(dialogs::Picked::DesignModels(io::import(&[path])))
+        });
+    }
+
     /// Adds models read from files to the design, as one undo step, and selects them.
+    /// Pictures go under a sketch.
     pub(super) fn add_imported(&mut self, mut imported: io::Imported) {
         let repaired = std::mem::take(&mut imported.repaired);
-        let problems = std::mem::take(&mut imported.problems);
+        let mut problems = std::mem::take(&mut imported.problems);
+        let pictures = std::mem::take(&mut imported.pictures);
         let tab = &mut self.design;
         if tab.unread.is_some() {
             self.status = "Start a new design first: this one could not be read.".into();
@@ -715,6 +736,12 @@ impl GcodeCraftApp {
             status.push(format!("Added {} object{s} to the design.", added.len()));
             tab.selection.set(None);
             added.into_iter().for_each(|id| tab.selection.toggle(id));
+        }
+        for (name, picture) in pictures {
+            match tab.add_picture(picture) {
+                None => status.push(format!("{name} lies under the sketch.")),
+                Some(why) => problems.push(format!("{name}: {why}")),
+            }
         }
         if !repaired.is_empty() {
             status.push(format!("Repaired {}.", repaired.join("; ")));
