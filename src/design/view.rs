@@ -2,7 +2,8 @@
 
 use super::body::Body;
 use super::scene::{Evaluated, Scene};
-use super::{BodyId, Design, DesignDoc, Selection};
+use super::snap::Guide;
+use super::{BodyId, DesignDoc, Selection};
 use crate::geometry::{Bounds, Vec3};
 use crate::gizmo;
 use crate::model::PlacedObject;
@@ -28,19 +29,6 @@ pub struct DesignView<'a> {
     pub hovered: Option<BodyId>,
 }
 
-/// The bodies that can be seen, with their shapes: those of the active plate that are not
-/// hidden and have been worked out.
-fn shown<'a>(
-    design: &'a Design,
-    scene: &'a Scene,
-) -> impl Iterator<Item = (&'a Body, &'a Evaluated)> {
-    design
-        .bodies
-        .iter()
-        .filter(|b| b.visible && b.plate == design.active_plate)
-        .filter_map(|b| Some((b, scene.body(b.id)?)))
-}
-
 /// The front-most body under `at`, or else the front-most one within a few points of it,
 /// with the point of it that was hit.
 pub fn pick(
@@ -52,7 +40,8 @@ pub fn pick(
 ) -> Option<(BodyId, Vec3)> {
     let front_most = |at: Pos2| {
         let (eye, dir) = cam.ray(at, rect);
-        shown(doc.design(), scene)
+        scene
+            .shown(doc.design())
             .filter(|(_, shape)| meets(&shape.bounds, eye, dir))
             .filter_map(|(body, shape)| {
                 let hit = PlacedObject::face_hit_triangles(&shape.mesh.triangles, eye, dir);
@@ -169,7 +158,9 @@ pub fn draw(
     };
     let size = key.size;
     if cache.changed(key) {
-        let solids: Vec<Solid> = shown(design, view.scene)
+        let solids: Vec<Solid> = view
+            .scene
+            .shown(design)
             .map(|(body, shape)| Solid {
                 triangles: &shape.mesh.triangles,
                 color: colour(body),
@@ -186,11 +177,23 @@ pub fn draw(
         let whole = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
         painter.image(texture.id(), rect, whole, Color32::WHITE);
     }
-    for (body, shape) in shown(design, view.scene) {
+    for (body, shape) in view.scene.shown(design) {
         let selected = view.selection.contains(body.id);
         let hovered = view.hovered == Some(body.id);
         if let Some(stroke) = outline_stroke(body.hole, selected, hovered) {
             draw_outline(painter, cam, rect, shape, body.hole, stroke);
+        }
+    }
+}
+
+/// Draws dashed lines through what a dragged body snapped to.
+pub fn draw_guides(painter: &egui::Painter, cam: &Camera, rect: Rect, guides: &[Guide]) {
+    let view = View::new(cam, rect);
+    let stroke = Stroke::new(1.5, theme::DESIGN_GUIDE);
+    for guide in guides {
+        let ends = [guide.from, guide.to].map(|p| view.project(p));
+        if let [Some((from, _)), Some((to, _))] = ends {
+            painter.extend(Shape::dashed_line(&[from, to], stroke, DASH.0, DASH.1));
         }
     }
 }

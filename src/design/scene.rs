@@ -8,7 +8,7 @@
 use super::body::{Body, BodyKind};
 use super::kernel::{is_watertight, Kernel, RustManifold};
 use super::outline::Edges;
-use super::{check_triangles, BodyId, DesignDoc};
+use super::{check_triangles, BodyId, Design, DesignDoc};
 use crate::geometry::{Bounds, Vec3};
 use crate::model::Mesh;
 use std::collections::HashMap;
@@ -209,6 +209,19 @@ impl Scene {
             );
         }
         self.version += 1;
+    }
+
+    /// The bodies that can be seen, with their shapes: those of the active plate that are
+    /// not hidden and have been worked out.
+    pub fn shown<'a>(
+        &'a self,
+        design: &'a Design,
+    ) -> impl Iterator<Item = (&'a Body, &'a Evaluated)> {
+        design
+            .bodies
+            .iter()
+            .filter(|b| b.visible && b.plate == design.active_plate)
+            .filter_map(|b| Some((b, self.body(b.id)?)))
     }
 
     /// The body's last good shape, if it has had one.

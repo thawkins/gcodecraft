@@ -15,6 +15,7 @@ pub mod outline;
 pub mod primitive;
 pub mod scene;
 pub mod shape_icon;
+pub mod snap;
 pub mod steps;
 pub mod tools;
 pub mod view;

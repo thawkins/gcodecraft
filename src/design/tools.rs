@@ -2,6 +2,7 @@
 //! itself, does to a body. It works on copies; the caller puts the result in the design.
 
 use super::body::Body;
+use super::snap::{Axis, Guide, Targets};
 use crate::geometry::{Bounds, Vec3};
 use crate::gizmo::{self, Frame, Handle, Tool};
 use crate::view3d::Camera;
@@ -11,7 +12,7 @@ use eframe::egui::{Modifiers, Pos2, Rect};
 pub const TOOLS: [Tool; 3] = [Tool::Move, Tool::Scale, Tool::Rotate];
 /// A ring turns a body in steps of this many degrees.
 const TURN_STEP: f32 = 15.0;
-/// Moves and sizes change in steps of this many mm.
+/// Sizes that do not snap change in steps of this many mm.
 const LENGTH_STEP: f32 = 0.1;
 
 /// The handles a tool offers for a body: Prepare's, with an upright arrow and a handle on
@@ -70,14 +71,25 @@ pub struct Drag {
     pub grip: Grip,
     /// Where the mouse button went down.
     pub from: Pos2,
+    /// The box around the body's finished shape.
+    pub bounds: Bounds,
+    /// What it can snap to.
+    pub targets: Targets,
+}
+
+/// What a drag comes to: the body as it would be, and lines through what it snapped to.
+#[derive(Clone, Debug)]
+pub struct Dragged {
+    pub body: Body,
+    pub guides: Vec<Guide>,
 }
 
 impl Drag {
     /// The body with the mouse now at `at`; `None` when that says nothing useful, such as
     /// a point above the horizon. Shift keeps a move or size to one direction. Ctrl swaps
     /// between sizing evenly and one direction at a time, and lets a turn stop anywhere.
-    /// Alt leaves out the steps.
-    pub fn to(&self, cam: &Camera, rect: Rect, at: Pos2, keys: Modifiers) -> Option<Body> {
+    /// Alt leaves out the steps and the snapping.
+    pub fn to(&self, cam: &Camera, rect: Rect, at: Pos2, keys: Modifiers) -> Option<Dragged> {
         let step = |v: f32| match keys.alt {
             true => v,
             false => (v / LENGTH_STEP).round() * LENGTH_STEP,
@@ -85,7 +97,25 @@ impl Drag {
         // How far the mouse went along a line through `origin`.
         let along = |origin: Vec3, dir: Vec3| {
             let travel = |p: Pos2| gizmo::along_line(cam, rect, origin, dir, p);
-            Some(step(travel(at)? - travel(self.from)?))
+            Some(travel(at)? - travel(self.from)?)
+        };
+        let scale = cam.world_per_pixel(self.bounds.center(), rect);
+        let snapped = |by: Vec3| match keys.alt {
+            true => (by, Vec::new()),
+            false => self.targets.shift(&self.bounds, by, scale),
+        };
+        let mut guides = Vec::new();
+        // How far a side at `from` goes when pulled by `by` in the direction `dir`.
+        let mut pulled = |from: Vec3, dir: Vec3, by: f32| match Axis::along(dir) {
+            Some(axis) if !keys.alt => {
+                let (start, way) = (axis.of(from), axis.of(dir).signum());
+                let (end, guide) = self
+                    .targets
+                    .side(&self.bounds, axis, start + by * way, scale);
+                guides.extend(guide);
+                (end - start) * way
+            }
+            _ => step(by),
         };
         let mut body = self.body.clone();
         let (handle, frame) = match self.grip {
@@ -95,15 +125,18 @@ impl Drag {
                 if keys.shift {
                     keep_larger(&mut by.x, &mut by.y);
                 }
-                body.position = body.position + Vec3::new(step(by.x), step(by.y), 0.0);
-                return Some(body);
+                let (by, guides) = snapped(Vec3::new(by.x, by.y, 0.0));
+                body.position = body.position + by;
+                return Some(Dragged { body, guides });
             }
             Grip::Handle(handle, frame) => (handle, frame),
         };
         match handle {
             Handle::MoveX | Handle::MoveY | Handle::MoveZ => {
                 let dir = handle.direction();
-                body.position = body.position + dir * along(frame.center, dir)?;
+                let (by, hits) = snapped(dir * along(frame.center, dir)?);
+                body.position = body.position + by;
+                guides = hits;
             }
             Handle::RotateX | Handle::RotateY | Handle::RotateZ => {
                 let (center, _) = cam.project(frame.center, rect)?;
@@ -125,26 +158,33 @@ impl Drag {
                 let up = x.cross(y);
                 let on_face = |p: Pos2| gizmo::plane_point(cam, rect, corner, up, p);
                 let by = on_face(at)? - on_face(self.from)?;
-                let (mut dx, mut dy) = (step(by.dot(x)), step(by.dot(y)));
+                let (mut dx, mut dy) = (by.dot(x), by.dot(y));
                 if keys.shift {
                     keep_larger(&mut dx, &mut dy);
                 }
+                let mut side_by = |dir, by: f32| match by {
+                    0.0 => 0.0,
+                    by => pulled(corner, dir, by),
+                };
+                let (dx, dy) = (side_by(x, dx), side_by(y, dy));
                 resize(&mut body, frame.size + Vec3::new(dx, dy, 0.0), side);
             }
             Handle::ScaleSide(_) => {
                 let side = handle.direction();
-                let grown = along(frame.point(side), side.turned(frame.rotation))?;
+                let (from, dir) = (frame.point(side), side.turned(frame.rotation));
+                let grown = along(from, dir)?;
                 let length = frame.size.dot(side).abs();
                 if keys.command {
-                    body.resize(frame.size * ((length + grown) / length));
+                    body.resize(frame.size * ((length + step(grown)) / length));
                 } else {
+                    let grown = pulled(from, dir, grown);
                     let by = Vec3::new(side.x.abs(), side.y.abs(), side.z.abs()) * grown;
                     resize(&mut body, frame.size + by, side);
                 }
             }
         }
         body.clamp();
-        Some(body)
+        Some(Dragged { body, guides })
     }
 }
 
@@ -170,6 +210,7 @@ fn resize(body: &mut Body, size: Vec3, side: Vec3) {
 #[cfg(test)]
 mod tests {
     use super::super::primitive::Primitive;
+    use super::super::scene::Scene;
     use super::super::{Design, DesignDoc};
     use super::*;
     use eframe::egui::vec2;
@@ -201,8 +242,10 @@ mod tests {
             body: body.clone(),
             grip: Grip::Handle(handle, own_frame(body)),
             from: at(from),
+            bounds: body.bounds(),
+            targets: Targets::default(),
         };
-        drag.to(&cam, rect, at(to), keys).expect("a result")
+        drag.to(&cam, rect, at(to), keys).expect("a result").body
     }
 
     fn near(a: Vec3, b: Vec3) -> bool {
@@ -229,10 +272,12 @@ mod tests {
             body: block(),
             grip: Grip::Body { height: 15.0 },
             from: at(start),
+            bounds: block().bounds(),
+            targets: Targets::default(),
         };
         let to = |keys| {
             let moved = drag.to(&cam, rect, at(start + Vec3::new(30.0, 12.0, 0.0)), keys);
-            moved.expect("a result").position
+            moved.expect("a result").body.position
         };
         assert!(near(to(Modifiers::NONE), Vec3::new(30.0, 12.0, 10.0)));
         assert!(near(to(Modifiers::SHIFT), Vec3::new(30.0, 0.0, 10.0)));
@@ -311,6 +356,65 @@ mod tests {
         assert!((stepped / TURN_STEP).fract().abs() < 1e-3 && stepped > 0.0);
         let free = turn(Modifiers::COMMAND).rotation.z;
         assert!((free - stepped).abs() < 8.0 && (free / TURN_STEP).fract().abs() > 1e-3);
+    }
+
+    /// Drags a box's handle, or its top when there is none, by `by` beside another box
+    /// whose sides are at 30 and 50 mm along X and Y.
+    fn drag_beside(handle: Option<Handle>, by: Vec3, keys: Modifiers) -> Dragged {
+        let mut doc = DesignDoc::default();
+        let (still, moving) = doc
+            .edit(|d| {
+                let still = d.add_primitive(Primitive::DEFAULTS[0]);
+                (still, d.add_primitive(Primitive::DEFAULTS[0]))
+            })
+            .expect("valid");
+        doc.edit(|d| {
+            let body = d.body_mut(still).expect("the box");
+            body.position = Vec3::new(40.0, 40.0, 10.0);
+        })
+        .expect("valid");
+        let mut scene = Scene::default();
+        scene.settle(&doc);
+        let (cam, rect) = view();
+        let at = |p: Vec3| cam.project(p, rect).expect("in view").0;
+        let body = doc.design().body(moving).expect("the box").clone();
+        let frame = own_frame(&body);
+        let (grip, start) = match handle {
+            Some(handle) => (Grip::Handle(handle, frame), frame.point(handle.direction())),
+            None => (Grip::Body { height: 20.0 }, Vec3::new(0.0, 0.0, 20.0)),
+        };
+        let drag = Drag {
+            bounds: body.bounds(),
+            body,
+            grip,
+            from: at(start),
+            targets: Targets::around(doc.design(), &scene, moving),
+        };
+        drag.to(&cam, rect, at(start + by), keys).expect("a result")
+    }
+
+    #[test]
+    fn test_a_dragged_body_snaps_and_alt_and_shift_change_that() {
+        let by = Vec3::new(20.7, 2.7, 0.0);
+        let snapped = drag_beside(None, by, Modifiers::NONE);
+        assert!(near(snapped.body.position, Vec3::new(20.0, 3.0, 10.0)));
+        assert_eq!(snapped.guides.len(), 1);
+        let free = drag_beside(None, by, Modifiers::ALT);
+        assert!(near(free.body.position, Vec3::new(20.7, 2.7, 10.0)));
+        assert!(free.guides.is_empty());
+        let locked = drag_beside(None, by, Modifiers::SHIFT);
+        assert!(near(locked.body.position, Vec3::new(20.0, 0.0, 10.0)));
+    }
+
+    #[test]
+    fn test_a_corner_snaps_both_its_sides() {
+        let corner = Some(Handle::ScaleCorner(6));
+        let by = Vec3::new(20.6, 39.5, 0.0);
+        let snapped = drag_beside(corner, by, Modifiers::COMMAND);
+        assert!(near(size(&snapped.body), Vec3::new(40.0, 60.0, 20.0)));
+        assert_eq!(snapped.guides.len(), 2);
+        let free = drag_beside(corner, by, Modifiers::COMMAND | Modifiers::ALT);
+        assert!(near(size(&free.body), Vec3::new(40.6, 59.5, 20.0)));
     }
 
     #[test]

@@ -15,7 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A Design tab before Prepare, for building models from basic shapes. It is unfinished:
   nine shapes can be added with one click, and moved, sized, turned and copied with the
   mouse or by typing exact numbers in the Properties card, which also has the name,
-  colour, hole, hide and lock settings. Shapes can be grouped, with holes cut out,
+  colour, hole, hide and lock settings. Dragged shapes and sides snap to the grid and to
+  other shapes, with a guide line; Alt leaves that out. Shapes can be grouped, with holes cut out,
   intersected, merged and mirrored. Every step can be undone, and the Edit menu says
   what it was. The design is saved in the project, and New, Open and closing ask about
   unsaved changes to it. A project with a design has format version 3; other projects
