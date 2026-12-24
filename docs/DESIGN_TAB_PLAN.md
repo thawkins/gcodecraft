@@ -1,0 +1,247 @@
+# GcodeCraft Design tab plan
+
+Date: 2026-12-24. Baseline: GcodeCraft 0.0.1-alpha.5. The specification is
+[DESIGN_TAB_SPEC.md](DESIGN_TAB_SPEC.md); its requirement IDs (FR-x.y) are cited
+below.
+
+## Rules for every task
+
+1. **G-code stays unchanged.** The slicer (`slicer.rs`), `pipeline.rs`,
+   `gcode.rs` and every existing golden output are not edited. A design reaches
+   the slicer only as `model::Mesh` plus `PlacedObject`, exactly like an
+   imported model.
+2. **Style is GcodeCraft's.** Every colour comes from `theme.rs`, every card
+   from `widgets::card`, every two-column row from `widgets::settings_grid` /
+   `widgets::row`, grouped settings from the accent-bar `group` pattern, and
+   floating viewport panels from the `tool_bar` frame. No new fonts; egui
+   default fonts only. Source comments and UI strings are ASCII.
+3. **Licence hygiene (spec section 2).** Nothing is copied or adapted from the
+   Layerling repository (AGPL-3.0-only): no source, identifiers, comments,
+   icons, images, translations, tables or model files. Only MIT/Apache-2.0
+   compatible crates are added, and each new dependency names its licence in
+   the commit message and in the dependency table below.
+4. **Done means:**
+   * new unit tests in the module's inline `#[cfg(test)] mod tests` pass under
+     `timeout 1500 cargo nextest run` (this binary-only crate keeps its tests
+     inline, as every existing module does);
+   * `cargo clippy --all-targets` has zero warnings;
+   * `cargo fmt --check` passes (run `cargo fmt` after every `.rs` edit);
+   * no `.unwrap()`/`.expect()` on user-facing paths, no `unsafe`, exhaustive
+     matches on project enums;
+   * UI changes have a screenshot check through the existing `--screenshot`
+     path, saved under `target/temp/`;
+   * documentation touched by the task is updated (`FEATURES.md`, `README.md`,
+     `QUICKSTART.md`, `CHANGELOG.md`, spec status notes).
+5. **Project files.** Every design field is saved and loaded in `.gcodecraft`
+   files. Missing or wrong-typed values fall back to defaults. Projects with no
+   design keep project version 2 and their current JSON shape.
+6. **Estimates** are working days for one developer with an agent; each task is
+   one commit, or one PR. Stage files by name; commit only; never push.
+
+## Global constraints
+
+- Single binary crate `gcodecraft` (no `lib.rs`, no workspace crates):
+  new code goes in `src/design/` and `src/app/design_ui.rs`.
+- `src/design/` modules except `tools.rs`, `view.rs` and `snap.rs` must not
+  import `egui`, matching how `slicer`, `model`, `geometry` and `formats` stay
+  UI-free today.
+- Coordinates: millimetres, Z-up, plate centre at the origin, rotations in
+  degrees; plate size from the current `Printer`.
+- Background work follows the existing `start_slice`/`poll_slice` pattern
+  (`src/app.rs`): `std::thread`, `mpsc::channel`, `Arc<AtomicU32>` progress,
+  polled at the top of `App::ui`.
+- Every geometry operation behind the `design::kernel::Kernel` trait, so the
+  kernel can be replaced without touching the document, UI or scene tests.
+
+## Dependency table (to fill at each spike, licences verified there)
+
+| Crate | Licence (verify) | Used for | Added at | Verified on Linux/macOS/Windows |
+|---|---|---|---|---|
+| `manifold3d` (bindings to Manifold) | crate: verify; kernel Apache-2.0 | CSG booleans, extrusion, hull | M0.1 | pending |
+| `csgrs` (fallback) | verify | pure-Rust CSG fallback | M0.1 if chosen | pending |
+| B-rep kernel candidate (OCCT bindings or `truck-*`) | verify | fillet, chamfer, shell, offset, STEP | M3.1 | pending |
+
+## Milestone overview
+
+| Milestone | Theme | Requirements | Estimate | Version | Status |
+|---|---|---|---|---|---|
+| M0 | Foundations and kernel spike | FR-1.x, FR-2.1..2.4, FR-4.x | 10-14 days | 0.1.0 | Planned |
+| M1 | Core modelling and handoff | FR-2.5..2.7, FR-3.1..3.3, FR-5.1..5.5, FR-6.1..6.3/6.5..6.6, FR-12.x, FR-13.x, FR-14.1..14.3, FR-11.1..11.2 | 20-25 days | 0.2.0 | Planned |
+| M2 | Layout and precision | FR-5.6..5.8, FR-5.10, FR-6.4, FR-6.7 | 12-16 days | 0.3.0 | Planned |
+| M3 | Edge treatments and body ops | FR-7.1..7.9 | 18-25 days | 0.4.0 | Planned |
+| M4 | Sketches and body creation | FR-8.1..8.7, FR-2.3 (sketch) | 18-25 days | 0.5.0 | Planned |
+| M5 | Fitting parts and print checks | FR-9.x, FR-10.1..10.4, FR-3.4 | 18-25 days | 0.6.0 | Planned |
+| M6 | Print preparation and export | FR-10.5..10.6, FR-11.2..11.7, FR-7.10, FR-2.6 | 12-18 days | 0.7.0 | Planned |
+| M7 | Polish and parity | FR-3.5, FR-5.9, FR-14.4, FR-15.x | 8-12 days | 0.8.0 | Planned |
+
+The estimates add up to roughly 120-160 working days. M1 is the first
+independently useful release: a model can be built, saved and sliced. M0 and M1
+are the critical path; M4 and M5 can start only after their kernel decisions.
+
+## M0: Foundations and kernel spike (0.1.0)
+
+Goal: a Design tab opens before Prepare, holds a validated document, evaluates
+a primitive through the chosen kernel off the UI thread, and draws it in the
+GcodeCraft viewport.
+
+| ID | Task | Done when | Est. |
+|---|---|---|---|
+| M0.1 | **Geometry kernel spike.** Add a build-only test crate or example that compiles `manifold3d` and `csgrs` on Linux, macOS and Windows CI. Run the 12-case boolean suite from spec section 9.1 (coincident faces, touching boxes, tangent hole, enclosed void, nested group, thin sliver, tiny feature, non-manifold rejection, deterministic order, large operands timing, watertightness, volume check). Record the decision with measured numbers in spec section 7.1 and the dependency table. | CI builds the chosen crate on all three OS; decision recorded; licence confirmed MIT-compatible. | 3 |
+| M0.2 | **Design tab shell.** Add `Mode::Design` ordered before `Mode::Prepare` (`src/app.rs`), the Design entry first in the label array (`src/app/prepare_ui.rs`), the dispatch branch in `App::ui`, a right panel of empty `widgets::card` cards, an empty design viewport reusing `Camera` and `draw_plate`, and the `--design` flag. | Screenshot of the tab strip shows Design first; tab-order unit test on the label array; Prepare, Preview and Device screenshots unchanged. | 2 |
+| M0.3 | **Design document model.** Create `src/design/mod.rs`, `primitive.rs`, `body.rs`: ids, plates, bodies, transforms, primitive params, selection type, validation (unique ids, resolved references, cycle rejection, clamping), revision counter. Register the modules in `src/main.rs`. | Unit tests: validate accepts a valid document, rejects duplicate ids, dangling groups and cycles; clamping of sizes/rotations. | 2.5 |
+| M0.4 | **Kernel trait and evaluation pipeline.** Create `src/design/kernel.rs` (trait + chosen implementation adapter) and `src/design/scene.rs` (dirty tracking, background `EvalJob` thread + channel + progress, mesh cache, bounds, volume, watertight check). Primitives evaluate to `model::Mesh` triangle soup. | Tests: each primitive's volume and bounds within tolerance; watertight check passes; a superseded job does not install stale results; app remains responsive in manual check. | 3 |
+| M0.5 | **Design viewport rendering.** `src/design/view.rs`: draw evaluated bodies on top of `view3d` (solid shading, hole tint + dashed outline, selection and hover outlines), picking with tolerance, draw cache keyed by camera + document revision. | Tests: picking returns the front-most body; cache rebuilds on revision change only. Screenshot of one box on the plate with selection outline. | 2.5 |
+
+## M1: Core modelling and handoff (0.2.0)
+
+Goal: build a bracket from a box and a cylindrical hole, save it in a project,
+send it to Prepare and slice it. This is the first usable release (spec
+acceptance scenario A1).
+
+| ID | Task | Done when | Est. |
+|---|---|---|---|
+| M1.1 | **Primitive library and Shapes card.** Box, Cylinder, Cone, Sphere, Tube, Torus, Wedge, Prism/Pyramid parameter types with defaults; Shapes card grid with icons in the style of `tool_icons`; click adds at plate centre, selected. | Tests: default params, bounds/volume of each primitive; adding from the card adds one body and selects it; undo removes it. Screenshot of the card. | 2.5 |
+| M1.2 | **Design gizmo transforms.** Move (X/Y plus new Z arrow), Scale (uniform corner handles plus per-axis faces), Rotate rings; drag maths reusing `gizmo` helpers (`ring_turn`, `scale_ratio`, `screen_angle`); one undo step per drag; Alt-drag copies; Shift axis lock. | Tests: drag maths for move/scale/rotate; Alt-drag adds a copy; undo restores the prior transform. Screenshot of handles on a selected body. | 3 |
+| M1.3 | **Properties card.** Position X/Y/Z (centre or left/front reference toggle), Size X/Y/Z, Rotation X/Y/Z, colour swatches, Hole toggle, rename, duplicate, delete, lock, visibility; exact numeric commit as one undo step. | Tests: numeric edit changes bounds as expected; invalid values clamp; hole toggle flips rendering class. Screenshot. | 2.5 |
+| M1.4 | **Holes, grouping and booleans.** Hole subtraction inside a group, boolean Group (union solids, subtract holes), Ungroup (bake or dissolve), Intersect, Mirror (copy or flip), nested groups evaluated inside-out through the kernel trait. Add the 12-case robustness suite as permanent tests. | Tests: cube minus cylinder equals expected volume; nested group; coincident faces; intersect; mirror; ungroup bakes to one body. Watertight on every result. | 4 |
+| M1.5 | **Design undo/redo and history integration.** `History<DesignState>` wiring, named steps ("Moved Box", "Grouped 3 objects"), Ctrl+Z/Ctrl+Y/Ctrl+Shift+Z scoped to Design, shared Edit menu acting on the active tab, `design_dirty` in the unsaved-changes fingerprint and New/Open/close prompts. | Tests: every edit type undoes to an equal fingerprint and redoes; unsaved prompt appears after a design edit; shortcuts inactive outside Design. | 2.5 |
+| M1.6 | **Project persistence.** `src/project.rs`: optional `design` block, project version 3 only when a design is present, lenient load with warning, `DesignDoc` serialise/parse equality, mesh table via the existing base64 f32 codec, `PlacedObject.source_design` optional field. | Tests: design round trip equal; version 2 fixture unchanged and byte-identical in shape; corrupt design loads empty with warning; v3 project reports newer version to a v2 reader path; mesh written once per body. | 2.5 |
+| M1.7 | **Send to Prepare handoff.** `src/design/io.rs` handoff: evaluated solids -> `Mesh` -> `PlacedObject` on mapped plates, create missing Prepare plates, replace previously sent objects carrying over overrides/ranges/modifiers, refuse on dirty/failed/non-watertight, run fit check; "Send to Prepare" top-bar button, and Slice in Design sends first. | Tests: handoff maps plate/name/position; re-send replaces 1:1 and keeps overrides; manual Prepare objects untouched; refusal leaves Prepare unchanged. Acceptance A1 slices to valid G-code. | 3 |
+| M1.8 | **Design import and export STL/OBJ/3MF.** Import STL/OBJ/3MF as mesh bodies with `repair::repair` and a status report; export selection or scene to STL, 3MF (names, colours, filament index) and OBJ (with colours), with join vs keep-overlapping option. | Tests: STL/OBJ/3MF round trip bounds and volume; 3MF multi-object stays separate; export selection only. | 2.5 |
+| M1.9 | **Docs and acceptance demo.** Update `FEATURES.md`, `README.md`, `QUICKSTART.md`, `CHANGELOG.md`; scripted demo (bracket from box + cylinder hole + group, send, slice); screenshots. | All existing tests pass; acceptance scenario A1 recorded with a screenshot; docs describe the Design tab. | 1 |
+
+## M2: Layout and precision (0.3.0)
+
+Goal: parts sit exactly where they should: snapping, workplanes, set-down on
+faces, align, guides, measurements, arrays (spec acceptance scenario A2).
+
+| ID | Task | Done when | Est. |
+|---|---|---|---|
+| M2.1 | **Snapping engine.** `src/design/snap.rs`: plate grid (1 mm, finer close in), plate centre, body bounding edges and centres; visual guide line; Alt suspends; Shift axis lock; resize snapping to faces and inside walls, corner handles snap both sides. | Tests: each snap target wins at the expected distance; Alt suspends; Shift locks; corner snap adjusts two axes. Screenshot of a snap guide. | 3 |
+| M2.2 | **Workplane tool.** `src/design/workplane.rs`: place on a planar face, base plane, or typed offset; placing and adding shapes aligned to it; saved in the document; indicator drawn on the plate. | Tests: ray-hit face gives the plane's origin/normal; a shape added on a workplane is positioned in that plane; round trip. | 2.5 |
+| M2.3 | **Set down on faces.** Face tool picks the face under the pointer and rests the selection on it (including sloped), keeping upright; Shift sinks it with the top flush. | Tests: setting down each face of a rotated box lands it on that face; Shift sink puts the top at the face height. | 2 |
+| M2.4 | **Align and align faces.** Move selection's bounds edges or centres to the selection's reference along X/Y/Z; align-a-face-to-a-face with optional gap; centre middles in the same step. | Tests: each align mode gives coincident bounds within 0.01 mm; gap applied; centres align. | 2.5 |
+| M2.5 | **Reference points and guide lines.** Right-click menu to mark centre, corners and edge midpoints; drag or type coordinates; guide lines parallel to top-face edges at an offset; both saved and used as snap targets. | Tests: marks save/load, snapping hits them, guide offset correct. | 2 |
+| M2.6 | **Measure tools.** Tape measure, framing square and protractor overlays snapping to corners/edges, showing distance/angle; readout in the status bar. | Tests: distance and angle maths; snapping picks the right corner. Screenshot of an overlay. | 2 |
+| M2.7 | **Multi-select, arrays and pivot.** Multi-selection transform; Array (linear, grid, circular) as an editable pattern feature; per-body pivot (type or drag, snaps to corners/midpoints/face centres, saved). | Tests: array counts and spacing; transform applies to all selected; pivot round trip and rotation about pivot. | 2.5 |
+| M2.8 | **Bundles and object tree.** Non-boolean Bundle group (moves/copies as one, children editable); object tree card with parent/child rows, reorder, hide/lock columns. | Tests: bundle moves children together and survives save/load; tree order matches document. Screenshot of the tree. | 1.5 |
+
+## M3: Edge treatments and body ops (0.4.0)
+
+Goal: finish edges and reshape solids (spec acceptance scenario A3). Opens with
+the B-rep kernel decision (spec section 7.2).
+
+| ID | Task | Done when | Est. |
+|---|---|---|---|
+| M3.1 | **B-rep kernel spike and decision.** Evaluate OCCT bindings and `truck-*` (plus mesh approximation as fallback) on: build on three OS, licence, fillet/chamfer on a box edge and cylinder rim, shell, offset, STEP write/read, determinism, size. Record the decision in spec section 7.2 and the dependency table. | Decision recorded; CI builds the selected dependency or the fallback path is confirmed; licence checked. | 4 |
+| M3.2 | **Edge and face selection UI.** Hover highlight of the nearest edge/loop or face of the selected body, click to toggle in the selected set, Ctrl/Shift extends; drawn in the design view. | Tests: hit-test picks the expected edge of a box and rim of a cylinder; selection draws. Screenshot. | 2 |
+| M3.3 | **Fillet feature.** Radius, convex or concave, selected edges; stored as an editable/removable feature; recompute on parameter edit; failure reported on the body without losing the last good mesh. | Tests: box fillet volume within tolerance and watertight; edit radius changes result; remove restores original; concave case. | 4 |
+| M3.4 | **Chamfer feature.** Distance, convex or concave, editable and removable, same feature plumbing as fillet. | Tests: 45 degree chamfer volume; edit and remove. | 1.5 |
+| M3.5 | **Shell/hollow.** Wall thickness and one or more open faces; inner offset computed by the kernel. | Tests: hollow box volume matches wall thickness; open-face variant opens the picked face; watertight. | 3 |
+| M3.6 | **Split, offset and stretch.** Split at a chosen plane keeping either or both sides (each closed, resting on plate); offset grow/shrink; stretch region beyond a plane. | Tests: split cube gives two closed half volumes; offset changes bounds by the amount; stretch moves one end. | 3 |
+| M3.7 | **Delete face, punch/cut-out, hull, adapter.** Delete a picked face; punch through with a sketch or body; convex hull of a selection; adapter between two profiles; simplify mesh within a tolerance keeping sharp edges and hole rims. | Tests: hull volume/bounds; punch hole present; simplify reduces triangles while bounds hold; delete face reports kernel outcome. | 3 |
+| M3.8 | **Docs and screenshots.** Document edge treatments in `FEATURES.md` and spec status; screenshots of fillet, shell and edge selection. | Acceptance A3 recorded; tests and clippy clean. | 1 |
+
+## M4: Sketches and body creation (0.5.0)
+
+Goal: draw exact 2D profiles and turn them into solids (spec acceptance
+scenario A4).
+
+| ID | Task | Done when | Est. |
+|---|---|---|---|
+| M4.1 | **Sketch data model.** `src/design/sketch.rs`: points, line segments, arcs, circles, rectangles, polygons, splines; constraints/dimensions data; serialisation and round trip; profile loop detection with holes. | Tests: loop detection finds outer + hole; round trip equality; invalid open loops reported. | 2.5 |
+| M4.2 | **Sketch editor.** Draw tools on the active workplane with snapping and live length/angle readout, typed exact length/angle, delete and trim; entered from a Sketch tool or by editing an existing sketch. | Tests: drawing maths on an arbitrary workplane; typed length places the endpoint exactly; trim joins remaining curves. Screenshot of a sketch. | 4 |
+| M4.3 | **Extrude and revolve.** Extrude a closed profile by a depth (both directions option); revolve a profile about an axis by an angle; both create or update a body and stay editable features. | Tests: extruded rectangle volume; revolved ring volume within tolerance; edit depth recomputes. | 3 |
+| M4.4 | **Sweep and loft.** Sweep a profile along a path curve; loft between two or more profiles; option for ruled vs smooth. | Tests: swept circle volume against length; loft between two squares gives expected volume bounds; watertight. | 3 |
+| M4.5 | **Constraints and dimensions.** Length, angle, coincidence and equal constraints with a small solver; editing a dimension updates geometry; over-constrained sketches reported. | Tests: solver returns expected positions for each constraint type; over-constrained case is reported, not looped. | 4 |
+| M4.6 | **Image underlay trace.** Place an image on the workplane with scale and opacity, trace it into lines using the existing image decode path. | Test: underlay placement transform; save/load keeps image reference; screenshot. | 1.5 |
+| M4.7 | **SVG and DXF import as sketches.** Parse SVG paths and DXF line/arc/circle entities into sketch curves, approximating curves within a tolerance. | Tests: a square with a circle hole in each format imports with expected area; arcs kept where possible. | 2 |
+
+## M5: Fitting parts and print checks (0.6.0)
+
+Goal: generate the parts that must fit together and check the design before
+slicing (spec acceptance scenario A5).
+
+| ID | Task | Done when | Est. |
+|---|---|---|---|
+| M5.1 | **Threads, screws and nuts.** `src/design/parts.rs`: thread generator for ISO metric, UNC/UNF, G and NPT on a stud or inside a hole, with pitch/diameter presets and clearance; screw and nut presets. | Tests: thread profile pitch and depth for each standard; stud and matching nut clear by the set clearance; volume within tolerance. | 4 |
+| M5.2 | **Insert and magnet holes.** Heat-set insert and magnet hole presets (diameter/depth from table, clearance, optional bottom slot). | Tests: hole diameter/depth match preset; saved with feature params. | 1.5 |
+| M5.3 | **Lids, hinges, cable chain.** Snap, latch and gasket lids; print-in-place hinge; cable chain link generator with count. | Tests: lid fits the box opening with the set gap; hinge knuckles rotate without overlap in the clearance check; chain link count. | 3.5 |
+| M5.4 | **Gears.** Spur gear and worm with throated worm wheel from module, teeth and pressure angle; correct tooth profile and bore. | Tests: tooth count, pitch diameter and outer diameter match formulas; two meshing gears' centres equal the sum of pitch radii. | 3 |
+| M5.5 | **Pulleys.** GT2, V-groove and rope pulleys with optional thrust ring and bearing seat; tooth count or groove profile parameters. | Tests: pitch circumference matches teeth x pitch; groove dimensions; bearing seat diameter. | 2.5 |
+| M5.6 | **Clearance check and support rib.** Minimum gap and collision marking between selected parts; rib under a chosen lower face of a tilted part. | Tests: two boxes with a known gap report it; overlapping pair flags collision; rib bounds touch the face. | 2 |
+| M5.7 | **Helper shape library.** Gridfinity bin and baseplate, hole patterns, springs, vases, name tags, text and text along a curve, cookie cutters, molds, fan parts, pattern/stencil plates. Each is a parametric body with its Parameters card. | Tests for one representative of each family (bounds/volume or feature count); library card grouped; screenshots. | 4 |
+| M5.8 | **Print check and analysis.** `src/design/check.rs`: thin walls for nozzle diameter, floating/poorly supported parts, overhangs over the support angle, open meshes, out-of-plate parts; per-layer analysis at the current layer height; click focuses the view; findings listed in the Print check card. | Tests: thin-wall plate flagged, supported part not, floating part flagged, open mesh flagged; layer analysis order bottom-up. Screenshot of findings. | 3.5 |
+| M5.9 | **Overhang display and estimates.** Hatch faces steeper than the support angle; volume, mass and filament length using the Prepare filament density/diameter. | Tests: overhang classification on a known slope; mass matches volume x density; filament length matches cross-section. Screenshot. | 1.5 |
+
+## M6: Print preparation and export (0.7.0)
+
+Goal: multiple plates, colours and exchange formats (spec acceptance scenario
+A6).
+
+| ID | Task | Done when | Est. |
+|---|---|---|---|
+| M6.1 | **Design plates.** Several design plates with the printer bed outline, active plate switching, bodies assigned to the plate they stand on, arrange on plates; plate bar matching Prepare's look. | Tests: assigning a body to a plate; arrange adds plates as needed; save/load. Screenshot. | 2.5 |
+| M6.2 | **Colour painting and multicolour.** Paint a body or its faces with a colour; assign colours to printer filament indices; colour shown in the view and kept in the model. | Tests: colours survive save/load; export maps colour to filament index. | 2.5 |
+| M6.3 | **Colour export formats.** 3MF with names, colours and filament number; OBJ with colours; keep-overlapping option; one-click 3MF export of the active plate. | Tests: exported 3MF/OBJ contain names and colours; keep-overlapping writes whole bodies. | 2.5 |
+| M6.4 | **SVG, DXF and PNG export.** Top view as SVG/DXF with true arcs and circles; current view as SVG line art; current view as PNG. | Tests: exported square/round profile dimensions match; SVG/DXF parse back to the expected area; PNG size matches view. | 2 |
+| M6.5 | **STEP import/export and make exact.** Gated on M3.1: write solids as STEP and read STEP into bodies; make-exact rebuilds a mesh as a body; if the chosen kernel lacks it, the menu entries are disabled with a reason. | Tests: STEP round trip volume within tolerance (if available); disabled state otherwise. Decision recorded in spec section 7.2. | 3 |
+| M6.6 | **1:1 drawing export (PDF/SVG).** Front, top and right views in first-angle layout, bordered sheet, title block, hidden edges, overall dimensions, hole tables; page sizes A4/A3/Letter/Tabloid, multi-page for larger drawings. | Tests: view projection coordinates; drawing dimensions at 1:1; dimensions and hole tables present (if the PDF writer exists; otherwise SVG first and PDF second). | 3 |
+| M6.7 | **Notes.** Text notes anchored to a point or body, shown in the view, saved with the design. | Tests: note position/round trip; toggling visibility. | 1 |
+
+Note: `doc_export` style PDF writing does not exist in this repo yet; if M6.6
+requires a PDF writer, it is a separate prerequisite task sized in the M6.6
+spike, and SVG drawing export ships first.
+
+## M7: Polish and parity (0.8.0)
+
+Goal: the workflow comforts that make the tab pleasant to use (spec acceptance
+scenario A7).
+
+| ID | Task | Done when | Est. |
+|---|---|---|---|
+| M7.1 | **Imperial units.** Display and numeric entry in inches as fractions or decimals; grid steps in inches; all design fields convert on display only. | Tests: round-trip mm <-> inch displays; fraction parsing/formatting; grid labels. | 2 |
+| M7.2 | **Command search (Ctrl+K).** Search over tools, shapes and commands by name; Enter runs the command; shortcut shown beside entries. | Tests: search finds Fillet and Box; Enter runs the action. Screenshot. | 2 |
+| M7.3 | **Detail level and view modes.** Slider hides aids in steps (notes, labels, dimensions, guides, axis arrows, grid), hold-to-peek; focus/presentation modes hiding panels with Esc to return. | Tests: detail level maps to visibility flags; presentation mode hides panels. Screenshots. | 2 |
+| M7.4 | **History view.** Scrub earlier states without changing the document; export or fork from a scrubbed state. | Tests: scrub shows an earlier fingerprint; export uses that state; document unchanged. | 1.5 |
+| M7.5 | **Custom shortcuts and favourites.** Rebind commands, favourite shapes/tools shown in a bar beside File. | Tests: binding round trip; favourite action runs. | 2 |
+| M7.6 | **Final docs and parity checklist.** Update spec appendix statuses, `FEATURES.md`, `README.md`, `QUICKSTART.md`, `CHANGELOG.md`; run the full acceptance list. | All acceptance scenarios pass; suite, clippy and fmt clean. | 1 |
+
+## Order and checkpoints
+
+1. **After M0:** Design tab opens before Prepare; a primitive evaluates on a
+   background job and draws; existing tests and G-code fixtures unchanged.
+2. **After M1:** acceptance A1 passes: a bracket built from a box and a
+   cylinder hole, grouped, saved in a project, sent to Prepare and sliced.
+3. **After M2:** acceptance A2 passes: flush placement via snapping and align,
+   workplane on a face, shape set down on a slope.
+4. **After M3:** acceptance A3 passes: filleted, hollowed box with editable and
+   removable features.
+5. **After M4:** acceptance A4 passes: sketch with hole, extrude and revolve.
+6. **After M5:** acceptance A5 passes: matching thread pair, spur gear,
+   clearance check, print check.
+7. **After M6:** acceptance A6 passes: two plates, colour export, 3MF/SVG/PNG
+   output, STEP status recorded.
+8. **After M7:** acceptance A7 passes; parity checklist in the spec appendix
+   marked.
+
+Re-plan M3, M4, M5 and M6 after the M3.1 B-rep kernel decision, because the
+available kernel changes what those milestones can deliver.
+
+## Risks
+
+| Risk | Mitigation |
+|---|---|
+| B-rep kernel (fillet/chamfer/shell/STEP) is missing or too heavy | M3.1 spike before any edge-treatment work; CSG-only fallback; unavailable features disabled with a reason rather than shipped broken |
+| CSG kernel does not build on a platform | M0.1 spike builds all three OS in CI; `csgrs` fallback behind the same trait |
+| Layerling's feature surface is far larger than the estimate | Milestone gates; M1 independently useful; Appendix A priorities; cut M6.6/M6.5 first |
+| Design data breaks older projects | Version 3 only when design present; version 2 shape untouched; lenient loading; fixtures in tests |
+| Viewport slows with heavy meshes | Revision-keyed draw cache, tessellation tolerance, simplify, background evaluation |
+| Licence contamination | Clean-room rule enforced in review; dependency table records licences |
+
+## Not planned
+
+AI/MCP bridge, AI notes, shared server/browser storage, start-page design
+library with folders and backup, 28-language translations, 3D mouse/tablet,
+the Layerling `postMessage` embedding protocol, online update notices. These are
+outside this specification (section 1.2); revisit only on a new request.
