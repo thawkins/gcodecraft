@@ -3,6 +3,7 @@
 use super::body::{Body, BodyKind};
 use super::feature::Feature;
 use super::group::GroupOp;
+use super::sketch::Sketch;
 use super::Design;
 use std::cmp::Ordering;
 
@@ -90,6 +91,16 @@ fn changes(before: &Design, after: &Design) -> String {
                 Ordering::Equal => "Moved",
             };
             format!("{verb} a guide")
+        }
+        None if before.sketches != after.sketches => {
+            let new = |s: &&Sketch| before.sketches.iter().all(|was| was != *s);
+            let gone = |s: &&Sketch| after.sketches.iter().all(|now| now.id != s.id);
+            let changed = after.sketches.iter().find(new);
+            match (before.sketches.iter().find(gone), changed) {
+                (Some(gone), _) => format!("Deleted {}", gone.name),
+                (None, Some(now)) => format!("Drew in {}", now.name),
+                (None, None) => "Changed the sketches".into(),
+            }
         }
         None if before.bundles != after.bundles => "Renamed a bundle".into(),
         None if before.bodies != after.bodies => "Changed the order".into(),

@@ -29,7 +29,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   faces picked; the sizes stay adjustable. A shape can be split at a plane, stretched,
   and grown or shrunk, and its triangles reduced. Holes, pockets and bosses can be
   deleted by their faces. One shape can be punched through another, and an adapter can
-  join two. Shapes can be wrapped in a hull, grouped, with holes cut out, intersected,
+  join two. Sketches can be drawn on the plate or the workplane with lines, arcs, circles,
+  rectangles, polygons and smooth curves, with typed sizes, and trimmed; nothing is made
+  from them yet. Shapes can be wrapped in a hull, grouped, with holes cut out, intersected,
   merged and mirrored, or kept together as a bundle without being joined. The Objects
   card shows them as a tree, with buttons to hide and lock, and its rows can be dragged.
   Every step can be undone, and the Edit menu says what it was. The design is saved in

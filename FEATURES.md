@@ -36,6 +36,7 @@ The Design tab is GcodeCraft's own. It is being built in steps, listed in
 | Deleting faces | **Yes (new)**: pick the faces of a hole, pocket or boss with the Edges tool and press Delete to take it away |
 | Splitting, stretching, offsetting, hull | **Yes (new)**: cut a shape at a plane and keep one or both sides, pull one end out, grow or shrink it, or wrap several shapes in one. Ungroup brings the original back. Offset is not for imported models |
 | Punch, adapter, simplify | **Yes (new)**: cut one shape right through another, join two shapes one above the other by a piece from face to face (hollow between two pipes), or reduce the number of triangles within a tolerance |
+| Sketching | **Partly (new)**: with the Sketch tool (K), draw lines, arcs, circles, rectangles, polygons and smooth curves on the plate or the workplane; type exact sizes while drawing, drag points and trim lines. Closed outlines and holes are found; making solids from them is still to come |
 | Sketches, text | Not yet |
 
 ## Preparing models
