@@ -30,6 +30,7 @@ The Design tab is GcodeCraft's own. It is being built in steps, listed in
 | Align | **Yes (new)**: bring selected shapes in line by their sides or middles; or, with the Align faces tool (A), put a face of one shape against a face of another, with an optional gap |
 | Reference points and guide lines | **Yes (new)**: right-click a shape to mark a corner, an edge's or face's middle, or any place, or to add a line beside an edge; drag them or type their numbers; shapes snap to them |
 | Measure | **Yes (new)**: the Measure tool (T) shows the distance, the width, depth and height, or the angle between points; it picks corners and edges |
+| Moving several shapes, arrays, pivot | **Yes (new)**: selected shapes move, turn and size together; a shape can be repeated in a line, grid or circle whose count and spacing stay adjustable; the point a shape turns about can be dragged or typed |
 | Sketches, text, rounded edges | Not yet |
 
 ## Preparing models

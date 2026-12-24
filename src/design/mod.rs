@@ -4,6 +4,7 @@
 //! A `DesignDoc` can only be changed through `DesignDoc::edit`, which tidies the numbers,
 //! checks the result and refuses the whole edit when it breaks a rule.
 
+pub mod array;
 pub mod body;
 pub mod file;
 pub mod fixture;

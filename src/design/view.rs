@@ -223,6 +223,18 @@ pub fn draw_mark(painter: &egui::Painter, cam: &Camera, rect: Rect, mark: &MarkK
     }
 }
 
+/// Draws the point a body turns about.
+pub fn draw_pivot(painter: &egui::Painter, cam: &Camera, rect: egui::Rect, at: Vec3) {
+    if let Some((p, _)) = cam.project(at, rect) {
+        painter.circle(
+            p,
+            5.0,
+            crate::gizmo::ORANGE,
+            Stroke::new(1.5, Color32::WHITE),
+        );
+    }
+}
+
 /// Draws a measurement's lines, a dot at each picked point, and the numbers.
 pub fn draw_measurement(
     painter: &egui::Painter,

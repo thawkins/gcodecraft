@@ -468,9 +468,12 @@ DesignDoc {
   `SketchSolid { sketch, feature }`, `Generated(Generator)`.
 - A group is itself a body, so it is moved, sized, coloured, copied and made a
   hole like any other. It owns its member bodies, placed from its middle, and
-  their finished shape, so nothing can be in two groups or inside itself.
+  their finished shape, so nothing can be in two groups or inside itself. An
+  array is a group with one member and a `Pattern` that says where the copies go.
+- A body's `pivot`, the point it turns about, is kept as a share of its size, so
+  it stays at its corner or middle when the body is sized.
 - Imported meshes are stored once in a design-level mesh table keyed by id.
-- `Feature`: `Fillet`, `Chamfer`, `Shell`, `Mirror`, `Array`, `Split`,
+- `Feature`: `Fillet`, `Chamfer`, `Shell`, `Mirror`, `Split`,
   `Offset`, `DeleteFace`, `Extrude`, `Revolve`, `Sweep`, `Loft`,
   `Simplify`, `MakeExact`, `Thread`, `Gear`, `Pulley`, ... Each feature names
   its target body and its operands by id; evaluation order is a topological

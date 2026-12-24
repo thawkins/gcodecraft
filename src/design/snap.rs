@@ -86,13 +86,8 @@ pub struct Targets(Vec<Target>);
 
 impl Targets {
     /// The plate, the reference points and guide lines, and every shape on show, except
-    /// the body or mark that moves.
-    pub fn around(
-        design: &Design,
-        scene: &Scene,
-        body: Option<BodyId>,
-        mark: Option<MarkId>,
-    ) -> Self {
+    /// the bodies or the mark that move.
+    pub fn around(design: &Design, scene: &Scene, moving: &[BodyId], mark: Option<MarkId>) -> Self {
         let plate = |axis, middle| Target {
             axis,
             at: 0.0,
@@ -121,7 +116,7 @@ impl Targets {
                 }
             }
         }
-        for (_, shape) in scene.shown(design).filter(|(b, _)| Some(b.id) != body) {
+        for (_, shape) in scene.shown(design).filter(|(b, _)| !moving.contains(&b.id)) {
             let bounds = shape.bounds;
             for axis in Axis::ALL {
                 let mut faces = vec![axis.of(bounds.min), axis.of(bounds.max)];
@@ -274,7 +269,7 @@ mod tests {
             .expect("valid");
         let mut scene = Scene::default();
         scene.settle(&doc);
-        Targets::around(doc.design(), &scene, Some(moving), None)
+        Targets::around(doc.design(), &scene, &[moving], None)
     }
 
     /// Where a 10 mm cube's middle ends up along X when moved from 100 to `x`.
@@ -342,7 +337,7 @@ mod tests {
             across: Vec3::new(0.0, 1.0, 0.0),
             offset: 2.25,
         });
-        let targets = Targets::around(&design, &Scene::default(), None, None);
+        let targets = Targets::around(&design, &Scene::default(), &[], None);
         let from = cube(100.0, 100.0, 10.0);
         // Its middle to the point, and its front to the line.
         let by = Vec3::new(-59.0, -33.5, 0.0);
@@ -375,7 +370,7 @@ mod tests {
             .expect("valid");
         let mut scene = Scene::default();
         scene.settle(&doc);
-        let targets = Targets::around(doc.design(), &scene, Some(moving), None);
+        let targets = Targets::around(doc.design(), &scene, &[moving], None);
         let from = cube(0.0, 0.0, 20.0);
         let (at, guide) = targets.side(&from, Axis::X, 11.2, SCALE);
         assert!((at - 12.0).abs() < 0.01 && guide.is_some(), "{at}");

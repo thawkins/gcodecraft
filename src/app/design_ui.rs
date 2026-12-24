@@ -5,6 +5,7 @@
 
 mod marks;
 mod measuring;
+mod pivot;
 mod properties;
 
 use super::*;
@@ -27,13 +28,23 @@ use properties::{Grouping, MeasuredFrom};
 
 const HINT: &str = "Click a shape to select it · drag it or its handles to move (M), scale (S) or rotate (R) · Alt-drag to copy · drag empty space to turn the view · right-drag to pan · scroll to zoom";
 
-/// A body being moved, sized or turned with the mouse.
+/// Bodies being moved, sized or turned with the mouse.
 struct BodyDrag {
     drag: tools::Drag,
     /// Where the mouse last was.
     at: egui::Pos2,
-    /// Lines through what the body snapped to.
+    /// Lines through what they snapped to.
     guides: Vec<Guide>,
+}
+
+/// Bodies the mouse can take hold of.
+struct Held {
+    /// The body, or a box standing in for several.
+    body: Body,
+    /// The bodies in that box; none when there is one body.
+    several: Vec<Body>,
+    /// The box around the finished shapes.
+    bounds: Bounds,
 }
 
 /// What the Design screen works with.
@@ -65,6 +76,8 @@ pub(super) struct DesignTab {
     /// revision when it was clicked.
     first_face: Option<(BodyId, Face, u64)>,
     mark_drag: Option<marks::MarkDrag>,
+    /// Whether the pivot is being dragged.
+    pivot_drag: bool,
     measuring: measuring::Measuring,
     /// Where the right-click menu was opened.
     clicked: Option<marks::Clicked>,
@@ -96,6 +109,7 @@ impl Default for DesignTab {
             tool: Tool::default(),
             first_face: None,
             mark_drag: None,
+            pivot_drag: false,
             measuring: Default::default(),
             clicked: None,
             align_gap: 0.0,
@@ -200,11 +214,15 @@ impl DesignTab {
     pub(super) fn can_undo(&self) -> bool {
         self.drag.is_none()
             && self.mark_drag.is_none()
+            && !self.pivot_drag
             && (self.before.is_some() || self.history.can_undo())
     }
 
     pub(super) fn can_redo(&self) -> bool {
-        self.drag.is_none() && self.mark_drag.is_none() && self.history.can_redo()
+        self.drag.is_none()
+            && self.mark_drag.is_none()
+            && !self.pivot_drag
+            && self.history.can_redo()
     }
 
     /// What undo would take back, such as "Moved Box".
@@ -228,62 +246,89 @@ impl DesignTab {
         }
     }
 
-    /// The one selected body, if it can be changed, with the box around its finished shape
-    /// and the box its handles sit on.
-    fn handled(&self) -> Option<(&Body, Bounds, Frame)> {
-        let [id] = self.selection.ids() else {
-            return None;
-        };
-        let body = self.doc.design().body(*id)?;
-        if body.locked || !body.visible || body.plate != self.doc.design().active_plate {
-            return None;
+    /// These bodies, ready to be changed with the mouse, with the box around their
+    /// finished shapes; `None` when one can't be or its shape is not known yet.
+    fn held(&self, ids: &[BodyId]) -> Option<Held> {
+        let design = self.doc.design();
+        let free = |b: &&Body| !b.locked && b.visible && b.plate == design.active_plate;
+        let mut bodies = Vec::new();
+        let mut corners = Vec::new();
+        for id in ids {
+            bodies.push(design.body(*id).filter(free)?.clone());
+            let bounds = self.scene.body(*id)?.bounds;
+            corners.extend([bounds.min, bounds.max]);
         }
-        let bounds = self.scene.body(*id)?.bounds;
-        Some((body, bounds, tools::frame(self.tool, body, &bounds)))
+        let bounds = Bounds::of(corners);
+        let (body, several) = match bodies.len() {
+            1 => (bodies.remove(0), Vec::new()),
+            _ => (tools::stand_in(&bodies, &bounds)?, bodies),
+        };
+        Some(Held {
+            body,
+            several,
+            bounds,
+        })
     }
 
-    /// The handle under the mouse.
-    fn handle_at(&self, cam: &Camera, rect: egui::Rect, at: egui::Pos2) -> Option<Handle> {
-        let (_, _, frame) = self.handled()?;
-        gizmo::pick(cam, rect, &frame, &tools::handles(self.tool), at)
+    /// What is selected, if all of it can be changed.
+    fn handled(&self) -> Option<Held> {
+        self.held(self.selection.ids())
+    }
+
+    /// The handle under the mouse, and the box it is on.
+    fn handle_at(&self, cam: &Camera, rect: egui::Rect, at: egui::Pos2) -> Option<(Handle, Frame)> {
+        let held = self.handled()?;
+        let frame = tools::frame(self.tool, &held.body, &held.bounds);
+        let handles = tools::handles(self.tool, !held.several.is_empty());
+        Some((gizmo::pick(cam, rect, &frame, &handles, at)?, frame))
     }
 
     /// Takes hold of the handle or the body at `at`, if there is one; with `copy`, of a
-    /// copy when it is about to be moved.
+    /// copy when it is about to be moved. A selected body brings the whole selection.
     fn begin_drag(&mut self, cam: &Camera, rect: egui::Rect, at: egui::Pos2, copy: bool) {
-        let handle = self.handle_at(cam, rect, at).zip(self.handled());
-        let (mut id, grip) = if let Some((handle, (body, _, frame))) = handle {
-            (body.id, Grip::Handle(handle, frame))
+        let mut ids = self.selection.ids().to_vec();
+        let grip = if let Some((handle, frame)) = self.handle_at(cam, rect, at) {
+            Grip::Handle(handle, frame)
         } else if let Some(hit) = view::pick(cam, rect, &self.doc, &self.scene, at) {
+            if !ids.contains(&hit.body) {
+                ids = vec![hit.body];
+            }
             let plane = self.doc.design().workplane;
             let up = plane.map_or(Vec3::new(0.0, 0.0, 1.0), |p| p.normal());
-            (hit.body, Grip::Body { at: hit.point, up })
+            Grip::Body { at: hit.point, up }
         } else {
             return;
         };
-        if self.doc.design().body(id).is_none_or(|b| b.locked) {
-            return;
-        }
-        let Some(bounds) = self.scene.body(id).map(|shape| shape.bounds) else {
+        let Some(mut held) = self.held(&ids) else {
             return;
         };
         self.settle();
         if copy && grip.moves() {
-            // When the design is full, the body itself moves instead.
-            if let Some(Some(new)) = self.change(|d| d.duplicate(id)) {
-                id = new;
+            // When the design is full, the bodies themselves move instead.
+            let copied = self.change(|d| ids.iter().filter_map(|id| d.duplicate(*id)).collect());
+            if let Some(copied) = copied {
+                ids = copied;
+                let design = self.doc.design();
+                let copies: Vec<Body> = ids
+                    .iter()
+                    .filter_map(|i| design.body(*i))
+                    .cloned()
+                    .collect();
+                match &copies[..] {
+                    [one] => held.body = one.clone(),
+                    _ => held.several = copies,
+                }
             }
         }
-        let Some(body) = self.doc.design().body(id).cloned() else {
-            return;
-        };
-        self.selection.set(Some(id));
+        self.selection.set(None);
+        ids.iter().for_each(|id| self.selection.toggle(*id));
         let drag = tools::Drag {
-            body,
+            body: held.body,
+            several: held.several,
             grip,
             from: at,
-            bounds,
-            targets: Targets::around(self.doc.design(), &self.scene, Some(id), None),
+            bounds: held.bounds,
+            targets: Targets::around(self.doc.design(), &self.scene, &ids, None),
         };
         self.drag = Some(BodyDrag {
             drag,
@@ -396,7 +441,7 @@ impl DesignTab {
         self.tool = Tool::Move;
     }
 
-    /// Brings the dragged body to where the mouse is.
+    /// Brings what is dragged to where the mouse is.
     fn drag_to(&mut self, cam: &Camera, rect: egui::Rect, keys: egui::Modifiers) {
         let Some(BodyDrag { drag, at, guides }) = &mut self.drag else {
             return;
@@ -405,13 +450,16 @@ impl DesignTab {
             return;
         };
         *guides = dragged.guides;
-        let moved = dragged.body;
-        if self.doc.design().body(moved.id) == Some(&moved) {
+        let design = self.doc.design();
+        let still = |b: &Body| design.body(b.id) == Some(b);
+        if dragged.bodies.iter().all(still) {
             return;
         }
         self.change(|d| {
-            if let Some(body) = d.body_mut(moved.id) {
-                *body = moved;
+            for moved in dragged.bodies {
+                if let Some(body) = d.body_mut(moved.id) {
+                    *body = moved;
+                }
             }
         });
     }
@@ -819,7 +867,7 @@ impl GcodeCraftApp {
             // Where the button went down: the mouse has moved a little since.
             let at = ui.input(|i| i.pointer.press_origin());
             if let Some(at) = at.filter(|_| tab.picks_shapes()) {
-                if !tab.begin_mark_drag(cam, rect, at) {
+                if !tab.begin_pivot_drag(cam, rect, at) && !tab.begin_mark_drag(cam, rect, at) {
                     tab.begin_drag(cam, rect, at, keys.alt);
                 }
             }
@@ -833,6 +881,14 @@ impl GcodeCraftApp {
             }
             if !response.dragged() {
                 tab.end_drag();
+            }
+        } else if tab.pivot_drag {
+            if let Some(at) = pointer {
+                tab.drag_pivot_to(cam, rect, at, keys);
+            }
+            if !response.dragged() {
+                tab.pivot_drag = false;
+                tab.settle();
             }
         } else if tab.mark_drag.is_some() {
             if let Some(at) = pointer {
@@ -852,7 +908,9 @@ impl GcodeCraftApp {
             ui.ctx().request_repaint();
         }
         let free = response.hover_pos().filter(|_| !response.dragged());
-        let handle = free.and_then(|at| tab.handle_at(cam, rect, at));
+        let handle = free
+            .and_then(|at| tab.handle_at(cam, rect, at))
+            .map(|(h, _)| h);
         let hovered = free
             .filter(|_| handle.is_none() && tab.picks_shapes())
             .and_then(|at| view::pick(cam, rect, &tab.doc, &tab.scene, at))
@@ -896,14 +954,18 @@ impl GcodeCraftApp {
         if handle.is_some() || tab.drag.is_some() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
         }
-        if let Some((_, bounds, frame)) = tab.handled() {
+        if let Some(held) = tab.handled() {
             let active = tab.drag.as_ref().and_then(|d| match d.drag.grip {
                 Grip::Handle(handle, _) => Some(handle),
                 Grip::Body { .. } => None,
             });
-            let handles = tools::handles(tab.tool);
+            let frame = tools::frame(tab.tool, &held.body, &held.bounds);
+            let handles = tools::handles(tab.tool, !held.several.is_empty());
             gizmo::draw(&painter, cam, rect, &frame, &handles, handle, active);
-            size_label(&painter, cam, rect, &bounds);
+            size_label(&painter, cam, rect, &held.bounds);
+            if let Some(pivot) = tab.pivot() {
+                view::draw_pivot(&painter, cam, rect, pivot.pivot_point());
+            }
         }
         if let Some(text) = measured {
             self.status = text;
@@ -934,7 +996,10 @@ impl GcodeCraftApp {
             Tool::Scale => {
                 "Drag a corner to size the shape evenly, or a side for one direction (Ctrl swaps)"
             }
-            Tool::Rotate => "Drag a ring to turn the shape in 15 degree steps (Ctrl: any angle)",
+            Tool::Rotate => {
+                "Drag a ring to turn the shape in 15 degree steps (Ctrl: any angle), or the \
+                 dot to set the point it turns about"
+            }
             Tool::Face => {
                 "Click another shape's face, or the plate, to set the selection down there \
                  (Shift: into it), or its own face to lay that on the plate"
@@ -973,6 +1038,32 @@ mod tests {
         tab.undo();
         tab.undo();
         assert!(names(&tab).is_empty() && !tab.can_undo());
+    }
+
+    #[test]
+    fn test_a_selected_shape_brings_the_whole_selection() {
+        let mut tab = DesignTab::default();
+        for _ in 0..2 {
+            tab.add_shape(Primitive::DEFAULTS[0]).expect("valid");
+        }
+        tab.change(|d| d.bodies[1].position = Vec3::new(-60.0, 40.0, 10.0));
+        tab.settle();
+        let ids: Vec<BodyId> = tab.doc.design().bodies.iter().map(|b| b.id).collect();
+        tab.selection.set(None);
+        ids.iter().for_each(|id| tab.selection.toggle(*id));
+        tab.scene.settle(&tab.doc);
+        drag_box(&mut tab, false);
+        assert_eq!(places(&tab), [30.0, -30.0]);
+        assert_eq!(tab.selection.ids(), ids);
+        tab.undo();
+        assert_eq!(places(&tab), [0.0, -60.0]);
+        drag_box(&mut tab, true);
+        assert_eq!(places(&tab), [0.0, -60.0, 30.0, -30.0]);
+        // A shape that is not selected goes alone.
+        tab.undo();
+        tab.selection.set(Some(ids[1]));
+        drag_box(&mut tab, false);
+        assert_eq!(places(&tab), [30.0, -60.0]);
     }
 
     /// Drags the only box by its top, 30 mm to the right.
