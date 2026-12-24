@@ -5,11 +5,11 @@
 //! ready, so the window never waits for geometry. A newer edit abandons the running job;
 //! until its own answer arrives the last good mesh of each body stays.
 
-use super::body::{Body, BodyKind};
+use super::body::Body;
 use super::kernel::{is_watertight, Kernel};
 use super::outline::Edges;
 use super::{check_triangles, BodyId, Design, DesignDoc};
-use crate::geometry::{Bounds, Vec3};
+use crate::geometry::Bounds;
 use crate::model::Mesh;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -31,21 +31,18 @@ pub struct Evaluated {
     pub volume: f64,
 }
 
-/// The parts of a body its mesh depends on; its name or colour can change freely.
-#[derive(Clone, Debug, PartialEq)]
-struct Recipe {
-    kind: BodyKind,
-    position: Vec3,
-    rotation: Vec3,
-}
+/// A body as its mesh was worked out from it. Two count as equal when they give the same
+/// mesh; a name or colour can change freely.
+#[derive(Clone, Debug)]
+struct Recipe(Body);
 
-impl Recipe {
-    fn of(body: &Body) -> Self {
-        Self {
-            kind: body.kind.clone(),
-            position: body.position,
-            rotation: body.rotation,
-        }
+impl PartialEq for Recipe {
+    fn eq(&self, other: &Self) -> bool {
+        let (a, b) = (&self.0, &other.0);
+        a.kind == b.kind
+            && a.features == b.features
+            && a.position == b.position
+            && a.rotation == b.rotation
     }
 }
 
@@ -53,11 +50,7 @@ type Answer = Result<Evaluated, String>;
 
 /// Works out one body.
 fn evaluate(_: BodyId, recipe: &Recipe) -> Answer {
-    let mut mesh = recipe.kind.mesh();
-    for v in mesh.triangles.iter_mut().flatten() {
-        *v = v.turned(recipe.rotation) + recipe.position;
-    }
-    let solid = recipe.kind.solid(&mesh)?;
+    let solid = recipe.0.solid()?;
     let mesh = solid.to_mesh();
     check_triangles(mesh.triangles.len()).map_err(|e| e.to_string())?;
     if !is_watertight(&mesh) {
@@ -163,7 +156,7 @@ impl Scene {
         let changed: HashMap<BodyId, Recipe> = design
             .bodies
             .iter()
-            .map(|b| (b.id, Recipe::of(b)))
+            .map(|b| (b.id, Recipe(b.clone())))
             .filter(|(id, recipe)| self.entries.get(id).is_none_or(|e| e.recipe != *recipe))
             .collect();
         // The running job is already doing exactly this (a colour changed, say).
@@ -269,8 +262,10 @@ impl Scene {
 
 #[cfg(test)]
 mod tests {
+    use super::super::body::BodyKind;
     use super::super::primitive::Primitive;
     use super::*;
+    use crate::geometry::Vec3;
     use std::f64::consts::PI;
 
     fn settle(scene: &mut Scene, doc: &DesignDoc) {

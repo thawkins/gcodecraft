@@ -1,5 +1,6 @@
 //! One body of a design: its shape, where it is, and how it is shown.
 
+use super::feature::Feature;
 use super::group::{Group, GroupOp, Surface};
 use super::primitive::{within, Primitive, MAX_SIZE_MM};
 use super::{BodyId, BundleId, PlateId};
@@ -69,6 +70,8 @@ pub struct Body {
     /// The plate it stands on.
     pub plate: PlateId,
     pub kind: BodyKind,
+    /// Rounded edges and the like, worked into the shape in this order.
+    pub features: Vec<Feature>,
     /// The middle of the shape, in mm from the middle of the plate's surface.
     pub position: Vec3,
     /// Degrees about X, then Y, then Z.
@@ -97,6 +100,7 @@ impl Body {
             plate,
             position: Vec3::new(0.0, 0.0, shape.size().z / 2.0),
             kind: BodyKind::Primitive(shape),
+            features: Vec::new(),
             rotation: Vec3::default(),
             pivot: Vec3::default(),
             colour: NEW_BODY_COLOUR,
@@ -156,6 +160,7 @@ impl Body {
             // Kept in range whenever their size is set.
             BodyKind::Mesh(_) | BodyKind::Group(_) => {}
         }
+        self.features.iter_mut().for_each(Feature::clamp);
         let place = |v: f32| within(v, -MAX_SIZE_MM, MAX_SIZE_MM, 0.0);
         let turn = |v: f32| if v.is_finite() { v % 360.0 } else { 0.0 };
         let (p, r, c) = (self.position, self.rotation, self.pivot);

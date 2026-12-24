@@ -1,0 +1,536 @@
+//! Exact shapes: true cylinders and flat faces rather than triangles, as needed to round,
+//! bevel and hollow. This is the only code that uses OpenCASCADE, through `cadrum`.
+//!
+//! An imported mesh has no exact shape, and neither has a group that holds one.
+
+use super::body::{Body, BodyKind};
+use super::feature::Feature;
+use super::group::{Group, GroupOp};
+use super::primitive::{Primitive, ROUND_SIDES};
+use crate::geometry::Vec3;
+use crate::model::Mesh;
+use cadrum::{DVec3, Edge, Face, Solid, Surface, SurfaceKind, Tessellation};
+use std::collections::{HashMap, HashSet};
+use std::f64::consts::TAU;
+
+/// The fewest sides at which a cylinder counts as round.
+const ROUND_FROM: u32 = 32;
+/// How far off an edge or face the point that names it may be, as a share of the
+/// shape's longest side.
+const FIND_WITHIN: f64 = 0.01;
+
+const NOT_EXACT: &str = "Only shapes made in the Design tab can be rounded or hollowed, \
+                         not imported meshes.";
+
+/// A body's shape with its features, with its middle at the origin. It can take a moment
+/// with many edges.
+pub fn mesh(body: &Body) -> Result<Mesh, String> {
+    triangles(&finished(body)?, longest(body.kind.size()))
+}
+
+fn point(v: Vec3) -> DVec3 {
+    DVec3::new(v.x.into(), v.y.into(), v.z.into())
+}
+
+fn longest(size: Vec3) -> f64 {
+    size.x.max(size.y).max(size.z).into()
+}
+
+/// The solids of a body, unplaced, with its features worked in.
+fn finished(body: &Body) -> Result<Vec<Solid>, String> {
+    let mut solids = plain(&body.kind)?;
+    for feature in &body.features {
+        solids = with_feature(&solids, feature, body.kind.size())?;
+    }
+    Ok(solids)
+}
+
+/// The solids of a body where it stands.
+fn placed(body: &Body) -> Result<Vec<Solid>, String> {
+    let turn = point(body.rotation);
+    let turned = |s: Solid| {
+        s.rotate_x(turn.x.to_radians())
+            .rotate_y(turn.y.to_radians())
+            .rotate_z(turn.z.to_radians())
+            .translate(point(body.position))
+    };
+    Ok(finished(body)?.into_iter().map(turned).collect())
+}
+
+fn plain(kind: &BodyKind) -> Result<Vec<Solid>, String> {
+    match kind {
+        BodyKind::Primitive(shape) => primitive(*shape).map(|s| vec![s]),
+        BodyKind::Mesh(_) => Err(NOT_EXACT.into()),
+        BodyKind::Group(group) => combined(group),
+    }
+}
+
+fn went_wrong(_: cadrum::Error) -> String {
+    "The exact shape could not be worked out.".into()
+}
+
+fn primitive(shape: Primitive) -> Result<Solid, String> {
+    let up = |height: f32| DVec3::Z * f64::from(height);
+    let round = |radius: f32, height: f32| Solid::cylinder(radius.into(), up(height));
+    let (solid, height) = match shape {
+        Primitive::Box { x, y, z } => {
+            let half = DVec3::new(x.into(), y.into(), z.into()) / 2.0;
+            (Solid::cube(-half, half), 0.0)
+        }
+        Primitive::Cylinder {
+            radius,
+            height,
+            sides,
+        } if sides >= ROUND_FROM => (round(radius, height), height),
+        Primitive::Cylinder {
+            radius,
+            height,
+            sides,
+        }
+        | Primitive::Prism {
+            radius,
+            sides,
+            height,
+        } => {
+            let base = Edge::polygon(&corners(radius, sides, 0.0)).map_err(went_wrong)?;
+            let solid = Solid::extrude(&base, up(height)).map_err(went_wrong)?;
+            (solid, height)
+        }
+        Primitive::Cone {
+            bottom,
+            top,
+            height,
+        } if bottom == top => (round(bottom, height), height),
+        Primitive::Cone {
+            bottom,
+            top,
+            height,
+        } => (Solid::cone(bottom.into(), top.into(), up(height)), height),
+        Primitive::Sphere { radius } => (Solid::sphere(radius.into()), 0.0),
+        Primitive::Tube {
+            outer,
+            inner,
+            height,
+        } => {
+            let cut = (&round(outer, height) - &round(inner, height)).build();
+            (cut.map_err(went_wrong)?, height)
+        }
+        Primitive::Torus { outer, tube } => {
+            let ring = Solid::torus((outer - tube).into(), tube.into(), DVec3::Z);
+            (ring, 0.0)
+        }
+        Primitive::Wedge { x, y, z } => {
+            let half = DVec3::new(x.into(), y.into(), z.into()) / 2.0;
+            let side =
+                [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0)].map(|(y, z)| DVec3::new(-1.0, y, z) * half);
+            let side = Edge::polygon(&side).map_err(went_wrong)?;
+            let along = DVec3::X * f64::from(x);
+            (Solid::extrude(&side, along).map_err(went_wrong)?, 0.0)
+        }
+        Primitive::Pyramid {
+            radius,
+            sides,
+            height,
+        } => (pyramid(radius, sides, height)?, 0.0),
+    };
+    Ok(solid.translate(up(height) / -2.0))
+}
+
+/// The corners of a flat many-sided shape at this height, the first one to the right.
+fn corners(radius: f32, sides: u32, z: f64) -> Vec<DVec3> {
+    let at = |i: u32| {
+        let (sin, cos) = (TAU * f64::from(i) / f64::from(sides)).sin_cos();
+        DVec3::new(cos, sin, 0.0) * f64::from(radius) + DVec3::Z * z
+    };
+    (0..sides).map(at).collect()
+}
+
+fn pyramid(radius: f32, sides: u32, height: f32) -> Result<Solid, String> {
+    let half = f64::from(height) / 2.0;
+    let (base, tip) = (corners(radius, sides, -half), DVec3::Z * half);
+    let flat = |corners: &[DVec3]| {
+        let along = (corners[1] - corners[0]).normalize();
+        let normal = along.cross(corners[2] - corners[0]).normalize();
+        let plane = Surface {
+            origin: corners[0],
+            axis_z: normal,
+            axis_x: along,
+            kind: SurfaceKind::Plane,
+        };
+        Face::face(&plane, &Edge::polygon(corners)?)
+    };
+    let next = base.iter().cycle().skip(1);
+    let sides = base.iter().zip(next).map(|(a, b)| flat(&[*a, *b, tip]));
+    let faces: Result<Vec<Face>, _> = std::iter::once(flat(&base)).chain(sides).collect();
+    let faces = faces.map_err(went_wrong)?;
+    Solid::sew(&faces, 1e-6).map_err(went_wrong)
+}
+
+/// A group's shape: what `group::combine` does, with exact shapes.
+fn combined(group: &Group) -> Result<Vec<Solid>, String> {
+    let scale = group.scale();
+    if (scale.x - scale.y).abs().max((scale.x - scale.z).abs()) > 1e-4 * scale.x {
+        return Err("A group that is stretched unevenly can't be rounded or hollowed.".into());
+    }
+    let members = group.parts();
+    let only_holes = members.iter().all(|m| m.hole);
+    let (mut solids, mut holes) = (Vec::new(), Vec::new());
+    for m in &members {
+        let of = if m.hole && !only_holes {
+            &mut holes
+        } else {
+            &mut solids
+        };
+        of.push(placed(m)?);
+    }
+    let solids = match group.op {
+        GroupOp::Join | GroupOp::Array(_) => solids.into_iter().flatten().collect(),
+        GroupOp::Intersect => {
+            let mut left = solids.into_iter();
+            let mut shared = left.next().unwrap_or_default();
+            for next in left {
+                shared = meet(&shared, &next)?;
+            }
+            shared
+        }
+    };
+    let holes: Vec<Solid> = holes.into_iter().flatten().collect();
+    let made = join(&solids, &holes)?;
+    let by = f64::from(scale.x);
+    Ok(made.iter().map(|s| s.scale(DVec3::ZERO, by)).collect())
+}
+
+/// All these solids as one, less the holes. Solids that don't touch stay separate.
+fn join(solids: &[Solid], holes: &[Solid]) -> Result<Vec<Solid>, String> {
+    let count = solids.len() as i64;
+    // For each solid: inside it, and outside every hole. The numbers count from 1.
+    let clause = |i: i64| {
+        let outside = (1..=holes.len() as i64).map(move |h| -(count + h));
+        std::iter::once(i).chain(outside).chain([0])
+    };
+    let clauses: Vec<i64> = (1..=count).flat_map(clause).collect();
+    tidy(Solid::boolean_build(solids.iter().chain(holes), &clauses))
+}
+
+/// The space that both have.
+fn meet(a: &[Solid], b: &[Solid]) -> Result<Vec<Solid>, String> {
+    let pairs = (1..=a.len()).flat_map(|i| (1..=b.len()).map(move |j| (i, a.len() + j)));
+    let clauses: Vec<i64> = pairs.flat_map(|(i, j)| [i as i64, j as i64, 0]).collect();
+    tidy(Solid::boolean_build(a.iter().chain(b), &clauses))
+}
+
+/// Makes one face of those that lie flat against each other.
+fn tidy(made: Result<Vec<Solid>, cadrum::Error>) -> Result<Vec<Solid>, String> {
+    let solids = made.map_err(went_wrong)?;
+    let clean = solids.iter().map(|s| s.clean().map_err(went_wrong));
+    clean.collect()
+}
+
+/// Works one feature into a shape of this size.
+fn with_feature(solids: &[Solid], feature: &Feature, size: Vec3) -> Result<Vec<Solid>, String> {
+    let (amount, picks) = feature.parts();
+    let mm = f64::from(amount);
+    let near = longest(size) * FIND_WITHIN;
+    let points = picks.iter().map(|p| point(*p) * point(size) / 2.0);
+    // For each solid, which of its edges or faces are picked.
+    let mut picked = vec![Vec::new(); solids.len()];
+    for p in points {
+        let (solid, item) = match feature {
+            Feature::Fillet { .. } | Feature::Chamfer { .. } => {
+                let edges = |s: &Solid| nearest(sharp(s).map(|e| e.project(p).0), p);
+                closest(solids.iter().map(edges), near).ok_or("An edge is no longer there.")?
+            }
+            Feature::Shell { .. } => {
+                let faces = |s: &Solid| nearest(s.iter_face().map(|f| f.project(p).0), p);
+                closest(solids.iter().map(faces), near).ok_or("A face is no longer there.")?
+            }
+        };
+        picked[solid].push(item);
+    }
+    let work = |(s, picked): (&Solid, &Vec<usize>)| {
+        let edges = || picked.iter().filter_map(|i| sharp(s).nth(*i));
+        let open = picked.iter().filter_map(|i| s.iter_face().nth(*i));
+        let (made, why) = match feature {
+            Feature::Fillet { .. } => (
+                s.fillet_edges(mm, edges()),
+                format!("These edges can't be rounded by {amount} mm. Try a smaller radius."),
+            ),
+            Feature::Chamfer { .. } => (
+                s.chamfer_edges(mm, edges()),
+                format!("These edges can't be bevelled by {amount} mm. Try a smaller distance."),
+            ),
+            Feature::Shell { .. } => (
+                s.shell(-mm, open),
+                format!("A wall of {amount} mm leaves nothing hollow. Try a thinner one."),
+            ),
+        };
+        // A wall too thick for the shape gives the shape back as it was.
+        let hollow = |made: &Solid| made.volume() < s.volume() * (1.0 - 1e-6);
+        let good = |made: &Solid| match feature {
+            Feature::Shell { .. } => hollow(made),
+            Feature::Fillet { .. } | Feature::Chamfer { .. } => true,
+        };
+        let made = made.ok().filter(|m| m.volume() > 0.0 && good(m));
+        made.ok_or(why)
+    };
+    solids.iter().zip(&picked).map(work).collect()
+}
+
+/// The edges between two faces. A round face also has one where it meets itself.
+fn sharp(solid: &Solid) -> impl Iterator<Item = &Edge> {
+    let mut faces: HashMap<u64, u32> = HashMap::new();
+    for face in solid.iter_face() {
+        let edges: HashSet<u64> = face.iter_edge().map(Edge::id).collect();
+        for id in edges {
+            *faces.entry(id).or_default() += 1;
+        }
+    }
+    let shared = move |e: &&Edge| faces.get(&e.id()).is_some_and(|n| *n > 1);
+    solid.iter_edge().filter(shared)
+}
+
+/// The nearest of these points to `p`, as its number and distance.
+fn nearest(points: impl Iterator<Item = DVec3>, p: DVec3) -> Option<(usize, f64)> {
+    let far = points.map(|q| q.distance(p)).enumerate();
+    far.min_by(|a, b| a.1.total_cmp(&b.1))
+}
+
+/// The nearest of all: which list it was in, and its number there; `None` when it is
+/// further off than `limit`.
+fn closest(
+    found: impl Iterator<Item = Option<(usize, f64)>>,
+    limit: f64,
+) -> Option<(usize, usize)> {
+    let found = found
+        .enumerate()
+        .filter_map(|(list, best)| best.map(|(item, far)| (list, item, far)));
+    let (list, item, far) = found.min_by(|a, b| a.2.total_cmp(&b.2))?;
+    (far <= limit).then_some((list, item))
+}
+
+/// The surface as triangles, about as fine as the basic shapes' own.
+fn triangles(solids: &[Solid], longest: f64) -> Result<Mesh, String> {
+    let fine = Tessellation {
+        deflection_linear: (longest * 2e-4).max(0.01),
+        deflection_angular: TAU / f64::from(ROUND_SIDES),
+        relative_linear: false,
+    };
+    let made = Solid::mesh(solids, fine).map_err(went_wrong)?;
+    let at = |i: &usize| {
+        let v = made.vertices[*i];
+        Vec3::new(v.x as f32, v.y as f32, v.z as f32)
+    };
+    let corners = made.indices.as_chunks::<3>().0;
+    let triangles = corners.iter().map(|[a, b, c]| [at(a), at(b), at(c)]);
+    Ok(Mesh {
+        triangles: triangles
+            .filter(|[a, b, c]| a != b && b != c && a != c)
+            .collect(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::fixture;
+    use super::super::group::combine;
+    use super::super::kernel::Kernel;
+    use super::super::{Design, DesignDoc};
+    use super::*;
+    use std::f64::consts::PI;
+
+    fn body(shape: Primitive) -> Body {
+        let mut design = Design::default();
+        design.add_primitive(shape);
+        design.bodies.remove(0)
+    }
+
+    fn cube() -> Body {
+        body(Primitive::Box {
+            x: 20.0,
+            y: 20.0,
+            z: 20.0,
+        })
+    }
+
+    fn round(radius: f32) -> Body {
+        body(Primitive::Cylinder {
+            radius,
+            height: 20.0,
+            sides: 64,
+        })
+    }
+
+    fn at(x: f32, y: f32, z: f32) -> Vec3 {
+        Vec3::new(x, y, z)
+    }
+
+    fn upright_edges() -> Vec<Vec3> {
+        [(1.0, 1.0), (1.0, -1.0), (-1.0, 1.0), (-1.0, -1.0)]
+            .map(|(x, y)| at(x, y, 0.0))
+            .to_vec()
+    }
+
+    fn volume(body: &Body) -> f64 {
+        body.solid().expect("a closed solid").volume()
+    }
+
+    fn assert_volume(body: &Body, want: f64) {
+        let found = volume(body);
+        assert!((found / want - 1.0).abs() < 2e-3, "{found}, not {want}");
+    }
+
+    #[test]
+    fn test_every_basic_shape_has_an_exact_one() {
+        for shape in Primitive::DEFAULTS {
+            let b = body(shape);
+            let solids = finished(&b).expect("a shape");
+            let exact: f64 = solids.iter().map(Solid::volume).sum();
+            let flat = volume(&b);
+            // The circles' flat sides cost the mesh a little.
+            assert!(
+                (exact / flat - 1.0).abs() < 6e-3,
+                "{shape:?} {exact} {flat}"
+            );
+            let (found, own) = (mesh(&b).expect("a mesh").bounds(), b.kind.mesh().bounds());
+            assert!((found.min - own.min).length() < 0.05, "{shape:?}");
+            assert!((found.max - own.max).length() < 0.05, "{shape:?}");
+        }
+    }
+
+    #[test]
+    fn test_rounded_and_bevelled_edges_take_off_the_right_amount() {
+        let corner = 1.0 - PI / 4.0;
+        let mut b = cube();
+        let edges = vec![at(1.0, 1.0, 0.0)];
+        b.features = vec![Feature::Fillet { radius: 3.0, edges }];
+        assert_volume(&b, 8000.0 - 9.0 * corner * 20.0);
+        b.features[0] = Feature::Chamfer {
+            distance: 3.0,
+            edges: upright_edges(),
+        };
+        assert_volume(&b, 8000.0 - 4.0 * 4.5 * 20.0);
+        // The rim of a cylinder.
+        let mut b = round(10.0);
+        let edges = vec![at(0.0, -1.0, 1.0)];
+        b.features = vec![Feature::Chamfer {
+            distance: 2.0,
+            edges,
+        }];
+        assert_volume(&b, PI * 2000.0 - 117.286);
+    }
+
+    #[test]
+    fn test_a_feature_follows_the_size_of_its_body() {
+        let mut b = cube();
+        let edges = upright_edges();
+        b.features = vec![Feature::Fillet { radius: 3.0, edges }];
+        b.resize(at(50.0, 30.0, 10.0));
+        assert_volume(&b, 15000.0 - 36.0 * (1.0 - PI / 4.0) * 10.0);
+    }
+
+    #[test]
+    fn test_a_rounded_box_with_an_open_top() {
+        // Acceptance scenario A3.
+        let mut b = cube();
+        let (edges, open) = (upright_edges(), vec![at(0.0, 0.0, 1.0)]);
+        b.features = vec![
+            Feature::Fillet { radius: 3.0, edges },
+            Feature::Shell { wall: 2.0, open },
+        ];
+        let outside = 400.0 - 36.0 * (1.0 - PI / 4.0);
+        let inside = 256.0 - 4.0 * (1.0 - PI / 4.0);
+        assert_volume(&b, outside * 20.0 - inside * 18.0);
+        if let Feature::Shell { open, .. } = &mut b.features[1] {
+            open.clear();
+        }
+        assert_volume(&b, outside * 20.0 - inside * 16.0);
+        b.features.clear();
+        assert_volume(&b, 8000.0);
+    }
+
+    #[test]
+    fn test_a_feature_that_does_not_fit_says_so() {
+        let mut b = cube();
+        let edges = upright_edges();
+        b.features = vec![Feature::Fillet {
+            radius: 12.0,
+            edges,
+        }];
+        assert!(b.solid().is_err_and(|e| e.contains("smaller radius")));
+        let open = vec![at(0.0, 0.0, 1.0)];
+        b.features = vec![Feature::Shell { wall: 15.0, open }];
+        assert!(b.solid().is_err_and(|e| e.contains("thinner")));
+        let edges = vec![at(0.0, 0.0, 0.5)];
+        b.features = vec![Feature::Fillet { radius: 1.0, edges }];
+        assert!(b.solid().is_err_and(|e| e.contains("no longer")));
+        // Rounding an imported mesh.
+        b.kind = BodyKind::Mesh(super::super::group::Surface::centred(b.kind.mesh()).0);
+        assert!(b.solid().is_err_and(|e| e.contains("imported")));
+    }
+
+    #[test]
+    fn test_the_rim_of_a_hole_in_a_group() {
+        let mut drill = round(4.0);
+        drill.hole = true;
+        drill.position = at(3.0, 0.0, 10.0);
+        let made = combine(GroupOp::Join, &[cube(), drill.clone()]).expect("a shape");
+        let mut design = Design {
+            bodies: vec![cube(), drill],
+            ..Default::default()
+        };
+        design.bodies[1].id = "b9".parse().expect("an id");
+        let ids: Vec<_> = design.bodies.iter().map(|b| b.id).collect();
+        let id = design.group(&ids, made).expect("a group");
+        let mut b = design.body(id).expect("the group").clone();
+        // At the top, 4 mm behind the middle of the hole.
+        let edges = vec![at(0.3, 0.4, 1.0)];
+        b.features = vec![Feature::Chamfer {
+            distance: 1.0,
+            edges,
+        }];
+        // Half a square millimetre, whose middle is a third of a millimetre out.
+        let bevel = 0.5 * 2.0 * PI * (4.0 + 1.0 / 3.0);
+        assert_volume(&b, 8000.0 - PI * 16.0 * 20.0 - bevel);
+        // It is mirrored and sized with the group, and used by a group around it.
+        b.mirror(0, 0.0);
+        assert_volume(&b, 8000.0 - PI * 16.0 * 20.0 - bevel);
+        let whole = combine(GroupOp::Join, &[b.clone()]).expect("a shape");
+        let size = whole.size();
+        assert!((size - at(20.0, 20.0, 20.0)).length() < 1e-3);
+        b.kind = b.kind.with_size(at(40.0, 20.0, 20.0));
+        assert!(b.solid().is_err_and(|e| e.contains("unevenly")));
+    }
+
+    #[test]
+    fn test_the_bracket_and_an_array_have_exact_shapes() {
+        let mut doc = DesignDoc::default();
+        let build = fixture::named("bracket").expect("a fixture");
+        doc.edit(build).expect("valid");
+        let bracket = &doc.design().bodies[0];
+        let exact: f64 = finished(bracket)
+            .expect("a shape")
+            .iter()
+            .map(Solid::volume)
+            .sum();
+        assert!((exact / volume(bracket) - 1.0).abs() < 1e-3);
+        // Three boxes apart from each other, each with a rounded edge.
+        let mut design = Design::default();
+        let id = design.add_primitive(Primitive::DEFAULTS[0]);
+        let step = at(50.0, 0.0, 0.0);
+        let pattern = super::super::array::Pattern::Line { count: 3, step };
+        let id = design.repeat(id, pattern).expect("an array");
+        let b = design.body_mut(id).expect("the array");
+        let edges = vec![at(1.0, 1.0, 0.0), at(-1.0, 1.0, 0.0)];
+        b.features = vec![Feature::Fillet { radius: 2.0, edges }];
+        assert_volume(b, 3.0 * 8000.0 - 2.0 * 4.0 * (1.0 - PI / 4.0) * 20.0);
+    }
+
+    #[test]
+    fn test_the_same_result_every_time() {
+        let mut b = cube();
+        let edges = upright_edges();
+        b.features = vec![Feature::Fillet { radius: 3.0, edges }];
+        let once = mesh(&b).expect("a mesh").triangles;
+        assert_eq!(once, mesh(&b).expect("a mesh").triangles);
+    }
+}

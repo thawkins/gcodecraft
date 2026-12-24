@@ -6,6 +6,7 @@
 
 use super::array::Pattern;
 use super::body::{Body, BodyKind};
+use super::exact;
 use super::kernel::{is_watertight, Kernel, RustManifold};
 use super::primitive::{within, MAX_SIZE_MM, MIN_SIZE_MM};
 use super::{check_triangles, BodyId, Design};
@@ -192,7 +193,7 @@ impl Group {
     }
 
     /// The bodies to see in it: its members, or every copy in an array.
-    fn parts(&self) -> Vec<Body> {
+    pub(super) fn parts(&self) -> Vec<Body> {
         let (GroupOp::Array(pattern), [original]) = (self.op, &self.members[..]) else {
             return self.members.clone();
         };
@@ -209,7 +210,7 @@ impl Group {
 
 /// The copies of a body, one after the other.
 fn copies(pattern: Pattern, original: &Body) -> Result<Mesh, String> {
-    let one = original.placed_mesh().triangles;
+    let one = original.finished_mesh()?.triangles;
     check_triangles(one.len() * pattern.count()).map_err(|e| e.to_string())?;
     let places = pattern.placements(original.position);
     let copy = |t: &Triangle, i: usize| t.map(|p| places[i].of(p));
@@ -285,7 +286,7 @@ pub fn combine(op: GroupOp, bodies: &[Body]) -> Result<Combined, String> {
     let only_holes = bodies.iter().all(|b| b.hole);
     let (holes, solids): (Vec<&Body>, Vec<&Body>) =
         bodies.iter().partition(|b| b.hole && !only_holes);
-    let solid = |b: &&Body| b.kind.solid(&b.placed_mesh());
+    let solid = |b: &&Body| b.solid();
     let mut solids = solids.iter().map(solid);
     let mut made = solids.next().ok_or("Nothing is selected.")??;
     for next in solids {
@@ -316,11 +317,17 @@ pub fn combine(op: GroupOp, bodies: &[Body]) -> Result<Combined, String> {
 /// stretched into something it can't be, such as an oval cylinder, becomes a plain mesh.
 fn released(member: &Body, group: &Body, scale: Vec3) -> Body {
     let mut body = member.clone();
-    if let Some(kind) = member.kind.stretched(scale, member.rotation) {
+    let even = scale.x == scale.y && scale.y == scale.z;
+    let stretched = member.kind.stretched(scale, member.rotation);
+    if let Some(kind) = stretched.filter(|_| even || member.features.is_empty()) {
         body.kind = kind;
+        body.features.iter_mut().for_each(|f| f.scale(scale.x));
         body.position = scaled(member.position, scale);
     } else {
-        let mut mesh = member.placed_mesh();
+        let mut mesh = member
+            .finished_mesh()
+            .unwrap_or_else(|_| member.placed_mesh());
+        body.features.clear();
         for v in mesh.triangles.iter_mut().flatten() {
             *v = scaled(*v, scale);
         }
@@ -332,6 +339,13 @@ fn released(member: &Body, group: &Body, scale: Vec3) -> Body {
     body.position = body.position.turned(group.rotation) + group.position;
     body.rotation = model::rotation_inside(group.rotation, body.rotation);
     body
+}
+
+impl Combined {
+    #[cfg(test)]
+    pub(super) fn size(&self) -> Vec3 {
+        self.result.size
+    }
 }
 
 impl Design {
@@ -350,6 +364,7 @@ impl Design {
             position: made.middle,
             rotation: Vec3::default(),
             pivot: Vec3::default(),
+            features: Vec::new(),
             visible: true,
             bundle: first
                 .bundle
@@ -414,9 +429,10 @@ impl Design {
             return;
         };
         if let BodyKind::Group(group) = &body.kind {
-            let mesh = group.mesh();
-            let whole = joined(&mesh, body.kind.copies()).map(|solid| solid.to_mesh());
+            let mesh = body.own_mesh().unwrap_or_else(|_| group.mesh());
+            let whole = joined(&mesh, body.copies()).map(|solid| solid.to_mesh());
             body.kind = BodyKind::Mesh(Surface::centred(whole.unwrap_or(mesh)).0);
+            body.features.clear();
         }
     }
 }
@@ -480,15 +496,52 @@ impl Body {
         *across = 2.0 * at - *across;
         let pivot = [&mut self.pivot.x, &mut self.pivot.y, &mut self.pivot.z];
         *pivot[own] = -*pivot[own];
+        self.features.iter_mut().for_each(|f| f.mirror(own));
     }
 
-    /// The finished surface where the body stands.
+    /// The surface where the body stands, before its features are worked in.
     pub fn placed_mesh(&self) -> Mesh {
-        let mut mesh = self.kind.mesh();
+        self.place(self.kind.mesh())
+    }
+
+    fn place(&self, mut mesh: Mesh) -> Mesh {
         for v in mesh.triangles.iter_mut().flatten() {
             *v = v.turned(self.rotation) + self.position;
         }
         mesh
+    }
+
+    /// The surface with its features, with its middle at the origin.
+    fn own_mesh(&self) -> Result<Mesh, String> {
+        if self.features.is_empty() {
+            return Ok(self.kind.mesh());
+        }
+        exact::mesh(self)
+    }
+
+    /// The surface with its features, where the body stands. Like `solid`, it can take a
+    /// moment.
+    fn finished_mesh(&self) -> Result<Mesh, String> {
+        self.own_mesh().map(|mesh| self.place(mesh))
+    }
+
+    /// The finished solid where the body stands.
+    pub(super) fn solid(&self) -> Result<RustManifold, String> {
+        joined(&self.finished_mesh()?, self.copies())
+    }
+
+    /// How many copies of a shape, one after the other, its surface is made of.
+    fn copies(&self) -> usize {
+        // Features are worked into all copies as one.
+        match &self.kind {
+            BodyKind::Group(group) if self.features.is_empty() => match group.op {
+                GroupOp::Array(pattern) => {
+                    pattern.count() * group.members.iter().map(Self::copies).product::<usize>()
+                }
+                GroupOp::Join | GroupOp::Intersect => 1,
+            },
+            BodyKind::Primitive(_) | BodyKind::Mesh(_) | BodyKind::Group(_) => 1,
+        }
     }
 
     /// The box around the body where it stands.
@@ -498,23 +551,6 @@ impl Body {
 }
 
 impl BodyKind {
-    /// How many copies of a shape, one after the other, its mesh is made of.
-    fn copies(&self) -> usize {
-        match self {
-            Self::Group(Group {
-                op: GroupOp::Array(pattern),
-                members,
-                ..
-            }) => pattern.count() * members.iter().map(|m| m.kind.copies()).product::<usize>(),
-            Self::Primitive(_) | Self::Mesh(_) | Self::Group(_) => 1,
-        }
-    }
-
-    /// One solid of this shape's mesh, wherever that was placed.
-    pub(super) fn solid(&self, placed: &Mesh) -> Result<RustManifold, String> {
-        joined(placed, self.copies())
-    }
-
     /// Mirrors the shape in place, in whichever of its own directions is simplest, and
     /// returns that direction.
     fn mirror(&mut self) -> usize {
