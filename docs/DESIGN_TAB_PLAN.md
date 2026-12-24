@@ -70,7 +70,7 @@ below.
 
 | Milestone | Theme | Requirements | Estimate | Version | Status |
 |---|---|---|---|---|---|
-| M0 | Foundations and kernel spike | FR-1.1..1.3, FR-1.6, FR-2.1..2.5, FR-4.x | 12-17 days | 0.1.0 | Planned |
+| M0 | Foundations and kernel spike | FR-1.1..1.3, FR-1.6, FR-2.1..2.5, FR-4.x | 12-17 days | 0.1.0 | Done 2026-12-24 |
 | M1 | Core modelling and handoff | FR-1.4..1.5, FR-2.6..2.7, FR-3.1..3.3, FR-5.1..5.5, FR-6.1..6.3, FR-6.5..6.6, FR-6.8, FR-11.1..11.2, FR-12.1..12.8, FR-13.1..13.8, FR-14.1..14.3 | 20-27 days | 0.2.0 | Planned |
 | M2 | Layout and precision | FR-5.6..5.8, FR-5.10, FR-6.4, FR-6.7 | 15-21 days | 0.3.0 | Planned |
 | M3 | Edge treatments and body ops | FR-7.1..7.9 | 18-25 days | 0.4.0 | Planned |
@@ -107,7 +107,7 @@ acceptance scenario A1).
 
 | ID | Task | Done when | Est. |
 |---|---|---|---|
-| M1.1 | **Primitive library and Shapes card.** Box, Cylinder, Cone, Sphere, Tube, Torus, Wedge, Prism/Pyramid parameter types with defaults; Shapes card grid with icons in the style of `tool_icons`; click adds at plate centre, selected. | Tests: default params, bounds/volume of each primitive; adding from the card adds one body and selects it; undo removes it. Screenshot of the card. | 2.5 |
+| M1.1 | **Primitive library and Shapes card.** Done 2026-12-24, with plain undo and redo on the Design page; M1.5 adds step names. Box, Cylinder, Cone, Sphere, Tube, Torus, Wedge, Prism/Pyramid parameter types with defaults; Shapes card grid with icons in the style of `tool_icons`; click adds at plate centre, selected. | Tests: default params, bounds/volume of each primitive; adding from the card adds one body and selects it; undo removes it. Screenshot of the card. | 2.5 |
 | M1.2 | **Design gizmo transforms.** Move (X/Y plus new Z arrow), Scale (uniform corner handles plus per-axis faces; Ctrl toggles uniform / per-axis), Rotate rings (15 degree steps, Ctrl free); drag maths reusing `gizmo` helpers (`ring_turn`, `scale_ratio`, `screen_angle`); one undo step per drag; Alt-drag copies; Alt suspends snapping; Shift axis lock. | Tests: drag maths for move/scale/rotate; Ctrl toggles scale mode and frees rotation; Alt-drag adds a copy; undo restores the prior transform. Screenshot of handles on a selected body. | 3 |
 | M1.3 | **Properties card.** Position X/Y/Z (centre or left/front reference toggle), Size X/Y/Z, Rotation X/Y/Z, colour swatches, Hole toggle, rename, duplicate, delete, lock, visibility; exact numeric commit as one undo step. | Tests: numeric edit changes bounds as expected; invalid values clamp; hole toggle flips rendering class. Screenshot. | 2.5 |
 | M1.4 | **Holes, grouping and booleans.** Hole subtraction inside a group, boolean Group (union solids, subtract holes), Ungroup (bake or dissolve), Intersect, Mirror (copy or flip), nested groups evaluated inside-out through the kernel trait. Add the 12-case robustness suite as permanent tests. | Tests: cube minus cylinder equals expected volume; nested group; coincident faces; intersect; mirror; ungroup bakes to one body. Watertight on every result. | 4 |

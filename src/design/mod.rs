@@ -4,7 +4,7 @@
 //! A `DesignDoc` can only be changed through `DesignDoc::edit`, which tidies the numbers,
 //! checks the result and refuses the whole edit when it breaks a rule.
 //!
-//! The app shows a document but has no way to change it yet.
+//! Bodies can be added but not changed yet.
 #![cfg_attr(
     not(test),
     expect(dead_code, reason = "used by the shapes and groups of milestone M1")
@@ -16,6 +16,7 @@ pub mod kernel;
 pub mod outline;
 pub mod primitive;
 pub mod scene;
+pub mod shape_icon;
 pub mod view;
 
 use body::Body;

@@ -12,14 +12,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Added the MIT `LICENSE` file to the project root.
 - Chose the geometry kernel for the planned Design tab (`manifold-rust`) and added its
   test suite. Release downloads now carry its licence in a `licenses` folder.
-- A Design tab before Prepare, showing an empty plate and empty cards; nothing can be
-  built in it yet. `--design` opens the program on it. The program still starts on
-  Prepare.
-- The Design tab's data model (plates, bodies, groups and basic shapes) with its checks
-  and limits, and the background work that turns its shapes into meshes. The
-  Design view can draw bodies, holes and their outlines, and pick them with the mouse,
-  but there is no way to add one yet. `--design-fixture box` opens the program with a
-  demo box in it, also for `--screenshot`.
+- A Design tab before Prepare, for building models from basic shapes. It is unfinished:
+  nine shapes can be added with one click, selected, and taken back with undo and redo,
+  but not yet moved, changed, saved or printed. `--design` opens the program on it, and
+  `--design-fixture box` with a demo box in it, also for `--screenshot`. The program
+  still starts on Prepare.
 
 ### Fixed
 

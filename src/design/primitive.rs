@@ -85,6 +85,50 @@ fn radius(v: f32, min: f32) -> f32 {
 }
 
 impl Primitive {
+    /// One of each shape, at the size a new one gets.
+    pub const DEFAULTS: [Self; 9] = [
+        Self::Box {
+            x: 20.0,
+            y: 20.0,
+            z: 20.0,
+        },
+        Self::Cylinder {
+            radius: 10.0,
+            height: 20.0,
+            sides: ROUND_SIDES,
+        },
+        Self::Cone {
+            bottom: 10.0,
+            top: 0.0,
+            height: 20.0,
+        },
+        Self::Sphere { radius: 10.0 },
+        Self::Tube {
+            outer: 10.0,
+            inner: 7.0,
+            height: 20.0,
+        },
+        Self::Torus {
+            outer: 15.0,
+            tube: 4.0,
+        },
+        Self::Wedge {
+            x: 20.0,
+            y: 20.0,
+            z: 20.0,
+        },
+        Self::Prism {
+            radius: 10.0,
+            sides: 6,
+            height: 20.0,
+        },
+        Self::Pyramid {
+            radius: 14.0,
+            sides: 4,
+            height: 20.0,
+        },
+    ];
+
     /// The shape's name, as shown in lists.
     pub fn label(self) -> &'static str {
         match self {
@@ -332,6 +376,16 @@ fn wedge(x: f32, y: f32, z: f32) -> Mesh {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_there_is_one_default_of_each_shape_in_range() {
+        let kinds: std::collections::HashSet<_> =
+            Primitive::DEFAULTS.map(|s| s.label()).into_iter().collect();
+        assert_eq!(kinds.len(), 9);
+        for shape in Primitive::DEFAULTS {
+            assert_eq!(shape.clamped(), shape);
+        }
+    }
 
     /// One of each shape with every length set to `v` and every side count to `n`.
     fn all(v: f32, n: u32) -> [Primitive; 9] {
