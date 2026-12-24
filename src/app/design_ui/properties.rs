@@ -236,6 +236,7 @@ impl DesignTab {
                     });
                 }
                 self.sketch_buttons(ui);
+                self.plate_field(ui);
             }
             ids => {
                 dim(ui, &format!("{} objects are selected.", ids.len()));

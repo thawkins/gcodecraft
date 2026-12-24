@@ -10,6 +10,7 @@ mod marks;
 mod measuring;
 mod parts;
 mod pivot;
+mod plates;
 mod properties;
 mod sketching;
 mod solids;
@@ -29,7 +30,7 @@ use crate::design::tools::{self, Grip};
 use crate::design::view::{self, DesignView, Hit, ViewCache};
 use crate::design::workplane::{BasePlane, Face, Workplane};
 use crate::design::{
-    file, handoff, steps, BodyId, BundleId, Design, DesignDoc, DesignError, Selection,
+    file, handoff, steps, BodyId, BundleId, Design, DesignDoc, DesignError, PlateId, Selection,
 };
 use crate::geometry::Bounds;
 use crate::gizmo::{Frame, Handle, Tool};
@@ -792,16 +793,32 @@ impl GcodeCraftApp {
         };
     }
 
-    /// Puts the design's solids on Prepare's plate as one undo step there, replacing what
-    /// was sent before. Whether it did; the status bar says why not.
-    pub(super) fn send_design(&mut self) -> bool {
+    /// Puts the active plate's solids, or those of all plates, on Prepare's plates as one
+    /// undo step on each, replacing what was sent before. Whether it did; the status bar
+    /// says why not.
+    pub(super) fn send_design(&mut self, all: bool) -> bool {
         let tab = &mut self.design;
         tab.settle();
         tab.scene.update(&tab.doc);
-        let sent = if tab.is_working() {
+        let design = tab.doc.design();
+        let solid = |plate: PlateId| {
+            let solid = |b: &Body| b.plate == plate && b.visible && !b.hole;
+            design.bodies.iter().any(solid)
+        };
+        let active = design.active_plate;
+        // The first design plate goes to the first plate in Prepare, and so on.
+        let plates = design.plates.iter().map(|p| p.id).enumerate();
+        let plates = plates.filter(|(_, p)| if all { solid(*p) } else { *p == active });
+        // Nothing is sent when one of them can't be.
+        let sent: Result<Vec<_>, String> = if tab.is_working() {
             Err("The design is still being worked out. Try again in a moment.".into())
         } else {
-            handoff::objects(&tab.doc, &tab.scene)
+            let objects = |(i, p)| Ok((i, p, handoff::objects(&tab.doc, &tab.scene, p)?));
+            plates.map(objects).collect()
+        };
+        let sent = match sent {
+            Ok(sent) if sent.is_empty() => Err("There is no visible solid to use.".into()),
+            sent => sent,
         };
         let sent = match sent {
             Ok(sent) => sent,
@@ -810,46 +827,53 @@ impl GcodeCraftApp {
                 return false;
             }
         };
-        let design = tab.doc.design();
-        let plate = design.active_plate;
-        // The first design plate goes to the first plate in Prepare, and so on.
-        let index = design.plates.iter().position(|p| p.id == plate);
-        let index = index.unwrap_or(0);
-        while self.plates.len() <= index {
-            self.plates.push(plates_ui::StoredPlate::default());
-        }
-        self.switch_plate(index);
-        self.note_changes(true);
         self.cancel_slice();
-        let count = sent.objects.len();
-        handoff::replace(plate, &mut self.objects, sent.objects);
-        self.selected = None;
-        self.drag = Drag::None;
-        self.face_hover = None;
-        self.refresh_plate();
-        self.note_changes(true);
+        let (mut count, mut lowered, mut too_large) = (0, 0, String::new());
+        let shown = sent.iter().find(|(_, p, _)| *p == active).or(sent.first());
+        let shown = shown.map_or(0, |(i, _, _)| *i);
+        let plates = sent.len();
+        for (index, plate, sent) in sent {
+            while self.plates.len() <= index {
+                self.plates.push(plates_ui::StoredPlate::default());
+            }
+            self.switch_plate(index);
+            self.note_changes(true);
+            count += sent.objects.len();
+            lowered += sent.lowered;
+            handoff::replace(plate, &mut self.objects, sent.objects);
+            self.selected = None;
+            self.drag = Drag::None;
+            self.face_hover = None;
+            self.refresh_plate();
+            self.note_changes(true);
+            if let Some(i) = (0..self.objects.len()).find(|&i| !self.fits_on_plate(i)) {
+                let name = &self.objects[i].name;
+                too_large += &format!(" \"{name}\" doesn't fit on the plate.");
+            }
+        }
+        self.switch_plate(shown);
         self.mode = Mode::Prepare;
         let objects = |n: usize| match n {
             1 => "1 object".to_string(),
             n => format!("{n} objects"),
         };
-        let mut status = format!("Sent {} to Prepare.", objects(count));
-        if sent.lowered > 0 {
+        let mut status = match plates {
+            1 => format!("Sent {} to Prepare.", objects(count)),
+            n => format!("Sent {} on {n} plates to Prepare.", objects(count)),
+        };
+        if lowered > 0 {
             status += &format!(
                 " {} set down on the plate; group shapes that belong together.",
-                objects(sent.lowered)
+                objects(lowered)
             );
         }
-        if let Some(i) = (0..self.objects.len()).find(|&i| !self.fits_on_plate(i)) {
-            status += &format!(" \"{}\" doesn't fit on the plate.", self.objects[i].name);
-        }
-        self.status = status;
+        self.status = status + &too_large;
         true
     }
 
     /// Sends the design to Prepare and slices the plate.
     pub(super) fn slice_design(&mut self) {
-        if self.send_design() {
+        if self.send_design(false) {
             self.start_slice();
         }
     }
@@ -859,6 +883,7 @@ impl GcodeCraftApp {
         ui.spacing_mut().item_spacing.y = 8.0;
         let size = egui::vec2(220.0, 36.0);
         let ready = self.job.is_none() && !self.design.doc.design().bodies.is_empty();
+        let several = self.design.doc.design().plates.len() > 1;
         let label = |text: &str| RichText::new(text).size(15.0).strong();
         ui.add_enabled_ui(ready, |ui| {
             let slice = egui::Button::new(label("Slice plate").color(Color32::WHITE))
@@ -875,7 +900,14 @@ impl GcodeCraftApp {
                 .on_hover_text("Put the design's solids on the plate, replacing those sent before")
                 .clicked()
             {
-                self.send_design();
+                self.send_design(false);
+            }
+            if several {
+                let send = ui.add_sized(size, egui::Button::new(label("Send all plates")));
+                let hint = "Put the solids of each plate on the plate of that number in Prepare";
+                if send.on_hover_text(hint).clicked() {
+                    self.send_design(true);
+                }
             }
         });
     }
@@ -1055,9 +1087,12 @@ impl GcodeCraftApp {
             }
         }
         self.view_buttons(ui, rect, 0.0);
+        self.design_plate_tabs(ui, rect);
+        let several = self.design.doc.design().plates.len() > 1;
+        let high = if several { 134.0 } else { 90.0 };
         let buttons = egui::Rect::from_min_size(
-            egui::pos2(rect.right() - 240.0, rect.bottom() - 96.0),
-            egui::vec2(222.0, 90.0),
+            egui::pos2(rect.right() - 240.0, rect.bottom() - high - 6.0),
+            egui::vec2(222.0, high),
         );
         ui.scope_builder(egui::UiBuilder::new().max_rect(buttons), |ui| {
             self.design_buttons(ui);
@@ -1547,10 +1582,10 @@ mod tests {
             let ids: Vec<BodyId> = d.bodies.iter().map(|b| b.id).collect();
             d.group(&ids, made);
         });
-        assert!(!app.send_design(), "not worked out yet");
+        assert!(!app.send_design(false), "not worked out yet");
         assert!(app.objects.is_empty());
         work_out(&mut app);
-        assert!(app.send_design(), "{}", app.status);
+        assert!(app.send_design(false), "{}", app.status);
         assert_eq!((app.mode, app.objects.len()), (Mode::Prepare, 1));
         app.start_slice();
         finish_slice(&mut app);
@@ -1602,12 +1637,12 @@ mod tests {
         let mut app = GcodeCraftApp::for_tests();
         app.add_shape(Primitive::DEFAULTS[0]);
         work_out(&mut app);
-        assert!(app.send_design());
+        assert!(app.send_design(false));
         app.start_slice();
         finish_slice(&mut app);
         assert!(app.slice_is_current());
         // The same design again changes nothing.
-        assert!(app.send_design());
+        assert!(app.send_design(false));
         assert!(app.slice_is_current());
         // A new shape with as many triangles and the same place does.
         app.design
@@ -1616,7 +1651,7 @@ mod tests {
         app.sliced.as_mut().expect("a slice").fingerprint.clear();
         app.start_slice();
         assert!(app.job.is_some());
-        assert!(app.send_design());
+        assert!(app.send_design(false));
         assert!(app.job.is_none(), "the running slice is dropped");
         assert!(!app.slice_is_current() && app.sliced.is_some());
         let width = |app: &GcodeCraftApp| app.objects[0].world_bounds().size().x.round();
@@ -1633,7 +1668,7 @@ mod tests {
         let mut app = GcodeCraftApp::for_tests();
         app.add_shape(Primitive::DEFAULTS[0]);
         work_out(&mut app);
-        assert!(app.send_design());
+        assert!(app.send_design(false));
         app.selected = Some(0);
         app.duplicate_selected();
         let file = TempProject::new("sent");
@@ -1641,7 +1676,7 @@ mod tests {
         let mut app = GcodeCraftApp::for_tests();
         app.open_project(&file.0);
         work_out(&mut app);
-        assert!(app.send_design());
+        assert!(app.send_design(false));
         // The copy made in Prepare stays; the object itself is not added twice.
         let names: Vec<&str> = app.objects.iter().map(|o| o.name.as_str()).collect();
         assert_eq!(names, ["Box", "Box copy"]);

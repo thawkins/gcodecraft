@@ -476,6 +476,9 @@ DesignDoc {
   hole like any other. It owns its member bodies, placed from its middle, and
   their finished shape, so nothing can be in two groups or inside itself. An
   array is a group with one member and a `Pattern` that says where the copies go.
+- Each plate has its own coordinates, and the view, the Objects card, the checks and the
+  exports are about the active one. Showing another plate is neither an undo step nor a
+  change to save. Bodies in a group are on their group's plate.
 - A body's `pivot`, the point it turns about, is kept as a share of its size, so
   it stays at its corner or middle when the body is sized.
 - A bundle (non-boolean group) is only a name: its bodies stay in the document's
@@ -593,6 +596,7 @@ Written inside the existing `.gcodecraft` JSON object (see `src/project.rs`):
 | `src/design/workplane.rs` | Workplanes: face or base-plane placement, offset, shape alignment (UI-free) |
 | `src/design/snap.rs` | Grid, body-edge, centre, guide snapping and hit maths |
 | `src/design/tools.rs` | Design tools: handle sets, drag maths, edge/face picking |
+| `src/design/plates.rs` | Adding, removing and filling the design's plates |
 | `src/design/parts.rs` | Parametric parts: their fields, bought sizes and values |
 | `src/design/mold.rs` | The two halves of a mold around a shape |
 | `src/design/parts/` | How each family is worked out (threads, fasteners, pockets, boxes, hinges, gears, pulleys) |

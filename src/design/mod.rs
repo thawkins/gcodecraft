@@ -27,6 +27,7 @@ pub mod outline;
 pub mod parts;
 pub mod pieces;
 pub mod place;
+pub mod plates;
 pub mod primitive;
 pub mod rib;
 pub mod scene;
@@ -256,7 +257,8 @@ impl Design {
 
     /// Whether there is nothing in it to save.
     pub fn is_empty(&self) -> bool {
-        self.bodies.is_empty()
+        self.plates.len() == 1
+            && self.bodies.is_empty()
             && self.marks.is_empty()
             && self.sketches.is_empty()
             && self.workplane.is_none()
@@ -426,9 +428,10 @@ impl Selection {
         }
     }
 
-    /// Drops bodies that are no longer in the design.
+    /// Drops bodies that are no longer in the design, or not on the active plate.
     pub fn keep_existing(&mut self, design: &Design) {
-        self.0.retain(|id| design.body(*id).is_some());
+        let here = |b: &Body| b.plate == design.active_plate;
+        self.0.retain(|id| design.body(*id).is_some_and(here));
     }
 }
 

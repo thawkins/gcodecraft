@@ -78,7 +78,7 @@ below.
 | M3 | Edge treatments and body ops | FR-7.1..7.9 | 18-25 days | 0.4.0 | Done 2026-12-24 |
 | M4 | Sketches and body creation | FR-2.3 (sketch), FR-8.1..8.7 | 17-23 days | 0.5.0 | Done 2026-12-24 |
 | M5 | Fitting parts and print checks | FR-3.4, FR-9.1..9.6, FR-10.1..10.4 | 22-29 days | 0.6.0 | Done 2026-12-24 |
-| M6 | Print preparation and export | FR-2.6, FR-7.10, FR-10.5..10.6, FR-11.2..11.7 | 14-19 days | 0.7.0 | Planned |
+| M6 | Print preparation and export | FR-2.6, FR-7.10, FR-10.5..10.6, FR-11.2..11.7 | 14-19 days | 0.7.0 | In progress |
 | M7 | Polish and parity | FR-3.5, FR-5.9, FR-14.4, FR-15.1..15.4 | 11-15 days | 0.8.0 | Planned |
 
 The task estimates add up to 152 working days (129-176 across the range
@@ -190,7 +190,7 @@ A6).
 
 | ID | Task | Done when | Est. |
 |---|---|---|---|
-| M6.1 | **Design plates.** Several design plates with the printer bed outline, active plate switching, bodies assigned to the plate they stand on, arrange on plates; plate bar matching Prepare's look. | Tests: assigning a body to a plate; arrange adds plates as needed; save/load. Screenshot. | 2.5 |
+| M6.1 | **Design plates.** **Done 2026-12-24.** Several design plates with the printer bed outline, active plate switching, bodies assigned to the plate they stand on, arrange on plates; plate bar matching Prepare's look. | Tests: assigning a body to a plate; arrange adds plates as needed; save/load. Screenshot. | 2.5 |
 | M6.2 | **Colour painting and multicolour.** Paint a body or its faces with a colour; assign colours to printer filament indices; colour shown in the view and kept in the model. | Tests: colours survive save/load; export maps colour to filament index. | 2.5 |
 | M6.3 | **Colour export formats.** 3MF with names, colours and filament number; OBJ with colours; keep-overlapping option; one-click 3MF export of the active plate. | Tests: exported 3MF/OBJ contain names and colours; keep-overlapping writes whole bodies. | 2.5 |
 | M6.4 | **SVG, DXF and PNG export.** Top view as SVG/DXF with true arcs and circles; current view as SVG line art; current view as PNG. | Tests: exported square/round profile dimensions match; SVG/DXF parse back to the expected area; PNG size matches view. | 2 |
