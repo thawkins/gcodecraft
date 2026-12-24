@@ -59,6 +59,13 @@ impl Shortcut {
 
     /// The keys pressed just now, if any.
     pub fn pressed(input: &InputState) -> Option<Self> {
+        // These don't come as keys. On Windows, Shift+Delete and Shift+Insert do the same.
+        let held = input.modifiers;
+        let clipboard = |key| Self {
+            shift: held.command && held.shift,
+            alt: held.alt,
+            ..Self::ctrl(key)
+        };
         input.events.iter().find_map(|event| match event {
             Event::Key {
                 key,
@@ -71,10 +78,9 @@ impl Shortcut {
                 alt: held.alt,
                 key: *key,
             }),
-            // These don't come as keys.
-            Event::Cut => Some(Self::ctrl(Key::X)),
-            Event::Copy => Some(Self::ctrl(Key::C)),
-            Event::Paste(_) => Some(Self::ctrl(Key::V)),
+            Event::Cut => Some(clipboard(Key::X)),
+            Event::Copy => Some(clipboard(Key::C)),
+            Event::Paste(_) => Some(clipboard(Key::V)),
             _ => None,
         })
     }
@@ -181,6 +187,11 @@ mod tests {
         ] {
             let mut input = InputState::default();
             input.events = vec![event];
+            assert_eq!(Shortcut::pressed(&input), Some(Shortcut::ctrl(key)));
+            input.modifiers = Modifiers::COMMAND | Modifiers::SHIFT;
+            assert_eq!(Shortcut::pressed(&input), Some(Shortcut::ctrl_shift(key)));
+            // Shift+Delete and Shift+Insert, on Windows.
+            input.modifiers = Modifiers::SHIFT;
             assert_eq!(Shortcut::pressed(&input), Some(Shortcut::ctrl(key)));
         }
     }

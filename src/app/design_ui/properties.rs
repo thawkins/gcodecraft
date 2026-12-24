@@ -757,14 +757,14 @@ impl DesignTab {
         &mut self,
         from: &Clipboard,
         middle: Option<Vec2>,
-    ) -> Result<Vec<BodyId>, DesignError> {
+    ) -> Result<(), DesignError> {
         self.settle();
         let pasted = self.try_change(|d| d.paste(from, middle));
         self.settle();
         let ids = pasted?;
         self.selection.set(None);
         ids.iter().for_each(|id| self.selection.toggle(*id));
-        Ok(ids)
+        Ok(())
     }
 
     /// Turns the selected bodies together, as one undo step.

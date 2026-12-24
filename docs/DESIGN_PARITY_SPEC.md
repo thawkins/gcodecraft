@@ -104,7 +104,7 @@ because main covers them; the plan lists each one with its place in main.
 | FR-18.6 | Standard gear modules, chains and belts are offered as lists. Other values can be typed. | P3, done |
 | FR-18.7 | X and Y can be locked to each other while a size is typed. | P7, done |
 | FR-19.5 | Cut, Copy and Paste. Paste puts the copies' middle on the point that was right-clicked, or 10 mm to the right and back when the keyboard is used. | P9 |
-| FR-19.6 | Turn by 45 and 90 (each way) and 180 degrees from the right-click menu, about the upright line through the selection's middle. | P9 |
+| FR-19.6 | Turn by 45 and 90 (each way) and 180 degrees from the right-click menu, about the upright line through the selection's middle. Two turns of 45 degrees do the same as one of 90. | P9 |
 | FR-19.8 | Outline to sketch, and To rectangle. | P10 |
 | FR-20.3 | Zoom in, zoom out and fit to shapes. | P11 |
 | FR-20.4 | The view shows the pointer's X and Y on the workplane. | P11 |

@@ -351,9 +351,12 @@ impl GcodeCraftApp {
     pub(super) fn keys_of(&self, command: &Command) -> Option<Shortcut> {
         let chosen = &self.design_settings.shortcuts;
         chosen.get(&command.name()).copied().unwrap_or_else(|| {
-            // Unless the person gave them to another command.
-            let free = |k: &Shortcut| !chosen.values().any(|c| *c == Some(*k));
-            command.usual_keys().filter(free)
+            // Unless the person gave them to another command that is still there.
+            let taken = |k: &Shortcut| {
+                let by = |c: &Command| chosen.get(&c.name()) == Some(&Some(*k));
+                chosen.values().any(|c| *c == Some(*k)) && self.commands().iter().any(by)
+            };
+            command.usual_keys().filter(|k| !taken(k))
         })
     }
 
@@ -443,9 +446,13 @@ impl GcodeCraftApp {
             command,
             Command::Copy | Command::Duplicate | Command::SaveShape | Command::Align(..)
         );
+        let is_locked = |id: &BodyId| tab.doc.design().body(*id).is_some_and(|b| b.locked);
+        // The first one stays where it is anyway.
+        let mut aligned = tab.selection.ids().iter().skip(1);
+        let stuck = matches!(command, Command::Align(..)) && aligned.all(is_locked);
         if selected < least {
             Some(why)
-        } else if least > 0 && !copies && !tab.all_selected(|b| !b.locked) {
+        } else if stuck || least > 0 && !copies && !tab.all_selected(|b| !b.locked) {
             Some(LOCKED)
         } else {
             None
@@ -525,11 +532,7 @@ impl GcodeCraftApp {
     pub(super) fn paste_shapes(&mut self, place: Option<Vec3>) {
         let middle = place.map(|p| Vec2::new(p.x.into(), p.y.into()));
         match self.design.paste(&self.design_clipboard, middle) {
-            // The next one goes beside this one, not over it.
-            Ok(ids) if middle.is_none() => {
-                self.design_clipboard = self.design.doc.design().copy(&ids);
-            }
-            Ok(_) => {}
+            Ok(()) => {}
             Err(why) => self.status = why.to_string(),
         }
     }
@@ -976,5 +979,34 @@ mod tests {
             .iter()
             .any(|c| matches!(c, egui::OutputCommand::CopyText(text) if text == "Box\nBox"));
         assert!(copied);
+    }
+
+    #[test]
+    fn test_keys_of_a_shape_that_is_gone_are_free() {
+        let mut app = app();
+        let h = Shortcut::key(Key::H);
+        app.design_settings
+            .shortcuts
+            .insert("My lost shape".into(), Some(h));
+        assert_eq!(app.keys_of(&Command::Hole), Some(h));
+    }
+
+    #[test]
+    fn test_pasting_after_undo_goes_to_the_same_place() {
+        let mut app = with_two();
+        app.run_command(&Command::Copy);
+        app.run_command(&Command::Paste);
+        let first = bodies(&app)[2].position;
+        app.run_command(&Command::Undo);
+        app.run_command(&Command::Paste);
+        assert_eq!(bodies(&app)[2].position, first);
+    }
+
+    #[test]
+    fn test_aligning_only_locked_shapes_says_why_not() {
+        let mut app = with_two();
+        app.design.change(|d| d.bodies[1].locked = true);
+        app.run_command(&Command::Align(Axis::X, Part::Low));
+        assert_eq!(app.status, "What is selected is locked.");
     }
 }

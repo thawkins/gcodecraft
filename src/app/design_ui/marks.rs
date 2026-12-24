@@ -103,7 +103,8 @@ impl DesignTab {
         };
         // The menu is about the shape it opens on, with what is selected with it.
         let on = face.as_ref().map(|(hit, _)| hit.body);
-        if let Some(id) = on.filter(|id| self.picks_shapes() && !self.selection.contains(*id)) {
+        let on_handle = self.handle_at(cam, rect, at).is_some();
+        if let Some(id) = on.filter(|id| !on_handle && !self.selection.contains(*id)) {
             let ids = self.doc.design().together_with(id);
             self.click(&ids, false);
         }
@@ -464,5 +465,45 @@ mod tests {
         whole.frame(vec![egui::Event::Copy]);
         whole.frame(vec![egui::Event::Paste("8".into())]);
         assert_eq!(whole.app.design.doc.design().bodies.len(), 5);
+    }
+
+    #[test]
+    fn test_the_menu_takes_its_shape_with_other_tools_too() {
+        for tool in [Tool::Measure, Tool::Face] {
+            let mut whole = Whole::new(three_boxes());
+            whole.app.design.pick_tool(tool);
+            let third = whole.in_view(2);
+            right_click(&mut whole, third);
+            choose(&mut whole, "Cut");
+            assert_eq!(whole.xs(), [-60.0, -30.0]);
+        }
+    }
+
+    #[test]
+    fn test_a_handle_does_not_give_the_menu_to_the_shape_behind_it() {
+        let mut whole = Whole::new(three_boxes());
+        let design = &whole.app.design;
+        let rect = design.view_rect;
+        let held = design.handled().expect("two boxes");
+        let frame = tools::frame(design.tool, &held.body, &held.bounds, design.own_axes);
+        let handles = tools::handles(design.tool, true);
+        let on = |at: &egui::Pos2| gizmo::pick(&whole.app.camera, rect, &frame, &handles, *at);
+        let across = (0..rect.width() as i32).step_by(4);
+        let places = across.flat_map(|x| {
+            let down = (0..rect.height() as i32).step_by(4);
+            down.map(move |y| rect.min + egui::vec2(x as f32, y as f32))
+        });
+        let at = places.into_iter().find(|p| on(p).is_some());
+        let at = at.expect("a handle");
+        // The third box goes behind it.
+        let place = whole.app.camera.plate_point(at, rect).expect("the plate");
+        whole.app.design.change(|d| {
+            d.bodies[2].position = Vec3::new(place.x, place.y, 10.0);
+        });
+        whole.app.design.settle();
+        whole.app.design.scene.settle(&whole.app.design.doc);
+        whole.frame(Vec::new());
+        right_click(&mut whole, at);
+        assert_eq!(whole.app.design.selection.ids().len(), 2);
     }
 }

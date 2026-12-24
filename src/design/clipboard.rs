@@ -45,21 +45,51 @@ impl Design {
 
     /// Adds what was copied to the active plate and returns the new ids. The copies' common
     /// middle goes to `middle`, as high as it was; without one, they go 10 mm to the right
-    /// and back.
+    /// and back, or as many times that as it takes not to hide in an earlier copy.
     pub fn paste(&mut self, from: &Clipboard, middle: Option<Vec2>) -> Vec<BodyId> {
-        if from.is_empty() {
-            return Vec::new();
-        }
-        let shift = middle.map_or(BESIDE, |to| {
-            let now = around(from.shapes.bodies.iter()).center();
-            Vec3::new(to.x as f32 - now.x, to.y as f32 - now.y, 0.0)
-        });
+        let shift = match (middle, from.shapes.bodies.first()) {
+            (Some(to), _) => {
+                let now = around(from.shapes.bodies.iter()).center();
+                Vec3::new(to.x as f32 - now.x, to.y as f32 - now.y, 0.0)
+            }
+            (None, Some(first)) => self.free_shift(first),
+            (None, None) => return Vec::new(),
+        };
         self.insert_moved(from.shapes.clone(), shift)
     }
 
-    /// Turns these bodies about the upright line through the middle of the box around them.
+    /// How far beside `first` a copy of it does not hide in another body.
+    fn free_shift(&self, first: &Body) -> Vec3 {
+        let mut shift = BESIDE;
+        let hides = |shift: Vec3| {
+            let at = first.position + shift;
+            let mut here = self.bodies.iter().filter(|b| b.plate == self.active_plate);
+            here.any(|b| (b.position - at).length() < 1e-3)
+        };
+        // Each body is in the way at most once.
+        for _ in &self.bodies {
+            if !hides(shift) {
+                break;
+            }
+            shift = shift + BESIDE;
+        }
+        shift
+    }
+
+    /// Turns these bodies about the upright line through their common middle.
+    ///
+    /// It is the middle of a box around them that is turned as the first of them is. It
+    /// stays where it is on them when they turn, so that two turns of 45 degrees do the
+    /// same as one of 90. The middle of an upright box would not.
     pub fn turn_together(&mut self, ids: &[BodyId], degrees: f32) {
-        let middle = around(ids.iter().filter_map(|id| self.body(*id))).center();
+        let bodies = ids.iter().filter_map(|id| self.body(*id));
+        let mut straight: Vec<Body> = bodies.cloned().collect();
+        let turned = straight.first().map_or(0.0, |b| b.rotation.z);
+        for body in &mut straight {
+            body.turn_about(Vec3::default(), -turned);
+        }
+        let middle = around(straight.iter()).center();
+        let middle = middle.turned(Vec3::new(0.0, 0.0, turned));
         for id in ids {
             if let Some(body) = self.body_mut(*id) {
                 body.turn_about(middle, degrees);
@@ -173,5 +203,34 @@ mod tests {
         let body = design.body(ids[0]).expect("a box");
         assert!(body.rotation.z.abs() <= 360.0);
         assert!((body.position - Vec3::new(-30.0, 7.0, 5.0)).length() < 1e-3);
+    }
+
+    #[test]
+    fn test_turns_add_up() {
+        // Boxes of different sizes, tilted: the box around them changes as they turn.
+        let (mut design, ids) = two_boxes(PLACES);
+        let long = Primitive::Box {
+            x: 80.0,
+            y: 5.0,
+            z: 10.0,
+        };
+        let body = design.body_mut(ids[1]).expect("a box");
+        body.kind = super::super::body::BodyKind::Primitive(long);
+        body.rotation = Vec3::new(20.0, 0.0, 30.0);
+        let places = |d: &Design| -> Vec<Vec3> { d.bodies.iter().map(|b| b.position).collect() };
+        let same = |a: &Design, b: &Design| {
+            let mut pairs = places(a).into_iter().zip(places(b));
+            pairs.all(|(a, b)| (a - b).length() < 1e-3)
+        };
+        let start = design.clone();
+        let mut once = start.clone();
+        once.turn_together(&ids, 90.0);
+        design.turn_together(&ids, 45.0);
+        assert!(!same(&design, &start));
+        let mut back = design.clone();
+        design.turn_together(&ids, 45.0);
+        assert!(same(&design, &once));
+        back.turn_together(&ids, -45.0);
+        assert!(same(&back, &start));
     }
 }
