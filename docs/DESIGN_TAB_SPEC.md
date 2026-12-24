@@ -477,6 +477,8 @@ DesignDoc {
 - A bundle (non-boolean group) is only a name: its bodies stay in the document's
   list, next to each other, and each says which bundle it is in. A bundle can't
   hold another bundle.
+- A split, offset, stretched or hull shape is a group with an `op` of its own (a split
+  one: a plain group with a block as a hole), so the original stays in it.
 - A body's `features` (`Fillet`, `Chamfer`, `Shell`, ...) are worked into its shape in
   order, and stay adjustable. Each names its edges or faces by a point on them, kept as a
   share of the body's size, so they are found again when the body is sized.

@@ -6,6 +6,7 @@
 use super::array::Pattern;
 use super::body::{Body, BodyKind};
 use super::bundle::Bundle;
+use super::cut::Stretch;
 use super::feature::Feature;
 use super::group::{Group, GroupOp, Surface};
 use super::marks::{Mark, MarkKind};
@@ -165,9 +166,19 @@ fn body_json<'a>(body: &'a Body, meshes: &mut Vec<&'a Surface>) -> Value {
                 GroupOp::Join => "join",
                 GroupOp::Intersect => "intersect",
                 GroupOp::Array(_) => "array",
+                GroupOp::Hull => "hull",
+                GroupOp::Offset(_) => "offset",
+                GroupOp::Stretch(_) => "stretch",
             });
-            if let GroupOp::Array(pattern) = group.op {
-                v["pattern"] = pattern_json(pattern);
+            match group.op {
+                GroupOp::Array(pattern) => v["pattern"] = pattern_json(pattern),
+                GroupOp::Offset(by) => v["by"] = json!(by),
+                GroupOp::Stretch(stretch) => {
+                    v["by"] = json!(stretch.by);
+                    v["through"] = vec3_json(stretch.through);
+                    v["along"] = vec3_json(stretch.along);
+                }
+                GroupOp::Join | GroupOp::Intersect | GroupOp::Hull => {}
             }
             v["scale"] = vec3_json(group.scale());
             v["members"] = members.map(|m| body_json(m, meshes)).collect();
@@ -391,6 +402,16 @@ fn body_from(v: &Value, meshes: &[(&str, Surface)]) -> Result<Body, String> {
                 "join" => GroupOp::Join,
                 "intersect" => GroupOp::Intersect,
                 "array" => GroupOp::Array(pattern_from(&v["pattern"])?),
+                "hull" => GroupOp::Hull,
+                "offset" => GroupOp::Offset(number(v, "by")),
+                "stretch" => {
+                    let stretch = Stretch {
+                        through: vec3_from(v, "through", 0.0),
+                        along: vec3_from(v, "along", 0.0),
+                        by: number(v, "by"),
+                    };
+                    GroupOp::Stretch(stretch.clamped())
+                }
                 other => return Err(format!("\"{other}\" is not a known kind of group.")),
             };
             let members = list(v, "members")

@@ -30,6 +30,9 @@ impl BodyKind {
                 GroupOp::Join => "Group",
                 GroupOp::Intersect => "Intersection",
                 GroupOp::Array(_) => "Array",
+                GroupOp::Hull => "Hull",
+                GroupOp::Offset(_) => "Offset",
+                GroupOp::Stretch(_) => "Stretch",
             },
         }
     }

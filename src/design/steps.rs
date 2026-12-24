@@ -23,10 +23,17 @@ pub fn describe(before: &Design, after: &Design) -> String {
     };
     match (added.as_slice(), removed.as_slice()) {
         ([], []) => changes(before, after),
+        (sides @ [side, ..], [part]) if holds(side, part) && is_cut(side, before) => {
+            let verb = if sides.len() > 1 { "Split" } else { "Cut" };
+            format!("{verb} {}", part.title())
+        }
         ([group], parts) if parts.iter().any(|p| holds(group, p)) => {
             let verb = match &group.kind {
                 BodyKind::Group(g) if g.op == GroupOp::Intersect => "Intersected",
                 BodyKind::Group(g) if matches!(g.op, GroupOp::Array(_)) => "Repeated",
+                BodyKind::Group(g) if g.op == GroupOp::Hull => "Wrapped",
+                BodyKind::Group(g) if matches!(g.op, GroupOp::Offset(_)) => "Offset",
+                BodyKind::Group(g) if matches!(g.op, GroupOp::Stretch(_)) => "Stretched",
                 BodyKind::Primitive(_) | BodyKind::Mesh(_) | BodyKind::Group(_) => "Grouped",
             };
             format!("{verb} {}", all(parts))
@@ -37,6 +44,17 @@ pub fn describe(before: &Design, after: &Design) -> String {
         (new, []) => format!("Added {}", all(new)),
         ([], gone) => format!("Deleted {}", all(gone)),
         (_, _) => "Changed the design".into(),
+    }
+}
+
+/// Whether a new group was cut: it has a hole that was not in the design before.
+fn is_cut(group: &Body, before: &Design) -> bool {
+    match &group.kind {
+        BodyKind::Group(g) => {
+            let new = |m: &Body| m.hole && before.body(m.id).is_none();
+            g.op == GroupOp::Join && g.members().iter().any(new)
+        }
+        BodyKind::Primitive(_) | BodyKind::Mesh(_) => false,
     }
 }
 

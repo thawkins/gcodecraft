@@ -4,10 +4,11 @@
 //! An imported mesh has no exact shape, and neither has a group that holds one.
 
 use super::body::{Body, BodyKind};
+use super::cut::Stretch;
 use super::feature::Feature;
 use super::group::{Group, GroupOp};
 use super::primitive::{Primitive, ROUND_SIDES};
-use crate::geometry::Vec3;
+use crate::geometry::{Bounds, Vec3};
 use crate::model::{Mesh, Triangle};
 use cadrum::{DVec3, Edge, Face, Solid, Surface, SurfaceKind, Tessellation};
 use std::collections::{HashMap, HashSet};
@@ -26,6 +27,13 @@ const NOT_EXACT: &str = "Only shapes made in the Design tab can be rounded or ho
 /// with many edges.
 pub fn mesh(body: &Body) -> Result<Mesh, String> {
     triangles(&finished(body)?, longest(body.kind.size())).map(|(mesh, _)| mesh)
+}
+
+/// The shape of a group of these bodies, where they stand.
+pub fn group_mesh(op: GroupOp, bodies: &[Body]) -> Result<Mesh, String> {
+    let corners = bodies.iter().map(Body::bounds).flat_map(|b| [b.min, b.max]);
+    let size = Bounds::of(corners).size();
+    triangles(&assembled(op, bodies)?, longest(size)).map(|(mesh, _)| mesh)
 }
 
 /// An edge of a body's exact shape, or a face of it.
@@ -241,10 +249,16 @@ fn combined(group: &Group) -> Result<Vec<Solid>, String> {
     if (scale.x - scale.y).abs().max((scale.x - scale.z).abs()) > 1e-4 * scale.x {
         return Err("A group that is stretched unevenly can't be rounded or hollowed.".into());
     }
-    let members = group.parts();
+    let made = assembled(group.op, &group.parts())?;
+    let by = f64::from(scale.x);
+    Ok(made.iter().map(|s| s.scale(DVec3::ZERO, by)).collect())
+}
+
+/// The shape of bodies made into one, where they stand. An array's copies are bodies here.
+fn assembled(op: GroupOp, members: &[Body]) -> Result<Vec<Solid>, String> {
     let only_holes = members.iter().all(|m| m.hole);
     let (mut solids, mut holes) = (Vec::new(), Vec::new());
-    for m in &members {
+    for m in members {
         let of = if m.hole && !only_holes {
             &mut holes
         } else {
@@ -252,8 +266,11 @@ fn combined(group: &Group) -> Result<Vec<Solid>, String> {
         };
         of.push(placed(m)?);
     }
-    let solids = match group.op {
-        GroupOp::Join | GroupOp::Array(_) => solids.into_iter().flatten().collect(),
+    let solids = match op {
+        GroupOp::Hull => return Err("A hull can't be rounded, hollowed or offset.".into()),
+        GroupOp::Join | GroupOp::Array(_) | GroupOp::Offset(_) | GroupOp::Stretch(_) => {
+            solids.into_iter().flatten().collect()
+        }
         GroupOp::Intersect => {
             let mut left = solids.into_iter();
             let mut shared = left.next().unwrap_or_default();
@@ -265,8 +282,58 @@ fn combined(group: &Group) -> Result<Vec<Solid>, String> {
     };
     let holes: Vec<Solid> = holes.into_iter().flatten().collect();
     let made = join(&solids, &holes)?;
-    let by = f64::from(scale.x);
-    Ok(made.iter().map(|s| s.scale(DVec3::ZERO, by)).collect())
+    match op {
+        GroupOp::Offset(by) => made.iter().map(|s| offset(s, by)).collect(),
+        GroupOp::Stretch(stretch) => {
+            let from = members.first().map(|m| m.position).unwrap_or_default();
+            stretched(&made, stretch, from)
+        }
+        GroupOp::Join | GroupOp::Intersect | GroupOp::Array(_) | GroupOp::Hull => Ok(made),
+    }
+}
+
+/// A solid grown by this much on every side, or shrunk when it is negative.
+fn offset(solid: &Solid, by: f32) -> Result<Solid, String> {
+    if by == 0.0 {
+        return Ok(solid.clone());
+    }
+    let made = solid.offset(by.into(), solid.iter_face()).ok();
+    // One shrunk beyond nothing comes back turned inside out.
+    let good = |made: &Solid| {
+        let (now, was) = (made.volume(), solid.volume());
+        now > 0.0 && (now > was) == (by > 0.0)
+    };
+    made.filter(good)
+        .ok_or_else(|| format!("The shape can't be offset by {by} mm. Try less."))
+}
+
+/// What `Stretch::of` does, with exact shapes.
+fn stretched(solids: &[Solid], stretch: Stretch, from: Vec3) -> Result<Vec<Solid>, String> {
+    let (base, along) = (point(from + stretch.through), point(stretch.along));
+    let by = along * f64::from(stretch.by);
+    let side = |facing: DVec3| meet(solids, &[Solid::half_space(base, facing)]);
+    let (low, high) = (side(-along)?, side(along)?);
+    let on_plane = |f: &&Face| {
+        let square = |axis: DVec3| axis.normalize().dot(along).abs() > 1.0 - 1e-9;
+        let flat = f.surface().filter(|s| matches!(s.kind, SurfaceKind::Plane));
+        let near = |s: Surface| (s.origin - base).dot(along).abs() < 1e-6;
+        flat.is_some_and(|s| square(s.axis_z) && near(s))
+    };
+    let sections = low.iter().flat_map(|s| s.iter_face().filter(on_plane));
+    let (mut parts, mut area) = (Vec::new(), 0.0);
+    for face in sections {
+        area += face.area();
+        parts.push(Solid::extrude(face.iter_edge(), by).map_err(went_wrong)?);
+    }
+    parts.extend(low);
+    parts.extend(high.into_iter().map(|s| s.translate(by)));
+    let made = join(&parts, &[])?;
+    let volume = |solids: &[Solid]| solids.iter().map(Solid::volume).sum::<f64>();
+    let want = volume(solids) + area * by.length();
+    if (volume(&made) - want).abs() > want * 1e-4 {
+        return Err("The exact shape could not be worked out.".into());
+    }
+    Ok(made)
 }
 
 /// All these solids as one, less the holes. Solids that don't touch stay separate.
@@ -414,7 +481,6 @@ mod tests {
     use super::super::kernel::Kernel;
     use super::super::{Design, DesignDoc};
     use super::*;
-    use crate::geometry::Bounds;
     use std::f64::consts::PI;
 
     fn body(shape: Primitive) -> Body {

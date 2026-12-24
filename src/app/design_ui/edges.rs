@@ -245,7 +245,7 @@ impl DesignTab {
                         edges: edges.clone(),
                     });
                 }
-                mm_value(ui, &mut now.radius);
+                mm_value(ui, &mut now.radius, MIN_SIZE_MM);
                 ui.end_row();
                 if button(ui, any, "Chamfer", "Cut the picked edges off at a slant") {
                     made = Some(Feature::Chamfer {
@@ -253,7 +253,7 @@ impl DesignTab {
                         edges: edges.clone(),
                     });
                 }
-                mm_value(ui, &mut now.distance);
+                mm_value(ui, &mut now.distance, MIN_SIZE_MM);
                 ui.end_row();
                 let hint = "Leave only a wall this thick, open at the picked faces";
                 if button(ui, true, "Hollow", hint) {
@@ -262,7 +262,7 @@ impl DesignTab {
                         open: faces.clone(),
                     });
                 }
-                mm_value(ui, &mut now.wall);
+                mm_value(ui, &mut now.wall, MIN_SIZE_MM);
                 ui.end_row();
             });
         });
@@ -273,9 +273,9 @@ impl DesignTab {
 }
 
 /// A length in mm to drag or type.
-fn mm_value(ui: &mut Ui, value: &mut f32) {
+pub(super) fn mm_value(ui: &mut Ui, value: &mut f32, min: f32) {
     let field = egui::DragValue::new(value).speed(0.1).max_decimals(2);
-    let field = field.range(MIN_SIZE_MM..=1000.0).suffix(" mm");
+    let field = field.range(min..=1000.0).suffix(" mm");
     ui.add(field.update_while_editing(false));
 }
 
@@ -295,7 +295,7 @@ pub(super) fn feature_fields(ui: &mut Ui, body: &mut Body) {
             let (size, picks) = feature.parts_mut();
             ui.label(label).on_hover_text(count(picks.len(), what));
             ui.horizontal(|ui| {
-                mm_value(ui, size);
+                mm_value(ui, size, MIN_SIZE_MM);
                 if ui.button("Remove").clicked() {
                     gone = Some(i);
                 }

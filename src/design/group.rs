@@ -6,6 +6,7 @@
 
 use super::array::Pattern;
 use super::body::{Body, BodyKind};
+use super::cut::Stretch;
 use super::exact;
 use super::kernel::{is_watertight, Kernel, RustManifold};
 use super::primitive::{within, MAX_SIZE_MM, MIN_SIZE_MM};
@@ -120,6 +121,12 @@ pub enum GroupOp {
     Intersect,
     /// Copies of the one body in it, set out like this.
     Array(Pattern),
+    /// Wrapped in the smallest shape without hollows. Holes are cut out of that.
+    Hull,
+    /// Together, and grown by this much on every side, or shrunk when it is negative.
+    Offset(f32),
+    /// Together, with one end pulled out.
+    Stretch(Stretch),
 }
 
 /// Bodies made into one.
@@ -182,7 +189,8 @@ impl Group {
         members.iter_mut().for_each(|m| m.mirror(axis, 0.0));
         let op = match self.op {
             GroupOp::Array(pattern) => GroupOp::Array(pattern.mirrored(axis)),
-            GroupOp::Join | GroupOp::Intersect => self.op,
+            GroupOp::Stretch(stretch) => GroupOp::Stretch(stretch.mirrored(axis)),
+            GroupOp::Join | GroupOp::Intersect | GroupOp::Hull | GroupOp::Offset(_) => self.op,
         };
         Self {
             op,
@@ -277,12 +285,38 @@ pub fn combine(op: GroupOp, bodies: &[Body]) -> Result<Combined, String> {
             return Err("An array repeats one object.".into());
         };
         let (result, middle) = Surface::centred(copies(pattern, original)?);
-        let size = result.size;
-        if size.x.max(size.y).max(size.z) > MAX_SIZE_MM {
+        if longest(result.size) > MAX_SIZE_MM {
             return Err("The array would be too large.".into());
         }
         return Ok(Combined { op, result, middle });
     }
+    let mesh = match op {
+        GroupOp::Offset(_) => exact::group_mesh(op, bodies)?,
+        GroupOp::Stretch(stretch) => {
+            let from = bodies.first().ok_or("Nothing is selected.")?.position;
+            stretch.of(&together(op, bodies)?, from)
+        }
+        GroupOp::Join | GroupOp::Array(_) | GroupOp::Intersect | GroupOp::Hull => {
+            together(op, bodies)?
+        }
+    };
+    check_triangles(mesh.triangles.len()).map_err(|e| e.to_string())?;
+    if !is_watertight(&mesh) {
+        return Err("The combined shape does not stay closed.".into());
+    }
+    let (result, middle) = Surface::centred(mesh);
+    if longest(result.size) > MAX_SIZE_MM {
+        return Err("The shape would be too large.".into());
+    }
+    Ok(Combined { op, result, middle })
+}
+
+fn longest(size: Vec3) -> f32 {
+    size.x.max(size.y).max(size.z)
+}
+
+/// The solids as one with the holes cut out, not yet offset or stretched.
+fn together(op: GroupOp, bodies: &[Body]) -> Result<Mesh, String> {
     let only_holes = bodies.iter().all(|b| b.hole);
     let (holes, solids): (Vec<&Body>, Vec<&Body>) =
         bodies.iter().partition(|b| b.hole && !only_holes);
@@ -291,9 +325,16 @@ pub fn combine(op: GroupOp, bodies: &[Body]) -> Result<Combined, String> {
     let mut made = solids.next().ok_or("Nothing is selected.")??;
     for next in solids {
         made = match op {
-            GroupOp::Join | GroupOp::Array(_) => made.union(&next?),
+            GroupOp::Join
+            | GroupOp::Array(_)
+            | GroupOp::Hull
+            | GroupOp::Offset(_)
+            | GroupOp::Stretch(_) => made.union(&next?),
             GroupOp::Intersect => made.intersection(&next?),
         };
+    }
+    if op == GroupOp::Hull {
+        made = made.hull();
     }
     for hole in holes.iter().map(solid) {
         made = made.difference(&hole?);
@@ -301,16 +342,15 @@ pub fn combine(op: GroupOp, bodies: &[Body]) -> Result<Combined, String> {
     let mesh = made.to_mesh();
     if mesh.triangles.is_empty() {
         return Err(match op {
-            GroupOp::Join | GroupOp::Array(_) => "The holes would cut everything away.".into(),
             GroupOp::Intersect => "The shapes have no space in common.".into(),
+            GroupOp::Join
+            | GroupOp::Array(_)
+            | GroupOp::Hull
+            | GroupOp::Offset(_)
+            | GroupOp::Stretch(_) => "The holes would cut everything away.".into(),
         });
     }
-    check_triangles(mesh.triangles.len()).map_err(|e| e.to_string())?;
-    if !is_watertight(&mesh) {
-        return Err("The combined shape does not stay closed.".into());
-    }
-    let (result, middle) = Surface::centred(mesh);
-    Ok(Combined { op, result, middle })
+    Ok(mesh)
 }
 
 /// One body of a group that is taken apart, put where it was seen. A shape that was
@@ -460,7 +500,11 @@ impl Body {
         match &self.kind {
             BodyKind::Group(group) => match group.op {
                 GroupOp::Array(pattern) => Some(pattern.stretched(group.scale)),
-                GroupOp::Join | GroupOp::Intersect => None,
+                GroupOp::Join
+                | GroupOp::Intersect
+                | GroupOp::Hull
+                | GroupOp::Offset(_)
+                | GroupOp::Stretch(_) => None,
             },
             BodyKind::Primitive(_) | BodyKind::Mesh(_) => None,
         }
@@ -469,12 +513,52 @@ impl Body {
     /// Sets an array's copies out anew; the first one stays where it is. Gives the reason
     /// when it can't be.
     pub fn set_pattern(&mut self, pattern: Pattern) -> Result<(), String> {
-        let BodyKind::Group(group) = &mut self.kind else {
+        let BodyKind::Group(group) = &self.kind else {
             return Ok(());
         };
         let by = group.scale;
         let pattern = pattern.stretched(Vec3::new(1.0 / by.x, 1.0 / by.y, 1.0 / by.z));
-        let made = combine(GroupOp::Array(pattern.clamped()), &group.members)?;
+        self.set_op(GroupOp::Array(pattern.clamped()))
+    }
+
+    /// How far a body is offset or stretched, as seen; `None` when it is neither.
+    pub fn amount(&self) -> Option<f32> {
+        match &self.kind {
+            BodyKind::Group(group) => match group.op {
+                GroupOp::Offset(by) => Some(by * group.scale.x),
+                GroupOp::Stretch(s) => Some(s.by * scaled(s.along, group.scale).length()),
+                GroupOp::Join | GroupOp::Intersect | GroupOp::Array(_) | GroupOp::Hull => None,
+            },
+            BodyKind::Primitive(_) | BodyKind::Mesh(_) => None,
+        }
+    }
+
+    /// Offsets or stretches it by another amount; its underside stays where it is. Gives
+    /// the reason when it can't be.
+    pub fn set_amount(&mut self, amount: f32) -> Result<(), String> {
+        let (BodyKind::Group(group), Some(now)) = (&self.kind, self.amount()) else {
+            return Ok(());
+        };
+        let low = self.bounds().min.z;
+        self.set_op(match group.op {
+            GroupOp::Offset(_) => GroupOp::Offset(amount / group.scale.x),
+            GroupOp::Stretch(s) => {
+                let by = s.by * amount / now;
+                GroupOp::Stretch(Stretch { by, ..s }.clamped())
+            }
+            op @ (GroupOp::Join | GroupOp::Intersect | GroupOp::Array(_) | GroupOp::Hull) => op,
+        })?;
+        self.position.z += low - self.bounds().min.z;
+        Ok(())
+    }
+
+    /// Works a group out anew with other numbers; its members stay where they are.
+    fn set_op(&mut self, op: GroupOp) -> Result<(), String> {
+        let BodyKind::Group(group) = &mut self.kind else {
+            return Ok(());
+        };
+        let by = group.scale;
+        let made = combine(op, &group.members)?;
         (group.op, group.result) = (made.op, made.result);
         for m in &mut group.members {
             m.position = m.position - made.middle;
@@ -538,7 +622,11 @@ impl Body {
                 GroupOp::Array(pattern) => {
                     pattern.count() * group.members.iter().map(Self::copies).product::<usize>()
                 }
-                GroupOp::Join | GroupOp::Intersect => 1,
+                GroupOp::Join
+                | GroupOp::Intersect
+                | GroupOp::Hull
+                | GroupOp::Offset(_)
+                | GroupOp::Stretch(_) => 1,
             },
             BodyKind::Primitive(_) | BodyKind::Mesh(_) | BodyKind::Group(_) => 1,
         }

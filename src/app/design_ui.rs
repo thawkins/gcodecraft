@@ -3,6 +3,7 @@
 //!
 //! docs/DESIGN_TAB_PLAN.md lists what is still to come.
 
+mod cutting;
 mod edges;
 mod marks;
 mod measuring;
@@ -86,6 +87,7 @@ pub(super) struct DesignTab {
     row_drag: Option<Vec<BodyId>>,
     measuring: measuring::Measuring,
     edges: edges::Edges,
+    cutting: cutting::Cutting,
     /// Where the right-click menu was opened.
     clicked: Option<marks::Clicked>,
     /// The gap the Align tool leaves, in mm, and whether it brings the middles together.
@@ -120,6 +122,7 @@ impl Default for DesignTab {
             row_drag: None,
             measuring: Default::default(),
             edges: Default::default(),
+            cutting: Default::default(),
             clicked: None,
             align_gap: 0.0,
             align_centred: true,
@@ -909,6 +912,7 @@ impl GcodeCraftApp {
         if let Some(plane) = &tab.doc.design().workplane {
             view::draw_workplane(&painter, cam, rect, plane);
         }
+        tab.draw_cut_plane(&painter, cam, rect);
         tab.draw_marks(&painter, cam, rect);
         let first = tab.first_face().map(|(_, face)| face);
         for face in face.iter().map(|(_, face)| face).chain(first) {
