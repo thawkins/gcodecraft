@@ -4,7 +4,7 @@
 //! can be replaced without touching the rest of the design code.
 
 use crate::geometry::Vec3;
-use crate::model::Mesh;
+use crate::model::{Mesh, Triangle};
 use std::collections::HashMap;
 
 /// A closed solid held by a geometry library.
@@ -21,6 +21,10 @@ pub trait Kernel: Sized {
     fn difference(&self, other: &Self) -> Self;
     /// Only the space both solids share.
     fn intersection(&self, other: &Self) -> Self;
+    /// The same solid somewhere else.
+    fn moved(&self, x: f64, y: f64, z: f64) -> Self;
+    /// The same solid turned by these angles in degrees: about X, then Y, then Z.
+    fn rotated(&self, x: f64, y: f64, z: f64) -> Self;
     /// The smallest solid without hollows that holds all these points.
     fn hull_of(points: &[Vec3]) -> Self;
     /// The same with fewer triangles, nowhere further off than this many mm.
@@ -46,6 +50,11 @@ pub fn indexed(mesh: &Mesh) -> (Vec<f64>, Vec<u32>) {
     (points, corners)
 }
 
+/// Whether two corners of a triangle are the same point.
+pub fn has_no_surface([a, b, c]: &Triangle) -> bool {
+    a == b || b == c || c == a
+}
+
 /// The reverse of `indexed`; `stride` is how many numbers each point takes up.
 fn soup(points: &[f64], stride: usize, corners: impl Iterator<Item = usize>) -> Mesh {
     let corners: Vec<Vec3> = corners
@@ -54,8 +63,11 @@ fn soup(points: &[f64], stride: usize, corners: impl Iterator<Item = usize>) -> 
             Vec3::new(p[0] as f32, p[1] as f32, p[2] as f32)
         })
         .collect();
+    // Points very near each other can fall together, which leaves triangles without a
+    // surface. The others still close without them.
+    let triangles = corners.as_chunks::<3>().0.iter().copied();
     Mesh {
-        triangles: corners.as_chunks::<3>().0.to_vec(),
+        triangles: triangles.filter(|t| !has_no_surface(t)).collect(),
     }
 }
 
@@ -71,6 +83,19 @@ pub fn is_watertight(mesh: &Mesh) -> bool {
         }
     }
     !edges.is_empty() && edges.values().all(|n| *n == 0)
+}
+
+/// The triangles that fill a closed outline which does not cross itself, going
+/// anticlockwise, as numbers of its corners.
+pub fn filled(outline: &[[f64; 2]]) -> Vec<[usize; 3]> {
+    let corner = |p: &[f64; 2]| manifold_rust::linalg::Vec2::new(p[0], p[1]);
+    let outlines = vec![outline.iter().map(corner).collect()];
+    let triangles = manifold_rust::polygon::triangulate(&outlines, -1.0, true);
+    let number = |i: i32| usize::try_from(i).unwrap_or_default();
+    let triangles = triangles.iter();
+    triangles
+        .map(|t| [number(t.x), number(t.y), number(t.z)])
+        .collect()
 }
 
 /// `manifold-rust`: the Manifold kernel ported to Rust.
@@ -115,6 +140,14 @@ impl Kernel for RustManifold {
 
     fn intersection(&self, other: &Self) -> Self {
         Self(self.0.intersection(&other.0))
+    }
+
+    fn moved(&self, x: f64, y: f64, z: f64) -> Self {
+        Self(self.0.translate(manifold_rust::linalg::Vec3::new(x, y, z)))
+    }
+
+    fn rotated(&self, x: f64, y: f64, z: f64) -> Self {
+        Self(self.0.rotate(x, y, z))
     }
 
     fn hull_of(points: &[Vec3]) -> Self {

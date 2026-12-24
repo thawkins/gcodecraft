@@ -9,7 +9,7 @@ use super::array::Pattern;
 use super::body::{Body, BodyKind};
 use super::cut::Stretch;
 use super::exact;
-use super::kernel::{is_watertight, Kernel, RustManifold};
+use super::kernel::{has_no_surface, is_watertight, Kernel, RustManifold};
 use super::primitive::{within, MAX_SIZE_MM, MIN_SIZE_MM};
 use super::{check_triangles, BodyId, Design};
 use crate::geometry::{Bounds, Vec3};
@@ -39,6 +39,8 @@ impl Surface {
         for v in mesh.triangles.iter_mut().flatten() {
             *v = *v - middle;
         }
+        // Points that were very near each other can fall together by this.
+        mesh.triangles.retain(|t| !has_no_surface(t));
         let surface = Self {
             mesh: Arc::new(mesh),
             size: bounds.size(),
@@ -537,7 +539,10 @@ impl Body {
                 | GroupOp::Offset(_)
                 | GroupOp::Stretch(_) => None,
             },
-            BodyKind::Primitive(_) | BodyKind::Mesh(_) | BodyKind::Sketch(_) => None,
+            BodyKind::Primitive(_)
+            | BodyKind::Mesh(_)
+            | BodyKind::Sketch(_)
+            | BodyKind::Part(_) => None,
         }
     }
 
@@ -566,7 +571,10 @@ impl Body {
                 | GroupOp::Hull
                 | GroupOp::Adapter => None,
             },
-            BodyKind::Primitive(_) | BodyKind::Mesh(_) | BodyKind::Sketch(_) => None,
+            BodyKind::Primitive(_)
+            | BodyKind::Mesh(_)
+            | BodyKind::Sketch(_)
+            | BodyKind::Part(_) => None,
         }
     }
 
@@ -675,6 +683,7 @@ impl Body {
             BodyKind::Primitive(_)
             | BodyKind::Mesh(_)
             | BodyKind::Sketch(_)
+            | BodyKind::Part(_)
             | BodyKind::Group(_) => 1,
         }
     }
@@ -695,6 +704,7 @@ impl BodyKind {
             Self::Mesh(surface) => *surface = surface.mirrored(0),
             Self::Group(group) => *group = group.mirrored(0),
             Self::Sketch(solid) => *solid = solid.mirrored(),
+            Self::Part(part) => *part = part.mirrored(),
         }
         0
     }
@@ -704,11 +714,16 @@ impl BodyKind {
     fn stretched(&self, by: Vec3, rotation: Vec3) -> Option<Self> {
         let even = by.x == by.y && by.y == by.z;
         let square_on = rotation == Vec3::default();
+        if let Self::Part(_) = self {
+            // It keeps its measurements, or it would fit nothing any more.
+            return (even && by.x == 1.0).then(|| self.clone());
+        }
         let fits = even
             || square_on
                 && match self {
                     Self::Primitive(shape) => shape.can_stretch(by),
                     Self::Mesh(_) | Self::Group(_) | Self::Sketch(_) => true,
+                    Self::Part(_) => false,
                 };
         fits.then(|| self.with_size(scaled(self.size(), by)))
     }

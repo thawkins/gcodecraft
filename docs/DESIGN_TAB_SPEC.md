@@ -467,7 +467,11 @@ DesignDoc {
   mapping at handoff (FR-13.2) is an ordering rule between the two plate lists,
   not a reference inside the document.
 - `BodyKind`: `Primitive(Primitive)`, `Mesh(Surface)`, `Group(Group)`,
-  `Sketch(SketchSolid)`, `Generated(Generator)`.
+  `Sketch(SketchSolid)`, `Part(Part)`.
+- A part (screw, thread, lid, hinge, gear, ...) is one of the `SORTS` in `src/design/parts.rs`.
+  A sort names its fields with their limits, its bought sizes, and how its solid is worked
+  out from the numbers; the Parts card, the Properties card and the file all follow from
+  that. The file keeps only the sort and the numbers.
 - A group is itself a body, so it is moved, sized, coloured, copied and made a
   hole like any other. It owns its member bodies, placed from its middle, and
   their finished shape, so nothing can be in two groups or inside itself. An
@@ -521,7 +525,9 @@ Written inside the existing `.gcodecraft` JSON object (see `src/project.rs`):
         "op": "join", "scale": [1.0, 1.0, 1.0], "members": [ ... ], ...
       },
       { "id": "b7", "name": "Solid", "plate": "p0", "kind": "mesh",
-        "mesh": "m1", ... }
+        "mesh": "m1", ... },
+      { "id": "b8", "name": "Hex screw", "plate": "p0", "kind": "part",
+        "part": "hex-screw", "params": { "diameter": 8.0, "pitch": 1.25, ... }, ... }
     ],
     "sketches": [
       {
@@ -587,7 +593,8 @@ Written inside the existing `.gcodecraft` JSON object (see `src/project.rs`):
 | `src/design/workplane.rs` | Workplanes: face or base-plane placement, offset, shape alignment (UI-free) |
 | `src/design/snap.rs` | Grid, body-edge, centre, guide snapping and hit maths |
 | `src/design/tools.rs` | Design tools: handle sets, drag maths, edge/face picking |
-| `src/design/parts.rs` | Parametric generators (threads, gears, pulleys, lids, helpers) |
+| `src/design/parts.rs` | Parametric parts: their fields, bought sizes and values |
+| `src/design/parts/` | How each family is worked out (threads, fasteners, pockets, boxes, hinges, gears, pulleys) |
 | `src/design/check.rs` | Print check, print analysis, overhang classification, estimates |
 | `src/design/io.rs` | Design import/export (STL/OBJ/3MF; later SVG/DXF/STEP/PNG/PDF); the file formats themselves are in `src/formats.rs` |
 | `src/raster.rs` | Paints solids into a picture with a depth per pixel, so overlapping bodies hide each other correctly |

@@ -149,7 +149,7 @@ fn placed(body: &Body) -> Result<Vec<Solid>, String> {
 fn plain(kind: &BodyKind) -> Result<Vec<Solid>, String> {
     match kind {
         BodyKind::Primitive(shape) => primitive(*shape).map(|s| vec![s]),
-        BodyKind::Mesh(_) => Err(NOT_EXACT.into()),
+        BodyKind::Mesh(_) | BodyKind::Part(_) => Err(NOT_EXACT.into()),
         BodyKind::Group(group) => combined(group),
         BodyKind::Sketch(solid) => from_sketch(solid),
     }

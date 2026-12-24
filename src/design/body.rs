@@ -2,6 +2,7 @@
 
 use super::feature::Feature;
 use super::group::{Group, GroupOp, Surface};
+use super::parts::Part;
 use super::primitive::{within, Primitive, MAX_SIZE_MM};
 use super::solid::SketchSolid;
 use super::{BodyId, BundleId, PlateId};
@@ -21,6 +22,8 @@ pub enum BodyKind {
     Group(Group),
     /// Made from a sketch.
     Sketch(SketchSolid),
+    /// Ready-made, such as a screw.
+    Part(Part),
 }
 
 impl BodyKind {
@@ -29,6 +32,7 @@ impl BodyKind {
         match self {
             Self::Primitive(shape) => shape.label(),
             Self::Mesh(_) => "Solid",
+            Self::Part(part) => part.values().sort().label,
             Self::Sketch(solid) => solid.making().label(),
             Self::Group(group) => match group.op {
                 GroupOp::Join => "Group",
@@ -50,6 +54,7 @@ impl BodyKind {
             Self::Mesh(surface) => surface.size(),
             Self::Group(group) => group.size(),
             Self::Sketch(solid) => solid.size(),
+            Self::Part(part) => part.size(),
         }
     }
 
@@ -60,6 +65,7 @@ impl BodyKind {
             Self::Mesh(surface) => Self::Mesh(surface.with_size(size)),
             Self::Group(group) => Self::Group(group.with_size(size)),
             Self::Sketch(solid) => Self::Sketch(solid.with_size(size)),
+            Self::Part(part) => Self::Part(part.with_size(size)),
         }
     }
 
@@ -70,6 +76,7 @@ impl BodyKind {
             Self::Mesh(surface) => surface.stretched(Vec3::new(1.0, 1.0, 1.0)),
             Self::Group(group) => group.mesh(),
             Self::Sketch(solid) => solid.mesh(),
+            Self::Part(part) => part.mesh(),
         }
     }
 }
@@ -179,7 +186,7 @@ impl Body {
         match &mut self.kind {
             BodyKind::Primitive(shape) => *shape = shape.clamped(),
             // Kept in range whenever their size is set.
-            BodyKind::Mesh(_) | BodyKind::Group(_) | BodyKind::Sketch(_) => {}
+            BodyKind::Mesh(_) | BodyKind::Group(_) | BodyKind::Sketch(_) | BodyKind::Part(_) => {}
         }
         self.features.iter_mut().for_each(Feature::clamp);
         let place = |v: f32| within(v, -MAX_SIZE_MM, MAX_SIZE_MM, 0.0);

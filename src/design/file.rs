@@ -10,6 +10,7 @@ use super::cut::Stretch;
 use super::feature::Feature;
 use super::group::{Group, GroupOp, Surface};
 use super::marks::{Mark, MarkKind};
+use super::parts::{Field, Part, Values, What, SORTS};
 use super::primitive::Primitive;
 use super::sketch_file;
 use super::workplane::Workplane;
@@ -166,6 +167,22 @@ fn body_json<'a>(body: &'a Body, meshes: &mut Vec<&'a Surface>) -> Value {
         BodyKind::Sketch(solid) => {
             v["kind"] = json!("sketch");
             v["solid"] = sketch_file::solid_to_json(solid);
+        }
+        BodyKind::Part(part) => {
+            let fields = part.values().fields();
+            let value = |(field, value): (&Field, f64)| {
+                let value = match field.what {
+                    What::Length(..) | What::Count(..) | What::Angle(..) => json!(value),
+                    What::Choice(names) => json!(names.get(value as usize)),
+                };
+                (field.key.to_string(), value)
+            };
+            v["kind"] = json!("part");
+            v["part"] = json!(part.values().sort().id);
+            v["params"] = Value::Object(fields.map(value).collect());
+            if part.is_mirrored() {
+                v["mirrored"] = json!(true);
+            }
         }
         BodyKind::Group(group) => {
             let members = group.members().iter();
@@ -405,6 +422,26 @@ fn surface_from(m: &Value) -> Result<Surface, String> {
     Surface::checked(Mesh { triangles }).map(|(surface, _)| surface)
 }
 
+fn part_from(v: &Value) -> Result<Part, String> {
+    let id = text(v, "part")?;
+    let sort = SORTS.iter().find(|s| s.id == id);
+    let sort = sort.ok_or_else(|| format!("\"{id}\" is not a known part."))?;
+    let mut values = Values::new(sort);
+    for (field, value) in values.fields_mut() {
+        let saved = v.get("params").and_then(|p| p.get(field.key));
+        let number = saved.and_then(|saved| match field.what {
+            What::Length(..) | What::Count(..) | What::Angle(..) => saved.as_f64(),
+            What::Choice(names) => {
+                let choice = names.iter().position(|n| Some(*n) == saved.as_str());
+                choice.map(|i| i as f64)
+            }
+        });
+        *value = number.unwrap_or(*value);
+    }
+    let mirrored = v.get("mirrored").and_then(Value::as_bool);
+    Part::of(values, mirrored.unwrap_or(false))
+}
+
 fn body_from(v: &Value, meshes: &[(&str, Surface)]) -> Result<Body, String> {
     let id = text(v, "id")?.parse()?;
     let kind = match text(v, "kind")? {
@@ -415,6 +452,7 @@ fn body_from(v: &Value, meshes: &[(&str, Surface)]) -> Result<Body, String> {
             let (_, surface) = found.ok_or_else(|| format!("The mesh {id} is missing."))?;
             BodyKind::Mesh(surface.clone())
         }
+        "part" => BodyKind::Part(part_from(v)?),
         "sketch" => BodyKind::Sketch(sketch_file::solid_from(&v["solid"])?),
         "group" => {
             let op = match text(v, "op")? {

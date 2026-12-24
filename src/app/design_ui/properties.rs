@@ -76,7 +76,9 @@ fn body_fields(ui: &mut Ui, body: &mut Body, from: &mut MeasuredFrom, bed: (f32,
         resized |= mm_field(ui, "Size Z", &mut size.z, MIN_SIZE_MM);
         let others = match &mut body.kind {
             BodyKind::Primitive(shape) => shape.other_measures(),
-            BodyKind::Mesh(_) | BodyKind::Group(_) | BodyKind::Sketch(_) => Vec::new(),
+            BodyKind::Mesh(_) | BodyKind::Group(_) | BodyKind::Sketch(_) | BodyKind::Part(_) => {
+                Vec::new()
+            }
         };
         for (label, measure) in others {
             match measure {
@@ -211,13 +213,18 @@ impl DesignTab {
                     return;
                 };
                 let (id, mut new, locked) = (*id, body.clone(), body.locked);
+                let mut refused = None;
                 ui.add_enabled_ui(!locked, |ui| {
                     body_fields(ui, &mut new, &mut self.measured_from, bed);
                     array_fields(ui, &mut new);
                     super::cutting::amount_field(ui, &mut new);
                     super::solids::making_fields(ui, &mut new);
+                    refused = super::parts::part_fields(ui, &mut new);
                     super::edges::feature_fields(ui, &mut new);
                 });
+                if let Some(why) = refused {
+                    self.refuse(why);
+                }
                 if let Some(why) = self.scene.error(id) {
                     ui.colored_label(theme::WARNING, why);
                 }
