@@ -72,7 +72,7 @@ gives every outline a height, so that the result is a printable solid.
 | Rectangle, circle, ellipse, triangle, polygon | Flat shapes | P2, done |
 | Line | Flat line with a line width | P2, done |
 | Polyline / Path | Sketch, extruded; an open line is swept | Main |
-| Text | Text | Main; installed fonts, bold, italic and lines in P4 |
+| Text | Text | Main; installed fonts, bold, italic and lines in P4, done |
 | Gear | Gear, from 6 teeth | Main; list of modules in P3, done |
 | Sprocket | Sprocket: pitch, teeth, roller, width, bore | P3, done |
 | Timing pulley | GT2 pulley | Main; the other belts in P3, done |
@@ -112,7 +112,7 @@ because main covers them; the plan lists each one with its place in main.
 | FR-21.1 | PNG and JPEG files become reliefs with the properties of section 7.1. | P12 |
 | FR-21.3 | The closed areas of a sketch can be filled with a hatch (section 7.3). | P13 |
 | FR-21.4 | A Print settings section holds per-object settings that travel with the object to Prepare (section 5.4). | P14 |
-| FR-22.1 | Text can use an installed font, bold, italic and several lines. When the font is not installed, a built-in one is used, a warning is shown and the stored name is kept. | P4 |
+| FR-22.1 | Text can use an installed font, bold, italic and several lines. When the font is not installed, a built-in one is used, a warning is shown and the stored name is kept. | P4, done |
 
 ## 5. Property map
 
@@ -134,7 +134,7 @@ because main covers them; the plan lists each one with its place in main.
 |---|---|---|
 | Rectangle | Corner radius (at most half the smaller side), Slot | P2, done |
 | Path | Corners and closing are changed in the sketch | Main |
-| Text | Content, font, letter height in mm instead of points | Main; bold, italic, installed fonts and lines in P4 |
+| Text | Content, font, letter height in mm instead of points | Main; bold, italic, installed fonts and lines in P4, done |
 | Polygon | Sides, 3 to 256 | P2, done |
 | Gear | Module, teeth, pressure angle, bore | Main; list of modules in P3, done |
 | Sprocket | Chain list, pitch, teeth (3 to 500), roller diameter, width, bore | P3, done |

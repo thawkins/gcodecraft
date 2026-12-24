@@ -21,7 +21,7 @@ P3 to P16 were compared with the code at `c18a11d` (main `0c2ebef` merged). What
 | P1 Outlines and extrusion | Replaced by main |
 | P2 Flat shapes | Done |
 | P3 Sprocket, timing belts, brackets | Done |
-| P4 Text | Smaller: only installed fonts, bold, italic and lines |
+| P4 Text | Done |
 | P5 Profile bodies and project file | **Dropped** |
 | P6 Drawing tools | Smaller: only dragging out a flat shape |
 | P7 Properties | Smaller: only several shapes at once, and Lock aspect |
@@ -264,7 +264,7 @@ gcodekit6's approximation, 1.27 mm deep for every belt; the label says so.
 
 Glyphs are still read with `skrifa`. A family without a bold or italic face uses its regular one. Bold and Italic apply only to an installed font.
 
-- [ ] **Step 1: Write the failing tests** (none may need a certain font to be installed)
+- [x] **Step 1: Write the failing tests** (none may need a certain font to be installed)
 
 | Test | Asserts |
 |---|---|
@@ -275,10 +275,10 @@ Glyphs are still read with `skrifa`. A family without a bold or italic face uses
 | `test_lines_round_a_circle_are_refused` | "a\nb" over a circle: `Err` with a reason |
 | `test_every_installed_family_gives_a_solid_or_a_reason` | the first 5 of `families()`: closed solid or `Err`, no panic |
 
-- [ ] **Step 2:** Run `cargo nextest run -E 'test(design)'`. Expected: fails to compile.
-- [ ] **Step 3:** Implement. The Properties card shows "This font is not installed here" in the warning colour when `is_installed` is false.
-- [ ] **Step 4:** Run again. Expected: PASS. Add `fontdb` and its licence to the parent plan's table.
-- [ ] **Step 5:** Commit: `feat: use installed fonts, bold, italic and several lines in text (fontdb)`.
+- [x] **Step 2:** Run `cargo nextest run -E 'test(design)'`. Expected: fails to compile.
+- [x] **Step 3:** Implement. The Properties card shows "This font is not installed here" in the warning colour when `is_installed` is false.
+- [x] **Step 4:** Run again. Expected: PASS. Add `fontdb` and its licence to the parent plan's table.
+- [x] **Step 5:** Commit: `feat: use installed fonts, bold, italic and several lines in text (fontdb)`.
 
 ---
 
