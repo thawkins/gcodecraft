@@ -279,11 +279,9 @@ impl DesignTab {
     }
 }
 
-/// A length in mm to drag or type.
+/// A length to drag or type, for a small measure.
 pub(super) fn mm_value(ui: &mut Ui, value: &mut f32, min: f32) {
-    let field = egui::DragValue::new(value).speed(0.1).max_decimals(2);
-    let field = field.range(min..=1000.0).suffix(" mm");
-    ui.add(field.update_while_editing(false));
+    length_value(ui, value, 0.1, 2, min..=1000.0);
 }
 
 /// The body's features, to adjust or take off.

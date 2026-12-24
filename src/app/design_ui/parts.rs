@@ -68,9 +68,7 @@ pub(super) fn part_fields(ui: &mut Ui, body: &mut Body) -> Option<String> {
             ui.label(field.label);
             match field.what {
                 What::Length(least, most) => {
-                    let number = egui::DragValue::new(value).speed(0.05).max_decimals(3);
-                    let number = number.range(least..=most).suffix(" mm");
-                    ui.add(number.update_while_editing(false));
+                    length_value(ui, value, 0.05, 3, least..=most);
                 }
                 What::Count(least, most) => {
                     let number = egui::DragValue::new(value).speed(0.1).max_decimals(0);

@@ -85,7 +85,7 @@ impl DesignTab {
         if !finished {
             points.extend(under);
         }
-        let made = measure(self.measuring.ruler, &points);
+        let made = measure(self.measuring.ruler, &points, self.grid.units);
         view::draw_measurement(painter, cam, rect, &made, &points);
         made.text.filter(|_| finished && clicked)
     }
@@ -104,7 +104,7 @@ impl DesignTab {
                 }
             }
         });
-        let Measurement { text, .. } = measure(now.ruler, &now.points);
+        let Measurement { text, .. } = measure(now.ruler, &now.points, self.grid.units);
         match text {
             Some(text) => drop(ui.label(text)),
             None => dim(ui, now.ruler.hint()),

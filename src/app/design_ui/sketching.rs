@@ -155,7 +155,7 @@ impl DesignTab {
     /// Takes the typed size, or says that it is not one.
     fn place_typed(&mut self) -> Option<String> {
         let now = &self.sketching;
-        match now.stroke.typed(&now.typed, now.mouse) {
+        match now.stroke.typed(&now.typed, now.mouse, self.grid.units) {
             Some(at) => self.place(at),
             None => Some(format!("Type {}, such as 20, 45.", now.stroke.typed_hint())),
         }
@@ -173,7 +173,7 @@ impl DesignTab {
             let now = &mut self.sketching;
             match event {
                 egui::Event::Text(text) if now.stroke.pen.draws() => {
-                    let fits = |c: &char| c.is_ascii_digit() || ".,- x<".contains(*c);
+                    let fits = |c: &char| c.is_ascii_digit() || ".,- x</\"".contains(*c);
                     now.typed.extend(text.chars().filter(fits));
                 }
                 egui::Event::Key {
@@ -233,7 +233,7 @@ impl DesignTab {
             let with_it = |i: &usize| sketch.curves[*i].form.points().contains(&point);
             let with_it: Vec<usize> = (0..sketch.curves.len()).filter(with_it).collect();
             others.remove(&with_it);
-            at = snapped(&others, &[], at, reach);
+            at = snapped(&others, &[], at, reach, self.grid.units);
         }
         sketch.move_point(point, at);
         // INTENTIONAL: a place that the fixed sizes don't allow leaves it where it was.
@@ -291,7 +291,13 @@ impl DesignTab {
             if pen.draws() {
                 let at = match keys.alt {
                     true => free,
-                    false => snapped(&sketch, &self.sketching.stroke.places, free, reach),
+                    false => snapped(
+                        &sketch,
+                        &self.sketching.stroke.places,
+                        free,
+                        reach,
+                        self.grid.units,
+                    ),
                 };
                 self.sketching.mouse = at;
                 match click {
@@ -340,13 +346,16 @@ impl DesignTab {
         let look = SketchLook::Open { picked: &picked };
         view::draw_sketch(painter, cam, rect, &sketch, look);
         if let Some(mouse) = mouse.filter(|_| pen.draws() && place.is_some()) {
-            let typed = now.stroke.typed(&now.typed, now.mouse);
+            let typed = now.stroke.typed(&now.typed, now.mouse, self.grid.units);
             let at = typed.unwrap_or(now.mouse);
             let next = now.stroke.preview(&sketch, at);
             let look = SketchLook::Open { picked: &[] };
             view::draw_sketch(painter, cam, rect, &next, look);
-            let size = now.stroke.size(at);
-            let size = size.unwrap_or_else(|| format!("{:.2}, {:.2}", at.x, at.y));
+            let size = now.stroke.size(at, self.grid.units);
+            let size = size.unwrap_or_else(|| {
+                let written = |v: f64| self.grid.units.number(v, 2);
+                format!("{}, {}", written(at.x), written(at.y))
+            });
             let note = match now.typed.as_str() {
                 "" => size,
                 typed => format!("{}: {typed}_", now.stroke.typed_hint()),
@@ -422,30 +431,34 @@ impl DesignTab {
         };
         let mut wanted = None;
         // A number to change, and a box to tick for keeping it.
-        let row = |ui: &mut Ui, label: &str, value: f64, unit: &str, rule: &dyn Fn(f64) -> Rule| {
-            let was = sketch.is_fixed(&rule(value));
-            let (mut now, mut fixed) = (value, was);
-            ui.label(label);
-            let field = egui::DragValue::new(&mut now).speed(0.1).max_decimals(3);
-            let changed = ui
-                .add(field.suffix(unit).update_while_editing(false))
-                .changed();
-            let hint = "Keep it when other things change";
-            let ticked = ui
-                .checkbox(&mut fixed, "Fixed")
-                .on_hover_text(hint)
-                .changed();
-            ui.end_row();
-            (changed || ticked).then(|| (rule(now), fixed, was))
-        };
+        let row =
+            |ui: &mut Ui, label: &str, value: f64, length: bool, rule: &dyn Fn(f64) -> Rule| {
+                let was = sketch.is_fixed(&rule(value));
+                let (mut now, mut fixed) = (value, was);
+                ui.label(label);
+                let field = if length {
+                    length_value(ui, &mut now, 0.1, 3, f64::MIN..=f64::MAX)
+                } else {
+                    let field = egui::DragValue::new(&mut now).speed(0.1).max_decimals(3);
+                    ui.add(field.suffix("°").update_while_editing(false))
+                };
+                let changed = field.changed();
+                let hint = "Keep it when other things change";
+                let ticked = ui
+                    .checkbox(&mut fixed, "Fixed")
+                    .on_hover_text(hint)
+                    .changed();
+                ui.end_row();
+                (changed || ticked).then(|| (rule(now), fixed, was))
+            };
         settings_grid(ui, "sketch_sizes", |ui| match self.sketching.picked[..] {
             [curve] => {
                 if let Some(size) = sketch.size_of(curve) {
                     let label = if is_line(curve) { "Length" } else { "Radius" };
-                    wanted = row(ui, label, size, " mm", &|mm| Rule::Size { curve, mm });
+                    wanted = row(ui, label, size, true, &|mm| Rule::Size { curve, mm });
                 }
                 if let Some(angle) = sketch.angle_of(curve, None) {
-                    let changed = row(ui, "Angle", angle, "°", &|degrees| Rule::Angle {
+                    let changed = row(ui, "Angle", angle, false, &|degrees| Rule::Angle {
                         line: curve,
                         from: None,
                         degrees,
@@ -455,7 +468,7 @@ impl DesignTab {
             }
             [from, line] => {
                 if let Some(angle) = sketch.angle_of(line, Some(from)) {
-                    wanted = row(ui, "Angle between", angle, "°", &|degrees| Rule::Angle {
+                    wanted = row(ui, "Angle between", angle, false, &|degrees| Rule::Angle {
                         line,
                         from: Some(from),
                         degrees,
@@ -529,19 +542,14 @@ impl DesignTab {
         };
         let before = underlay.clone();
         settings_grid(ui, "sketch_picture", |ui| {
-            let mm = |v| {
-                egui::DragValue::new(v)
-                    .speed(0.2)
-                    .max_decimals(2)
-                    .suffix(" mm")
-            };
             ui.label("Picture width");
-            ui.add(mm(&mut underlay.width).range(0.1..=f64::from(MAX_SIZE_MM)));
+            let most = f64::from(MAX_SIZE_MM);
+            length_value(ui, &mut underlay.width, 0.2, 2, 0.1..=most);
             ui.end_row();
             ui.label("Middle X, Y");
             ui.horizontal(|ui| {
-                ui.add(mm(&mut underlay.middle.x));
-                ui.add(mm(&mut underlay.middle.y));
+                length_value(ui, &mut underlay.middle.x, 0.2, 2, -most..=most);
+                length_value(ui, &mut underlay.middle.y, 0.2, 2, -most..=most);
             });
             ui.end_row();
             ui.label("Clearness");

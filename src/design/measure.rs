@@ -3,6 +3,7 @@
 
 use super::marks::{nearest_corner, nearest_edge, nearest_on};
 use super::outline::Edges;
+use super::units::Units;
 use crate::geometry::Vec3;
 
 /// What to measure with.
@@ -61,15 +62,16 @@ pub struct Measurement {
     pub lines: Vec<Line>,
 }
 
-/// Measures between these points.
-pub fn measure(ruler: Ruler, points: &[Vec3]) -> Measurement {
+/// Measures between these points, with lengths written in these units.
+pub fn measure(ruler: Ruler, points: &[Vec3], units: Units) -> Measurement {
+    let written = |length: f32| units.text(length, 2);
     let plain = |points: &[Vec3]| Line {
         points: points.to_vec(),
         label: None,
     };
     match (ruler, points) {
         (Ruler::Tape, [a, b]) => {
-            let length = mm((*b - *a).length());
+            let length = written((*b - *a).length());
             Measurement {
                 text: Some(format!("Distance {length}")),
                 lines: vec![Line {
@@ -87,14 +89,14 @@ pub fn measure(ruler: Ruler, points: &[Vec3]) -> Measurement {
                 ("depth", across, level, by.y),
                 ("height", level, *b, by.z),
             ];
-            let words = legs.map(|(name, _, _, d)| format!("{name} {}", mm(d.abs())));
+            let words = legs.map(|(name, _, _, d)| format!("{name} {}", written(d.abs())));
             let legs = legs.into_iter().filter(|(_, _, _, d)| d.abs() >= 0.005);
             Measurement {
                 text: Some(words.join(", ")),
                 lines: legs
                     .map(|(_, from, to, d)| Line {
                         points: vec![from, to],
-                        label: Some(mm(d.abs())),
+                        label: Some(written(d.abs())),
                     })
                     .collect(),
             }
@@ -120,10 +122,6 @@ pub fn measure(ruler: Ruler, points: &[Vec3]) -> Measurement {
             lines: vec![plain(points)],
         },
     }
-}
-
-fn mm(length: f32) -> String {
-    format!("{length:.2} mm")
 }
 
 /// The angle between two directions, in radians; `None` when one has no length.
@@ -174,21 +172,27 @@ mod tests {
     use crate::model::Mesh;
 
     fn text(ruler: Ruler, points: &[Vec3]) -> String {
-        measure(ruler, points).text.expect("enough points")
+        measure(ruler, points, Units::default())
+            .text
+            .expect("enough points")
     }
 
     #[test]
     fn test_distances() {
         let (a, b) = (Vec3::new(1.0, 2.0, 3.0), Vec3::new(4.0, -2.0, 15.0));
         assert_eq!(text(Ruler::Tape, &[a, b]), "Distance 13.00 mm");
-        let square = measure(Ruler::Square, &[a, b]);
+        let square = measure(Ruler::Square, &[a, b], Units::default());
         let words = "Width 3.00 mm, depth 4.00 mm, height 12.00 mm";
         assert_eq!(square.text.as_deref(), Some(words));
         assert_eq!(square.lines.len(), 3);
         // Legs without length are not drawn.
-        let level = measure(Ruler::Square, &[a, Vec3::new(9.0, 2.0, 3.0)]);
+        let level = measure(
+            Ruler::Square,
+            &[a, Vec3::new(9.0, 2.0, 3.0)],
+            Units::default(),
+        );
         assert_eq!(level.lines.len(), 1);
-        assert!(measure(Ruler::Tape, &[a]).text.is_none());
+        assert!(measure(Ruler::Tape, &[a], Units::default()).text.is_none());
     }
 
     #[test]
@@ -206,10 +210,14 @@ mod tests {
                 angle
             );
         }
-        let none = measure(Ruler::Protractor, &[corner, corner, corner]);
+        let none = measure(
+            Ruler::Protractor,
+            &[corner, corner, corner],
+            Units::default(),
+        );
         assert_eq!(none.text, None);
         let square = [corner, to(4.0, 0.0, 0.0), to(0.0, 7.0, 0.0)];
-        let arc = &measure(Ruler::Protractor, &square).lines[1].points;
+        let arc = &measure(Ruler::Protractor, &square, Units::default()).lines[1].points;
         let end = arc.last().expect("an arc");
         assert!((*end - to(0.0, 1.4, 0.0)).length() < 1e-3, "{end:?}");
     }

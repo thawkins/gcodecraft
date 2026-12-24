@@ -61,7 +61,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   an SVG line drawing or a PNG picture. A drawing at true size, with
   three views, hidden edges, sizes and a hole table, can be saved as PDF or SVG. A mesh with
   few faces can be made exact, so that it can be rounded and hollowed. Notes can be pinned
-  to shapes and places.
+  to shapes and places. Lengths can be shown and typed in inches, with decimals or
+  fractions, and a turned shape can be moved and turned along its own axes.
   `--design` opens the program on it, and `--design-fixture box` or `bracket` with a
   demo in it, also for `--screenshot`; adding `--preview` slices the demo. The program still starts on Prepare.
 

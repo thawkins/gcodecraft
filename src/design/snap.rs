@@ -2,6 +2,7 @@
 //! with the plate's middle and the other shapes.
 
 use super::scene::Scene;
+use super::units::Units;
 use super::{BodyId, Design, MarkId};
 use crate::geometry::{Bounds, Vec3};
 
@@ -82,7 +83,26 @@ struct Target {
 
 /// The places on the active plate that a shape can snap to.
 #[derive(Clone, Debug, Default)]
-pub struct Targets(Vec<Target>);
+pub struct Targets {
+    places: Vec<Target>,
+    grid: Grid,
+}
+
+/// The grid shapes snap to: steps in these units, from the plate's corner.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Grid {
+    pub units: Units,
+    pub corner: Vec3,
+}
+
+impl Grid {
+    /// The nearest line of the grid, which is finer the closer the view is.
+    fn nearest(&self, axis: Axis, at: f32, mm_per_point: f32) -> f32 {
+        let step = self.units.snap_step(mm_per_point);
+        let corner = axis.of(self.corner);
+        ((at - corner) / step).round() * step + corner
+    }
+}
 
 impl Targets {
     /// The plate, the reference points and guide lines, and every shape on show, except
@@ -139,7 +159,20 @@ impl Targets {
                 targets.push(place(axis.of(bounds.center()), true));
             }
         }
-        Self(targets)
+        Self {
+            places: targets,
+            grid: Grid::default(),
+        }
+    }
+
+    /// The same places with this grid.
+    pub fn on_grid(self, grid: Grid) -> Self {
+        Self { grid, ..self }
+    }
+
+    /// The step of lengths that snap to nothing, in mm.
+    pub fn fine_step(&self) -> f32 {
+        self.grid.units.fine_step()
     }
 
     /// Adjusts a move of the shape in `bounds`: in each direction it goes, a face or its
@@ -157,7 +190,7 @@ impl Targets {
             let parts = [(low, false), (low + size, false), (low + size / 2.0, true)];
             let (more, hit) = match self.nearest(axis, &parts, mm_per_point) {
                 Some((more, target)) => (more, Some(target)),
-                None => (to_grid(low, mm_per_point) - low, None),
+                None => (self.grid.nearest(axis, low, mm_per_point) - low, None),
             };
             axis.set(&mut shift, axis.of(by) + more);
             hits.extend(hit);
@@ -180,7 +213,7 @@ impl Targets {
     ) -> (f32, Option<Guide>) {
         match self.nearest(axis, &[(at, false)], mm_per_point) {
             Some((more, target)) => (at + more, Some(target.guide(bounds))),
-            None => (to_grid(at, mm_per_point), None),
+            None => (self.grid.nearest(axis, at, mm_per_point), None),
         }
     }
 
@@ -193,7 +226,7 @@ impl Targets {
         mm_per_point: f32,
     ) -> Option<(f32, &Target)> {
         let reach = REACH_POINTS * mm_per_point;
-        let on_axis = self.0.iter().filter(|t| t.axis == axis);
+        let on_axis = self.places.iter().filter(|t| t.axis == axis);
         on_axis
             .flat_map(|t| {
                 let alike = parts.iter().filter(|(_, middle)| *middle == t.middle);
@@ -223,16 +256,6 @@ impl Target {
         run.set(&mut to, run.of(high) + GUIDE_PAST);
         Guide { from, to }
     }
-}
-
-/// The nearest line of the plate's grid, which is finer the closer the view is.
-fn to_grid(at: f32, mm_per_point: f32) -> f32 {
-    let per_mm = match mm_per_point {
-        p if p > 0.12 => 1.0,
-        p if p > 0.06 => 2.0,
-        _ => 10.0,
-    };
-    (at * per_mm).round() / per_mm
 }
 
 #[cfg(test)]
@@ -299,8 +322,16 @@ mod tests {
     fn test_the_grid_is_used_away_from_other_places() {
         assert_eq!(moved(80.4), (80.0, 0));
         assert_eq!(moved(66.6), (67.0, 0));
-        assert_eq!(to_grid(3.27, 0.1), 3.5);
-        assert!((to_grid(3.27, 0.02) - 3.3).abs() < 1e-5);
+        let grid = Grid::default();
+        assert_eq!(grid.nearest(Axis::X, 3.27, 0.1), 3.5);
+        assert!((grid.nearest(Axis::X, 3.27, 0.02) - 3.3).abs() < 1e-5);
+        // With inches the lines count from the plate's corner.
+        let grid = Grid {
+            units: Units::Fractions,
+            corner: Vec3::new(-110.0, -110.0, 0.0),
+        };
+        let at = grid.nearest(Axis::X, 3.27, 1.0) + 110.0;
+        assert!((at - 4.5 * 25.4).abs() < 1e-3, "{at}");
     }
 
     #[test]

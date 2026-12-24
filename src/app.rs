@@ -12,6 +12,8 @@ mod settings_ui;
 
 use crate::design::group::GroupOp;
 use crate::design::io::import;
+use crate::design::settings::DesignSettings;
+use crate::design::units::Units;
 use crate::device_ui::{DevicePage, PrintJob};
 use crate::gcode::GcodeOutput;
 use crate::geometry::Vec3;
@@ -151,13 +153,19 @@ fn size_label(
     cam: &Camera,
     rect: egui::Rect,
     b: &crate::geometry::Bounds,
+    units: Units,
 ) {
     let (size, middle) = (b.size(), b.center());
     if let Some((top, _)) = cam.project(Vec3::new(middle.x, middle.y, b.max.z), rect) {
         painter.text(
             top - egui::vec2(0.0, 28.0),
             egui::Align2::CENTER_BOTTOM,
-            format!("{:.1} × {:.1} × {:.1} mm", size.x, size.y, size.z),
+            format!(
+                "{} × {} × {}",
+                units.number(f64::from(size.x), 1),
+                units.number(f64::from(size.y), 1),
+                units.text(size.z, 1)
+            ),
             egui::FontId::proportional(13.0),
             theme::TEXT,
         );
@@ -288,6 +296,8 @@ pub struct GcodeCraftApp {
     file_dialog: Option<Receiver<Option<dialogs::Picked>>>,
     /// The person's own filament and process presets (`presets_ui`).
     presets: crate::presets::UserPresets,
+    /// How this person likes the Design page.
+    design_settings: DesignSettings,
     /// A preset being named before it is saved: which kind, and the name so far.
     naming: Option<(presets_ui::PresetKind, String)>,
     /// The selection tool: move arrows, scale corners or rotate rings.
@@ -327,6 +337,7 @@ impl GcodeCraftApp {
             app.presets =
                 crate::presets::UserPresets::load(crate::presets::UserPresets::default_path());
             app.refresh_filaments();
+            app.design_settings = DesignSettings::load(DesignSettings::default_path());
         }
         if start.design_page {
             // Files named with --design are for the design.
@@ -436,6 +447,7 @@ impl GcodeCraftApp {
             egui_ctx: ctx.clone(),
             file_dialog: None,
             presets: Default::default(),
+            design_settings: Default::default(),
             naming: None,
             tool: gizmo::Tool::Move,
             gizmo_hover: None,
@@ -1439,6 +1451,7 @@ impl GcodeCraftApp {
             self.printer.bed_x,
             self.printer.bed_y,
             self.printer.max_z,
+            Some(view3d::PlateGrid::default()),
         );
 
         let preview = self.mode == Mode::Preview && self.sliced.is_some();
@@ -1596,7 +1609,7 @@ impl GcodeCraftApp {
                 self.gizmo_hover,
                 active,
             );
-            size_label(&painter, &self.camera, rect, &b);
+            size_label(&painter, &self.camera, rect, &b, Units::Millimetres);
         }
         self.view_overlays(ui, rect, preview);
         if !preview && self.mode == Mode::Prepare {
@@ -1644,7 +1657,7 @@ impl GcodeCraftApp {
             Handle::RotateX | Handle::RotateY | Handle::RotateZ => {
                 let turn = gizmo::ring_turn(
                     &self.camera,
-                    g.handle,
+                    g.handle.direction(),
                     g.start_angle,
                     gizmo::screen_angle(g.center, at),
                 );
@@ -2354,6 +2367,9 @@ impl eframe::App for GcodeCraftApp {
                 .show(ui, |ui| self.device.ui(ui, job));
             self.run_screenshot(&ctx);
             return;
+        }
+        if self.mode == Mode::Design {
+            self.follow_design_settings();
         }
         egui::Panel::right("process")
             .frame(side)

@@ -30,9 +30,7 @@ impl Default for Solids {
 }
 
 fn height_field(ui: &mut Ui, height: &mut f32, both: &mut bool) {
-    let field = egui::DragValue::new(height).speed(0.2).max_decimals(2);
-    let field = field.range(-MAX_SIZE_MM..=MAX_SIZE_MM).suffix(" mm");
-    ui.add(field.update_while_editing(false))
+    length_value(ui, height, 0.2, 2, -MAX_SIZE_MM..=MAX_SIZE_MM)
         .on_hover_text("Below zero it goes down from the sheet");
     ui.checkbox(both, "Both ways")
         .on_hover_text("Half of it above the sheet and half below");
