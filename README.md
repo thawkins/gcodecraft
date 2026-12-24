@@ -13,6 +13,13 @@ printer or slicer maker.
 
 ## Features
 
+**Designing models**
+- The Design tab builds models from nine basic shapes, moved, sized and turned with
+  on-screen handles or exact numbers.
+- Group shapes, with holes cut out of solids; intersect, merge and mirror them.
+- Import STL, OBJ and 3MF files as shapes, and export the design in the same formats.
+- One click sends the design to Prepare or slices it. The design is saved in the project.
+
 **Preparing models**
 - Import STL (binary and text), OBJ and 3MF. 3MF files from other slicers that keep each
   object in its own part are supported.

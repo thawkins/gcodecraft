@@ -14,6 +14,22 @@ Open models directly:
 cargo run --release -- model.stl other.3mf
 ```
 
+## Design a model
+
+1. Open the **Design** tab and click a shape, such as Box, on the Shapes card.
+2. Drag the handles, or type its size and position on the Properties card.
+3. To make a hole, add a Cylinder, place it through the box and press `H`.
+4. Select both (Shift-click) and press `Ctrl+G`. The group has the hole cut out.
+5. Click **Slice plate**, or **Send to Prepare** to change print settings first.
+
+To see a finished example, a bracket with three screw holes:
+
+```bash
+cargo run --release -- --design-fixture bracket
+```
+
+Add `--preview` to send it to Prepare and slice it straight away.
+
 ## Slice from the command line
 
 ```bash

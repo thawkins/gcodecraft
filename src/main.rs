@@ -66,8 +66,9 @@ Usage:
                                               (a serial port such as /dev/ttyUSB0 or COM3
                                               connects over USB at 115200 baud)
   gcodecraft --device                         open on the Device page (known printers)
-  gcodecraft --design                         open on the Design page (an empty plate so far)
+  gcodecraft --design                         open on the Design page (build models from shapes)
   gcodecraft --design-fixture box             open on the Design page with a demo design
+                                              (box or bracket; add --preview to slice it)
   gcodecraft --tool move|scale|rotate MODEL   start with this selection tool
   gcodecraft --file-menu                      open with the File menu showing
   gcodecraft --connect ADDRESS --camera big|max

@@ -273,7 +273,7 @@ Priority is the milestone in the plan (M0-M7). "M7+" means polish or deferred.
 | FR-1.3 | Existing tabs, their order and their default (Prepare) are unchanged; `--design` opens on Design. | M0 |
 | FR-1.4 | Design edits survive tab switches, are included in the unsaved-changes check, and are saved, discarded or cancelled through the existing New/Open/close prompts. | M1 |
 | FR-1.5 | Design keyboard shortcuts act only while the Design tab is active and the pointer is not in a text field. | M1 |
-| FR-1.6 | `--screenshot OUT.png --design [--design-fixture NAME]` loads a built-in demo design, draws the Design tab and saves a PNG, so UI checks are scriptable. | M0 |
+| FR-1.6 | `--screenshot OUT.png --design [--design-fixture NAME]` loads a built-in demo design, draws the Design tab and saves a PNG, so UI checks are scriptable. With `--preview` the demo is also sent to Prepare and sliced. | M0 |
 
 ### 4.2 Document model
 
