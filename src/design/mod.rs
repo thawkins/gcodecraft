@@ -29,6 +29,7 @@ pub mod sketch;
 mod sketch_file;
 pub mod snap;
 pub mod solid;
+pub mod solver;
 pub mod steps;
 pub mod tools;
 pub mod view;

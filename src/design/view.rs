@@ -388,14 +388,19 @@ pub fn draw_sketch(
                 painter.circle(at, 3.0, theme::BG, Stroke::new(1.5, Color32::WHITE));
             }
         }
+        for (at, note) in sketch.notes() {
+            if let Some((at, _)) = view.project(sketch.placed(at)) {
+                draw_note(painter, at + vec2(6.0, 4.0), &note);
+            }
+        }
     }
 }
 
-/// Writes something beside the mouse.
-pub fn draw_note(painter: &egui::Painter, mouse: Pos2, note: &str) {
+/// Writes something at a place on the screen.
+pub fn draw_note(painter: &egui::Painter, at: Pos2, note: &str) {
     let font = egui::FontId::proportional(14.0);
     let text = painter.layout_no_wrap(note.into(), font, Color32::WHITE);
-    let place = Rect::from_min_size(mouse + vec2(16.0, 14.0), text.size());
+    let place = Rect::from_min_size(at, text.size());
     painter.rect_filled(place.expand(4.0), 3.0, theme::BG);
     painter.galley(place.min, text, Color32::WHITE);
 }

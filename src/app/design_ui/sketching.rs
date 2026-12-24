@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::design::drawing::{snapped, trim, Pen, Stroke, MAX_SIDES};
-use crate::design::sketch::{Sketch, Vec2};
+use crate::design::sketch::{Form, Rule, Sketch, Vec2};
 use crate::design::view::SketchLook;
 use crate::design::SketchId;
 
@@ -212,12 +212,20 @@ impl DesignTab {
             at = snapped(&others, &[], at, reach);
         }
         sketch.move_point(point, at);
-        // A place that is not allowed leaves it where it was.
-        let _ = self.put_sketch(sketch);
+        // INTENTIONAL: a place that the fixed sizes don't allow leaves it where it was.
+        if sketch.solve(&[point]).is_ok() {
+            let _ = self.put_sketch(sketch);
+        }
     }
 
+    /// Ends the drag. A point let go on another one is joined to it.
     pub(super) fn end_point_drag(&mut self) {
-        self.sketching.dragged = None;
+        if let Some(point) = self.sketching.dragged.take() {
+            let mut sketch = self.sketch();
+            sketch.weld(point);
+            // INTENTIONAL: an outline that is still open is told of in the card.
+            let _ = self.put_sketch(sketch);
+        }
         self.settle();
     }
 
@@ -315,7 +323,7 @@ impl DesignTab {
                 "" => size,
                 typed => format!("{}: {typed}_", now.stroke.typed_hint()),
             };
-            view::draw_note(painter, mouse, &note);
+            view::draw_note(painter, mouse + egui::vec2(16.0, 14.0), &note);
         }
         refused
     }
@@ -371,6 +379,89 @@ impl DesignTab {
         }
     }
 
+    /// The length, radius or angle of what is picked, to change and to fix; with two picked,
+    /// how they compare.
+    fn size_fields(&mut self, ui: &mut Ui, sketch: &Sketch) {
+        let is_line = |i: usize| {
+            let form = sketch.curves.get(i).map(|c| &c.form);
+            matches!(form, Some(Form::Line { .. }))
+        };
+        let mut wanted = None;
+        // A number to change, and a box to tick for keeping it.
+        let row = |ui: &mut Ui, label: &str, value: f64, unit: &str, rule: &dyn Fn(f64) -> Rule| {
+            let was = sketch.is_fixed(&rule(value));
+            let (mut now, mut fixed) = (value, was);
+            ui.label(label);
+            let field = egui::DragValue::new(&mut now).speed(0.1).max_decimals(3);
+            let changed = ui
+                .add(field.suffix(unit).update_while_editing(false))
+                .changed();
+            let hint = "Keep it when other things change";
+            let ticked = ui
+                .checkbox(&mut fixed, "Fixed")
+                .on_hover_text(hint)
+                .changed();
+            ui.end_row();
+            (changed || ticked).then(|| (rule(now), fixed, was))
+        };
+        settings_grid(ui, "sketch_sizes", |ui| match self.sketching.picked[..] {
+            [curve] => {
+                if let Some(size) = sketch.size_of(curve) {
+                    let label = if is_line(curve) { "Length" } else { "Radius" };
+                    wanted = row(ui, label, size, " mm", &|mm| Rule::Size { curve, mm });
+                }
+                if let Some(angle) = sketch.angle_of(curve, None) {
+                    let changed = row(ui, "Angle", angle, "°", &|degrees| Rule::Angle {
+                        line: curve,
+                        from: None,
+                        degrees,
+                    });
+                    wanted = wanted.take().or(changed);
+                }
+            }
+            [from, line] => {
+                if let Some(angle) = sketch.angle_of(line, Some(from)) {
+                    wanted = row(ui, "Angle between", angle, "°", &|degrees| Rule::Angle {
+                        line,
+                        from: Some(from),
+                        degrees,
+                    });
+                }
+                let sized = [from, line].iter().all(|i| sketch.size_of(*i).is_some());
+                if sized && is_line(from) == is_line(line) {
+                    let rule = Rule::Equal {
+                        curves: [from, line],
+                    };
+                    let was = sketch.is_fixed(&rule);
+                    let mut equal = was;
+                    ui.label("Same size");
+                    let hint = "The one picked last follows the first";
+                    if ui
+                        .checkbox(&mut equal, "Equal")
+                        .on_hover_text(hint)
+                        .changed()
+                    {
+                        wanted = Some((rule, equal, was));
+                    }
+                    ui.end_row();
+                }
+            }
+            _ => {}
+        });
+        let Some((rule, fixed, was)) = wanted else {
+            return;
+        };
+        let mut sketch = sketch.clone();
+        if was && !fixed {
+            sketch.rules.retain(|r| !r.same_subject(&rule));
+        } else if let Err(why) = sketch.apply(rule, fixed) {
+            return self.refuse(why);
+        }
+        if let Some(why) = self.put_sketch(sketch) {
+            self.refuse(why);
+        }
+    }
+
     /// Starts drawing in this sketch, or in a new one. A sketch that has something in it is
     /// first of all to be changed.
     pub(super) fn open_sketch(&mut self, id: Option<SketchId>) {
@@ -420,6 +511,7 @@ impl DesignTab {
             });
         }
         if pen == Pen::Pick && !self.sketching.picked.is_empty() {
+            self.size_fields(ui, &sketch);
             ui.horizontal(|ui| {
                 let picked = self.sketching.picked.clone();
                 let guides = |s: &Sketch| {

@@ -58,7 +58,6 @@ fn rule_json(rule: &Rule) -> Value {
             let of: Vec<usize> = std::iter::once(*line).chain(*from).collect();
             json!({ "kind": "angle", "of": of, "degrees": degrees })
         }
-        Rule::Together { points } => json!({ "kind": "together", "of": points }),
         Rule::Equal { curves } => json!({ "kind": "equal", "of": curves }),
     }
 }
@@ -196,7 +195,6 @@ fn rule_from(v: &Value) -> Result<Rule, String> {
             from: from.first().copied(),
             degrees: value("degrees"),
         },
-        ("together", &[a, b]) => Rule::Together { points: [a, b] },
         ("equal", &[a, b]) => Rule::Equal { curves: [a, b] },
         (kind, _) => return Err(format!("A sketch in it has an unknown rule, \"{kind}\".")),
     })
@@ -238,9 +236,6 @@ mod tests {
                 line: lines[1],
                 from: Some(lines[2]),
                 degrees: 90.0,
-            },
-            Rule::Together {
-                points: [middle, to],
             },
             Rule::Equal {
                 curves: [arc, circle],
