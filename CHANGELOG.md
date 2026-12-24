@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Added the MIT `LICENSE` file to the project root.
+
+### Fixed
+
+- The README licence link now opens the project's `LICENSE` file.
+
 ## [0.0.1-alpha.6] - 2026-12-24
 
 ### Fixed
