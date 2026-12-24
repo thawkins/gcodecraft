@@ -4,6 +4,7 @@ use super::body::Body;
 use super::scene::{Evaluated, Scene};
 use super::{BodyId, Design, DesignDoc, Selection};
 use crate::geometry::{Bounds, Vec3};
+use crate::gizmo;
 use crate::model::PlacedObject;
 use crate::raster::{self, Solid};
 use crate::theme;
@@ -40,17 +41,24 @@ fn shown<'a>(
         .filter_map(|b| Some((b, scene.body(b.id)?)))
 }
 
-/// The front-most body under `at`, or else the front-most one within a few points of it.
-pub fn pick(cam: &Camera, rect: Rect, doc: &DesignDoc, scene: &Scene, at: Pos2) -> Option<BodyId> {
+/// The front-most body under `at`, or else the front-most one within a few points of it,
+/// with the point of it that was hit.
+pub fn pick(
+    cam: &Camera,
+    rect: Rect,
+    doc: &DesignDoc,
+    scene: &Scene,
+    at: Pos2,
+) -> Option<(BodyId, Vec3)> {
     let front_most = |at: Pos2| {
         let (eye, dir) = cam.ray(at, rect);
         shown(doc.design(), scene)
             .filter(|(_, shape)| meets(&shape.bounds, eye, dir))
             .filter_map(|(body, shape)| {
                 let hit = PlacedObject::face_hit_triangles(&shape.mesh.triangles, eye, dir);
-                hit.map(|(_, along)| (body.id, along))
+                hit.map(|(_, along)| (body.id, eye + dir * along, along))
             })
-            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .min_by(|a, b| a.2.total_cmp(&b.2))
     };
     let around = |radius: f32| {
         (0..8)
@@ -58,12 +66,12 @@ pub fn pick(cam: &Camera, rect: Rect, doc: &DesignDoc, scene: &Scene, at: Pos2) 
                 let turn = std::f32::consts::FRAC_PI_4 * i as f32;
                 front_most(at + Vec2::angled(turn) * radius)
             })
-            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .min_by(|a, b| a.2.total_cmp(&b.2))
     };
     front_most(at)
         .or_else(|| around(PICK_TOLERANCE / 2.0))
         .or_else(|| around(PICK_TOLERANCE))
-        .map(|(id, _)| id)
+        .map(|(id, point, _)| (id, point))
 }
 
 /// Whether a ray passes through a box, which is quicker to tell than through a mesh.
@@ -87,6 +95,31 @@ fn meets(bounds: &Bounds, eye: Vec3, dir: Vec3) -> bool {
     }
     // A little slack: rounding must not lose a ray that grazes a face.
     enter <= leave * 1.0001 + 1e-3
+}
+
+/// Draws short arrows along X, Y and Z at the plate's front left corner.
+pub fn draw_axes(painter: &egui::Painter, cam: &Camera, rect: Rect, bed_x: f32, bed_y: f32) {
+    const LENGTH_MM: f32 = 20.0;
+    let corner = Vec3::new(-bed_x / 2.0, -bed_y / 2.0, 0.0);
+    let axes = [
+        (Vec3::new(1.0, 0.0, 0.0), gizmo::RED, "X"),
+        (Vec3::new(0.0, 1.0, 0.0), gizmo::GREEN, "Y"),
+        (Vec3::new(0.0, 0.0, 1.0), gizmo::BLUE, "Z"),
+    ];
+    let view = View::new(cam, rect);
+    for (dir, color, name) in axes {
+        let ends = [corner, corner + dir * LENGTH_MM].map(|p| view.project(p));
+        if let [Some((from, _)), Some((to, _))] = ends {
+            painter.arrow(from, to - from, Stroke::new(2.0, color));
+            painter.text(
+                to + (to - from).normalized() * 9.0,
+                egui::Align2::CENTER_CENTER,
+                name,
+                egui::FontId::proportional(12.0),
+                color,
+            );
+        }
+    }
 }
 
 /// What a picture of the bodies depends on.
@@ -241,6 +274,11 @@ mod tests {
         (Camera::for_plate(220.0, 220.0), rect)
     }
 
+    fn picked(doc: &DesignDoc, scene: &Scene, at: Pos2) -> Option<BodyId> {
+        let (cam, rect) = view();
+        pick(&cam, rect, doc, scene, at).map(|(id, _)| id)
+    }
+
     #[test]
     fn test_picking_gives_the_front_most_body() {
         let mut doc = DesignDoc::default();
@@ -256,15 +294,15 @@ mod tests {
         let at = |p: Vec3| cam.project(p, rect).expect("in view").0;
         let post_middle = at(Vec3::new(0.0, -5.0, 20.0));
         let scene = worked_out(&doc);
-        assert_eq!(pick(&cam, rect, &doc, &scene, post_middle), Some(post));
+        assert_eq!(picked(&doc, &scene, post_middle), Some(post));
         let beside = at(Vec3::new(60.0, 0.0, 5.0));
-        assert_eq!(pick(&cam, rect, &doc, &scene, beside), Some(slab));
+        assert_eq!(picked(&doc, &scene, beside), Some(slab));
         let corner = Pos2::new(2.0, 2.0);
-        assert_eq!(pick(&cam, rect, &doc, &scene, corner), None);
+        assert_eq!(picked(&doc, &scene, corner), None);
         // A hidden body lets the one behind it be picked.
         doc.edit(|d| d.body_mut(post).expect("the post").visible = false)
             .expect("valid");
-        assert_eq!(pick(&cam, rect, &doc, &scene, post_middle), Some(slab));
+        assert_eq!(picked(&doc, &scene, post_middle), Some(slab));
     }
 
     #[test]
@@ -277,7 +315,7 @@ mod tests {
         let (cam, rect) = view();
         let edge = cam.project(Vec3::new(10.0, -10.0, 10.0), rect);
         let edge = edge.expect("in view").0;
-        let beside = |d: f32| pick(&cam, rect, &doc, &scene, edge + vec2(d, 0.0));
+        let beside = |d: f32| picked(&doc, &scene, edge + vec2(d, 0.0));
         assert_eq!(beside(PICK_TOLERANCE - 1.0), Some(id));
         assert_eq!(beside(PICK_TOLERANCE + 2.0), None);
     }

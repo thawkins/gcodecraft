@@ -143,6 +143,81 @@ const PRINTER_BOX_RIGHT: f32 = 360.0;
 const TOOLBAR_WIDTH: f32 = 680.0;
 const VIEW_BUTTONS_ROOM: f32 = 90.0;
 
+/// Writes a selection's size above it.
+fn size_label(
+    painter: &egui::Painter,
+    cam: &Camera,
+    rect: egui::Rect,
+    b: &crate::geometry::Bounds,
+) {
+    let (size, middle) = (b.size(), b.center());
+    if let Some((top, _)) = cam.project(Vec3::new(middle.x, middle.y, b.max.z), rect) {
+        painter.text(
+            top - egui::vec2(0.0, 28.0),
+            egui::Align2::CENTER_BOTTOM,
+            format!("{:.1} × {:.1} × {:.1} mm", size.x, size.y, size.z),
+            egui::FontId::proportional(13.0),
+            theme::TEXT,
+        );
+    }
+}
+
+/// A strip of tool buttons with its top left at `at`; `hint` says what a tool does. Gives
+/// the tool that was clicked.
+fn tool_strip(
+    ui: &mut Ui,
+    at: egui::Pos2,
+    tools: &[gizmo::Tool],
+    current: gizmo::Tool,
+    hint: impl Fn(gizmo::Tool) -> &'static str,
+) -> Option<gizmo::Tool> {
+    const BUTTON: f32 = 44.0;
+    let mut clicked = None;
+    let area = egui::Rect::from_min_size(at, egui::vec2(BUTTON + 12.0, 3.0 * BUTTON + 24.0));
+    ui.scope_builder(egui::UiBuilder::new().max_rect(area), |ui| {
+        egui::Frame::new()
+            .fill(theme::PANEL)
+            .corner_radius(8)
+            .inner_margin(egui::Margin::same(6))
+            .show(ui, |ui| {
+                ui.vertical(|ui| {
+                    for &t in tools {
+                        let selected = current == t;
+                        let b = egui::Button::selectable(selected, "")
+                            .min_size(egui::vec2(BUTTON, BUTTON));
+                        let response = ui.add(b);
+                        let painter = ui.painter();
+                        let r = response.rect;
+                        let color = if selected || response.hovered() {
+                            Color32::WHITE
+                        } else {
+                            theme::TEXT
+                        };
+                        crate::tool_icons::draw(
+                            painter,
+                            r.shrink(5.0).translate(egui::vec2(-1.0, -1.0)),
+                            t,
+                            color,
+                        );
+                        // The keyboard shortcut, small in the corner.
+                        painter.text(
+                            r.right_bottom() + egui::vec2(-4.0, -2.0),
+                            egui::Align2::RIGHT_BOTTOM,
+                            t.key(),
+                            egui::FontId::proportional(10.0),
+                            theme::TEXT_DIM,
+                        );
+                        let tip = format!("{} ({})\n{}", t.label(), t.key(), hint(t));
+                        if response.on_hover_text(tip).clicked() {
+                            clicked = Some(t);
+                        }
+                    }
+                });
+            });
+    });
+    clicked
+}
+
 /// Whether the Prepare view is wide enough for the model toolbar on one row beside the
 /// printer box; otherwise the toolbar spans the top and the tool strip moves right.
 fn wide_prepare_view(rect: egui::Rect) -> bool {
@@ -1470,25 +1545,12 @@ impl GcodeCraftApp {
                 &painter,
                 &self.camera,
                 rect,
-                &b,
-                self.tool,
+                &(&b).into(),
+                &gizmo::handles(self.tool),
                 self.gizmo_hover,
                 active,
             );
-            let size = b.size();
-            if let Some((top, _)) = self
-                .camera
-                .project(Vec3::new(b.center().x, b.center().y, b.max.z), rect)
-            {
-                let text = format!("{:.1} × {:.1} × {:.1} mm", size.x, size.y, size.z);
-                painter.text(
-                    top - egui::vec2(0.0, 28.0),
-                    egui::Align2::CENTER_BOTTOM,
-                    text,
-                    egui::FontId::proportional(13.0),
-                    theme::TEXT,
-                );
-            }
+            size_label(&painter, &self.camera, rect, &b);
         }
         self.view_overlays(ui, rect, preview);
         if !preview && self.mode == Mode::Prepare {
@@ -1540,26 +1602,10 @@ impl GcodeCraftApp {
                     g.start_angle,
                     gizmo::screen_angle(g.center, at),
                 );
-                let wrap = |a: f32| {
-                    let a = (a + 180.0).rem_euclid(360.0) - 180.0;
-                    (a * 10.0).round() / 10.0
-                };
-                // The rings are drawn about the world axes, so they turn about them.
-                let r = match g.handle {
-                    Handle::RotateX => {
-                        crate::model::rotation_turned_about(g.start_rotation, 0, turn)
-                    }
-                    Handle::RotateY => {
-                        crate::model::rotation_turned_about(g.start_rotation, 1, turn)
-                    }
-                    _ => {
-                        let mut r = g.start_rotation;
-                        r.z += turn;
-                        r
-                    }
-                };
-                o.rotation = Vec3::new(wrap(r.x), wrap(r.y), wrap(r.z));
+                o.rotation = gizmo::turned_by(g.start_rotation, g.handle, turn);
             }
+            // Only the Design view offers these.
+            Handle::MoveZ | Handle::ScaleSide(_) => {}
         }
         self.refresh_object(g.index);
     }
@@ -1567,7 +1613,6 @@ impl GcodeCraftApp {
     /// The Move / Scale / Rotate buttons at the left of the 3D view (on a narrow view,
     /// under the view buttons at the right, clear of the printer box).
     fn tool_bar(&mut self, ui: &mut Ui, rect: egui::Rect) {
-        const BUTTON: f32 = 44.0;
         let at = if wide_prepare_view(rect) {
             egui::pos2(
                 rect.left() + 10.0,
@@ -1576,62 +1621,15 @@ impl GcodeCraftApp {
         } else {
             egui::pos2(rect.right() - 73.0, rect.top() + 140.0)
         };
-        let area = egui::Rect::from_min_size(at, egui::vec2(BUTTON + 12.0, 3.0 * BUTTON + 24.0));
-        ui.scope_builder(egui::UiBuilder::new().max_rect(area), |ui| {
-            egui::Frame::new()
-                .fill(theme::PANEL)
-                .corner_radius(8)
-                .inner_margin(egui::Margin::same(6))
-                .show(ui, |ui| {
-                    ui.vertical(|ui| {
-                        for t in gizmo::Tool::ALL {
-                            let selected = self.tool == t;
-                            let b = egui::Button::selectable(selected, "")
-                                .min_size(egui::vec2(BUTTON, BUTTON));
-                            let hint = match t {
-                                gizmo::Tool::Move => {
-                                    "Drag the red or green arrow to slide the selected model"
-                                }
-                                gizmo::Tool::Scale => {
-                                    "Drag an orange corner to resize the selected model evenly"
-                                }
-                                gizmo::Tool::Rotate => {
-                                    "Drag a red, green or blue ring to turn the selected model"
-                                }
-                                gizmo::Tool::Face => {
-                                    "Click a flat face of a model to lay it on the plate"
-                                }
-                            };
-                            let response = ui.add(b);
-                            let painter = ui.painter();
-                            let r = response.rect;
-                            let color = if selected || response.hovered() {
-                                Color32::WHITE
-                            } else {
-                                theme::TEXT
-                            };
-                            crate::tool_icons::draw(
-                                painter,
-                                r.shrink(5.0).translate(egui::vec2(-1.0, -1.0)),
-                                t,
-                                color,
-                            );
-                            // The keyboard shortcut, small in the corner.
-                            painter.text(
-                                r.right_bottom() + egui::vec2(-4.0, -2.0),
-                                egui::Align2::RIGHT_BOTTOM,
-                                t.key(),
-                                egui::FontId::proportional(10.0),
-                                theme::TEXT_DIM,
-                            );
-                            let tip = format!("{} ({})\n{hint}", t.label(), t.key());
-                            if response.on_hover_text(tip).clicked() {
-                                self.tool = t;
-                            }
-                        }
-                    });
-                });
-        });
+        let hint = |t| match t {
+            gizmo::Tool::Move => "Drag the red or green arrow to slide the selected model",
+            gizmo::Tool::Scale => "Drag an orange corner to resize the selected model evenly",
+            gizmo::Tool::Rotate => "Drag a red, green or blue ring to turn the selected model",
+            gizmo::Tool::Face => "Click a flat face of a model to lay it on the plate",
+        };
+        if let Some(t) = tool_strip(ui, at, &gizmo::Tool::ALL, self.tool, hint) {
+            self.tool = t;
+        }
     }
 
     /// Mouse input on the 3D view: gizmo hover, starting and continuing a drag (gizmo
@@ -1651,9 +1649,13 @@ impl GcodeCraftApp {
             self.selected_bounds()
         };
         self.gizmo_hover = match (&selection, response.hover_pos()) {
-            (Some((_, b)), Some(at)) if matches!(self.drag, Drag::None) => {
-                gizmo::pick(&self.camera, rect, b, self.tool, at)
-            }
+            (Some((_, b)), Some(at)) if matches!(self.drag, Drag::None) => gizmo::pick(
+                &self.camera,
+                rect,
+                &b.into(),
+                &gizmo::handles(self.tool),
+                at,
+            ),
             _ => None,
         };
         if self.gizmo_hover.is_some() || matches!(self.drag, Drag::Gizmo(_)) {
@@ -1768,7 +1770,8 @@ impl GcodeCraftApp {
         index: usize,
         b: &crate::geometry::Bounds,
     ) -> Option<GizmoDrag> {
-        gizmo::pick(&self.camera, rect, b, self.tool, at).map(|handle| {
+        let handles = gizmo::handles(self.tool);
+        gizmo::pick(&self.camera, rect, &b.into(), &handles, at).map(|handle| {
             let o = &self.objects[index];
             let center = self
                 .camera
@@ -2139,8 +2142,10 @@ impl GcodeCraftApp {
             .find(|(k, _)| i.key_pressed(*k))
             .map(|(_, t)| t)
         });
-        if let (Some(t), Mode::Prepare) = (tool_key, self.mode) {
-            self.tool = t;
+        match (tool_key, self.mode) {
+            (Some(t), Mode::Prepare) => self.tool = t,
+            (Some(t), Mode::Design) => self.design.pick_tool(t),
+            _ => {}
         }
         if open {
             self.open_dialog();

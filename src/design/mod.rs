@@ -1,10 +1,9 @@
 //! The Design tab's document: plates, bodies and groups, with the rules that keep them
-//! consistent. Only `view` knows about windows and drawing.
+//! consistent. Only `view`, `tools` and `shape_icon` know about windows and drawing.
 //!
 //! A `DesignDoc` can only be changed through `DesignDoc::edit`, which tidies the numbers,
 //! checks the result and refuses the whole edit when it breaks a rule.
 //!
-//! Bodies can be added but not changed yet.
 #![cfg_attr(
     not(test),
     expect(dead_code, reason = "used by the shapes and groups of milestone M1")
@@ -17,6 +16,7 @@ pub mod outline;
 pub mod primitive;
 pub mod scene;
 pub mod shape_icon;
+pub mod tools;
 pub mod view;
 
 use body::Body;
@@ -161,6 +161,16 @@ impl Design {
         let id = BodyId(self.take_id());
         self.bodies.push(Body::new(id, self.active_plate, shape));
         id
+    }
+
+    /// Adds a copy of a body in the same place and returns its id; `None` when there is no
+    /// such body.
+    pub fn duplicate(&mut self, id: BodyId) -> Option<BodyId> {
+        let mut copy = self.body(id)?.clone();
+        copy.id = BodyId(self.take_id());
+        let id = copy.id;
+        self.bodies.push(copy);
+        Some(id)
     }
 
     /// Adds an empty group inside `parent` (or at the top) and returns its id.

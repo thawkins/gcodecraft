@@ -1,16 +1,31 @@
 //! The Design screen's layout: the design's bodies on a plate in the 3D view, with cards
 //! for its objects, properties and shapes on the right.
 //!
-//! Bodies can't be moved or changed yet; docs/DESIGN_TAB_PLAN.md lists what follows.
+//! docs/DESIGN_TAB_PLAN.md lists what is still to come.
 
 use super::*;
+use crate::design::body::Body;
 use crate::design::fixture::Build;
 use crate::design::primitive::Primitive;
 use crate::design::scene::Scene;
 use crate::design::shape_icon::ShapeIcon;
+use crate::design::tools::{self, Grip};
 use crate::design::view::{self, DesignView, ViewCache};
 use crate::design::{BodyId, DesignDoc, DesignError, Selection};
+use crate::geometry::Bounds;
+use crate::gizmo::{Frame, Handle, Tool};
 use crate::history::History;
+
+const HINT: &str = "Click a shape to select it · drag it or its handles to move (M), scale (S) or rotate (R) · Alt-drag to copy · drag empty space to turn the view · right-drag to pan · scroll to zoom";
+
+/// A body being moved, sized or turned with the mouse.
+struct BodyDrag {
+    drag: tools::Drag,
+    /// The design as it was when the drag began, for undo.
+    before: DesignDoc,
+    /// Where the mouse last was.
+    at: egui::Pos2,
+}
 
 /// What the Design screen works with.
 pub(super) struct DesignTab {
@@ -20,6 +35,8 @@ pub(super) struct DesignTab {
     view_cache: ViewCache,
     /// The design as it was before each change.
     history: History<DesignDoc>,
+    tool: Tool,
+    drag: Option<BodyDrag>,
     /// The Shapes card's buttons.
     shapes: [(Primitive, ShapeIcon); Primitive::DEFAULTS.len()],
 }
@@ -32,6 +49,8 @@ impl Default for DesignTab {
             selection: Selection::default(),
             view_cache: ViewCache::default(),
             history: History::new(UNDO_STEPS),
+            tool: Tool::default(),
+            drag: None,
             shapes: Primitive::DEFAULTS.map(|shape| (shape, ShapeIcon::of(shape))),
         }
     }
@@ -59,11 +78,99 @@ impl DesignTab {
     }
 
     pub(super) fn can_undo(&self) -> bool {
-        self.history.can_undo()
+        self.drag.is_none() && self.history.can_undo()
     }
 
     pub(super) fn can_redo(&self) -> bool {
-        self.history.can_redo()
+        self.drag.is_none() && self.history.can_redo()
+    }
+
+    /// Changes to this tool, if the Design view has it.
+    pub(super) fn pick_tool(&mut self, tool: Tool) {
+        if tools::TOOLS.contains(&tool) {
+            self.tool = tool;
+        }
+    }
+
+    /// The one selected body, if it can be changed, with the box around its finished shape
+    /// and the box its handles sit on.
+    fn handled(&self) -> Option<(&Body, Bounds, Frame)> {
+        let [id] = self.selection.ids() else {
+            return None;
+        };
+        let body = self.doc.design().body(*id)?;
+        if body.locked || !body.visible || body.plate != self.doc.design().active_plate {
+            return None;
+        }
+        let bounds = self.scene.body(*id)?.bounds;
+        Some((body, bounds, tools::frame(self.tool, body, &bounds)))
+    }
+
+    /// The handle under the mouse.
+    fn handle_at(&self, cam: &Camera, rect: egui::Rect, at: egui::Pos2) -> Option<Handle> {
+        let (_, _, frame) = self.handled()?;
+        gizmo::pick(cam, rect, &frame, &tools::handles(self.tool), at)
+    }
+
+    /// Takes hold of the handle or the body at `at`, if there is one; with `copy`, of a
+    /// copy when it is about to be moved.
+    fn begin_drag(&mut self, cam: &Camera, rect: egui::Rect, at: egui::Pos2, copy: bool) {
+        let handle = self.handle_at(cam, rect, at).zip(self.handled());
+        let (mut id, grip) = if let Some((handle, (body, _, frame))) = handle {
+            (body.id, Grip::Handle(handle, frame))
+        } else if let Some((id, point)) = view::pick(cam, rect, &self.doc, &self.scene, at) {
+            (id, Grip::Body { height: point.z })
+        } else {
+            return;
+        };
+        if self.doc.design().body(id).is_none_or(|b| b.locked) {
+            return;
+        }
+        let before = self.doc.clone();
+        if copy && grip.moves() {
+            // When the design is full, the body itself moves instead.
+            if let Ok(Some(new)) = self.doc.edit(|d| d.duplicate(id)) {
+                id = new;
+            }
+        }
+        let Some(body) = self.doc.design().body(id).cloned() else {
+            return;
+        };
+        self.selection.set(Some(id));
+        let drag = tools::Drag {
+            body,
+            grip,
+            from: at,
+        };
+        self.drag = Some(BodyDrag { drag, before, at });
+    }
+
+    /// Brings the dragged body to where the mouse is.
+    fn drag_to(&mut self, cam: &Camera, rect: egui::Rect, keys: egui::Modifiers) {
+        let Some(BodyDrag { drag, at, .. }) = &self.drag else {
+            return;
+        };
+        let Some(moved) = drag.to(cam, rect, *at, keys) else {
+            return;
+        };
+        if self.doc.design().body(moved.id) == Some(&moved) {
+            return;
+        }
+        let edited = self.doc.edit(|d| {
+            if let Some(body) = d.body_mut(moved.id) {
+                *body = moved;
+            }
+        });
+        debug_assert!(edited.is_ok(), "moving a body breaks no rule: {edited:?}");
+    }
+
+    /// Ends the drag; whatever it changed is one undo step.
+    fn end_drag(&mut self) {
+        if let Some(BodyDrag { before, .. }) = self.drag.take() {
+            if before.design() != self.doc.design() {
+                self.history.record(before);
+            }
+        }
     }
 
     /// Goes back one step.
@@ -212,20 +319,50 @@ impl GcodeCraftApp {
             self.printer.bed_y,
             self.printer.max_z,
         );
-        let tab = &mut self.design;
+        view::draw_axes(
+            &painter,
+            &self.camera,
+            rect,
+            self.printer.bed_x,
+            self.printer.bed_y,
+        );
+        let pointer = response.interact_pointer_pos().or(response.hover_pos());
+        let keys = ui.input(|i| i.modifiers);
+        let (cam, tab) = (&mut self.camera, &mut self.design);
+        tab.scene.update(&tab.doc);
+        if response.drag_started_by(egui::PointerButton::Primary) {
+            // Where the button went down: the mouse has moved a little since.
+            if let Some(at) = ui.input(|i| i.pointer.press_origin()) {
+                tab.begin_drag(cam, rect, at, keys.alt);
+            }
+        }
+        if let Some(drag) = &mut tab.drag {
+            drag.at = pointer.unwrap_or(drag.at);
+            // A step waits until the last one is drawn; otherwise a shape that takes long
+            // to work out would not be seen moving at all.
+            if response.drag_stopped() || !tab.is_working() {
+                tab.drag_to(cam, rect, keys);
+            }
+            if !response.dragged() {
+                tab.end_drag();
+            }
+        } else if response.dragged_by(egui::PointerButton::Primary) {
+            cam.orbit(response.drag_delta());
+        } else if response.dragged() {
+            cam.pan(response.drag_delta(), rect);
+        }
         tab.scene.update(&tab.doc);
         if tab.is_working() {
             ui.ctx().request_repaint();
         }
-        let hovered = response
-            .hover_pos()
-            .filter(|_| !response.dragged())
-            .and_then(|at| view::pick(&self.camera, rect, &tab.doc, &tab.scene, at));
-        if response.clicked() {
-            tab.click(
-                hovered,
-                ui.input(|i| i.modifiers.command || i.modifiers.shift),
-            );
+        let free = response.hover_pos().filter(|_| !response.dragged());
+        let handle = free.and_then(|at| tab.handle_at(cam, rect, at));
+        let hovered = free
+            .filter(|_| handle.is_none())
+            .and_then(|at| view::pick(cam, rect, &tab.doc, &tab.scene, at))
+            .map(|(id, _)| id);
+        if response.clicked() && handle.is_none() {
+            tab.click(hovered, keys.command || keys.shift);
         }
         let shown = DesignView {
             doc: &tab.doc,
@@ -233,11 +370,18 @@ impl GcodeCraftApp {
             selection: &tab.selection,
             hovered,
         };
-        view::draw(&painter, &self.camera, rect, &shown, &mut tab.view_cache);
-        if response.dragged_by(egui::PointerButton::Primary) {
-            self.camera.orbit(response.drag_delta());
-        } else if response.dragged() {
-            self.camera.pan(response.drag_delta(), rect);
+        view::draw(&painter, cam, rect, &shown, &mut tab.view_cache);
+        if handle.is_some() || tab.drag.is_some() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+        }
+        if let Some((_, bounds, frame)) = tab.handled() {
+            let active = tab.drag.as_ref().and_then(|d| match d.drag.grip {
+                Grip::Handle(handle, _) => Some(handle),
+                Grip::Body { .. } => None,
+            });
+            let handles = tools::handles(tab.tool);
+            gizmo::draw(&painter, cam, rect, &frame, &handles, handle, active);
+            size_label(&painter, cam, rect, &bounds);
         }
         if response.hovered() {
             let scroll = ui.input(|i| i.smooth_scroll_delta.y);
@@ -246,12 +390,22 @@ impl GcodeCraftApp {
             }
         }
         self.view_buttons(ui, rect, 0.0);
-        view_hint(
-            ui,
-            rect,
-            rect.right(),
-            "Click a shape to select it, drag to turn the view, right-drag to pan, scroll to zoom",
+        view_hint(ui, rect, rect.right(), HINT);
+        let strip = egui::pos2(
+            rect.left() + 10.0,
+            rect.center().y - TOOL_STRIP_ABOVE_CENTRE,
         );
+        let hint = |t| match t {
+            Tool::Move => "Drag an arrow, or the shape itself, to move it",
+            Tool::Scale => {
+                "Drag a corner to size the shape evenly, or a side for one direction (Ctrl swaps)"
+            }
+            Tool::Rotate => "Drag a ring to turn the shape in 15 degree steps (Ctrl: any angle)",
+            Tool::Face => "",
+        };
+        if let Some(tool) = tool_strip(ui, strip, &tools::TOOLS, self.design.tool, hint) {
+            self.design.pick_tool(tool);
+        }
     }
 }
 
@@ -279,6 +433,68 @@ mod tests {
         tab.undo();
         tab.undo();
         assert!(names(&tab).is_empty() && !tab.can_undo());
+    }
+
+    /// Drags the only box by its top, 30 mm to the right.
+    fn drag_box(tab: &mut DesignTab, copy: bool) {
+        let cam = Camera::for_plate(220.0, 220.0);
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 800.0));
+        // Clear of the arrows, which start at the box's middle.
+        let at = |x: f32| {
+            let top = Vec3::new(x - 7.0, -7.0, 20.0);
+            cam.project(top, rect).expect("in view").0
+        };
+        tab.begin_drag(&cam, rect, at(0.0), copy);
+        for x in [10.0, 20.0, 30.0] {
+            tab.drag.as_mut().expect("a drag").at = at(x);
+            tab.drag_to(&cam, rect, egui::Modifiers::NONE);
+        }
+        assert!(!tab.can_undo(), "not in the middle of a drag");
+        tab.end_drag();
+    }
+
+    fn places(tab: &DesignTab) -> Vec<f32> {
+        let bodies = &tab.doc.design().bodies;
+        bodies.iter().map(|b| b.position.x.round()).collect()
+    }
+
+    #[test]
+    fn test_a_drag_is_one_undo_step() {
+        let mut tab = DesignTab::default();
+        tab.add_shape(Primitive::DEFAULTS[0]).expect("valid");
+        tab.scene.settle(&tab.doc);
+        drag_box(&mut tab, false);
+        assert_eq!(places(&tab), [30.0]);
+        tab.undo();
+        assert_eq!(places(&tab), [0.0]);
+    }
+
+    #[test]
+    fn test_alt_drag_moves_a_copy() {
+        let mut tab = DesignTab::default();
+        tab.add_shape(Primitive::DEFAULTS[0]).expect("valid");
+        tab.scene.settle(&tab.doc);
+        drag_box(&mut tab, true);
+        assert_eq!(places(&tab), [0.0, 30.0]);
+        let copy = tab.doc.design().bodies[1].id;
+        assert_eq!(tab.selection.ids(), [copy]);
+        tab.undo();
+        assert_eq!(places(&tab), [0.0]);
+    }
+
+    #[test]
+    fn test_a_locked_body_does_not_move() {
+        let mut tab = DesignTab::default();
+        tab.add_shape(Primitive::DEFAULTS[0]).expect("valid");
+        tab.doc.edit(|d| d.bodies[0].locked = true).expect("valid");
+        tab.scene.settle(&tab.doc);
+        let cam = Camera::for_plate(220.0, 220.0);
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 800.0));
+        let (at, _) = cam
+            .project(Vec3::new(0.0, 0.0, 20.0), rect)
+            .expect("in view");
+        tab.begin_drag(&cam, rect, at, false);
+        assert!(tab.drag.is_none() && tab.handled().is_none());
     }
 
     #[test]

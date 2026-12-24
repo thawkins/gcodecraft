@@ -63,11 +63,16 @@ impl Camera {
 
     /// Where the mouse ray meets the plate (z = 0).
     pub fn plate_point(&self, screen: Pos2, rect: Rect) -> Option<Vec3> {
+        self.level_point(screen, rect, 0.0)
+    }
+
+    /// Where the mouse ray meets the level plane at `height`.
+    pub fn level_point(&self, screen: Pos2, rect: Rect, height: f32) -> Option<Vec3> {
         let (eye, dir) = self.ray(screen, rect);
         if dir.z.abs() < 1e-6 {
             return None;
         }
-        let t = -eye.z / dir.z;
+        let t = (height - eye.z) / dir.z;
         (t > 0.0).then(|| eye + dir * t)
     }
 
