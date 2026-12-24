@@ -44,7 +44,7 @@ pub(super) struct Cutting {
     stretch: f32,
     offset: f32,
     simplify: f32,
-    /// Why the last button did nothing.
+    /// Why the last button did nothing, until it is shown.
     why: Option<String>,
 }
 
@@ -167,9 +167,6 @@ impl DesignTab {
             super::edges::mm_value(ui, &mut now.simplify, 0.0);
             ui.end_row();
         });
-        if let Some(why) = &now.why {
-            ui.colored_label(theme::WARNING, why);
-        }
         if let Some(keep) = keep {
             self.split_selected(keep);
         }
@@ -230,6 +227,11 @@ impl DesignTab {
         self.settle();
         let made = self.try_change(|d| d.punch(target, &punches, along).map(|id| vec![id]));
         self.select_made(made);
+    }
+
+    /// Why the last cut, stretch, offset or punch could not be made; told only once.
+    pub(super) fn take_refusal(&mut self) -> Option<String> {
+        self.cutting.why.take()
     }
 
     fn select_made(&mut self, made: Result<Result<Vec<BodyId>, String>, DesignError>) {

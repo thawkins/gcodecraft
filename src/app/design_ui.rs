@@ -823,7 +823,8 @@ impl GcodeCraftApp {
         );
         let pointer = response.interact_pointer_pos().or(response.hover_pos());
         let keys = ui.input(|i| i.modifiers);
-        if let Some(why) = self.design.take_group() {
+        let refused = self.design.take_group();
+        if let Some(why) = refused.or_else(|| self.design.take_refusal()) {
             self.status = why;
         }
         let (cam, tab) = (&mut self.camera, &mut self.design);
