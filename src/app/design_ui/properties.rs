@@ -289,7 +289,7 @@ impl DesignTab {
             }
             ids => {
                 dim(ui, &format!("{} objects are selected.", ids.len()));
-                self.bundle_name(ui);
+                self.bundle_name(ui, ids);
                 self.several(ui, ids, bed);
             }
         }
@@ -404,7 +404,7 @@ impl DesignTab {
             let bundles = self.doc.design().whole_bundles(self.selection.ids());
             if button(
                 ui,
-                several && self.selected_bundle().is_none(),
+                several && self.bundle_of(self.selection.ids()).is_none(),
                 "Bundle",
                 hint,
             ) {
@@ -602,17 +602,17 @@ impl DesignTab {
         None
     }
 
-    /// The bundle that is selected, when all of it is and nothing else.
-    fn selected_bundle(&self) -> Option<BundleId> {
-        let (design, ids) = (self.doc.design(), self.selection.ids());
+    /// The bundle that these are, when they are all of it and nothing else.
+    fn bundle_of(&self, ids: &[BodyId]) -> Option<BundleId> {
+        let design = self.doc.design();
         let bundles = design.whole_bundles(ids);
         let all = |b: &BundleId| design.bundled(*b).len() == ids.len();
         bundles.into_iter().find(all)
     }
 
-    /// The name of the selected bundle, to change.
-    fn bundle_name(&mut self, ui: &mut Ui) {
-        let Some(id) = self.selected_bundle() else {
+    /// The name of the bundle that these are, to change.
+    fn bundle_name(&mut self, ui: &mut Ui, ids: &[BodyId]) {
+        let Some(id) = self.bundle_of(ids) else {
             return;
         };
         let bundles = &self.doc.design().bundles;

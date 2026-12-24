@@ -2329,6 +2329,13 @@ impl eframe::App for GcodeCraftApp {
             .fill(theme::BG)
             .inner_margin(egui::Margin::symmetric(12, 6));
         use design_ui::Screen;
+        // In the Design view a typed number is taken in as soon as the mouse goes down
+        // elsewhere, before what is dragged there is selected instead.
+        let leave_on = match self.mode {
+            Mode::Design => egui::SurrenderFocusOn::Presses,
+            Mode::Prepare | Mode::Preview | Mode::Printer => egui::SurrenderFocusOn::Clicks,
+        };
+        ctx.options_mut(|o| o.input_options.surrender_focus_on = leave_on);
         let screen = self.design_screen();
         if screen != Screen::Presentation {
             egui::Panel::top("toolbar")

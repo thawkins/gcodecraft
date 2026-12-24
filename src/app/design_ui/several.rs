@@ -23,6 +23,9 @@ pub(super) struct Card {
     /// Several shapes as they were before they were turned, and the design's revision
     /// since.
     turn: Option<(u64, Vec<Body>)>,
+    /// The box around several shapes, and the design's revision it is for: finding it
+    /// takes long for large models.
+    around: Option<(u64, Bounds)>,
 }
 
 impl Card {
@@ -35,6 +38,7 @@ impl Card {
         } else {
             if self.ids != selected {
                 self.turn = None;
+                self.around = None;
             }
             self.ids = selected.to_vec();
             self.held = 0;
@@ -70,23 +74,33 @@ fn values(body: &Body) -> Option<&Values> {
     }
 }
 
-/// The fields that every one of these parts has; none when one is not a part.
-fn common_fields(bodies: &[Body]) -> Vec<&'static Field> {
-    let alike = |a: &Field, b: &Field| {
-        let what = match (a.what, b.what) {
-            (What::Choice(a), What::Choice(b)) => a == b,
-            (a, b) => std::mem::discriminant(&a) == std::mem::discriminant(&b),
-        };
-        what && a.key == b.key && a.label == b.label
+/// The fields that every one of these parts has, each with the range that all of them
+/// allow; none when one is not a part.
+fn common_fields(bodies: &[Body]) -> Vec<Field> {
+    let both = |a: What, b: What| match (a, b) {
+        (What::Length(a, b), What::Length(c, d)) if a.max(c) <= b.min(d) => {
+            Some(What::Length(a.max(c), b.min(d)))
+        }
+        (What::Angle(a, b), What::Angle(c, d)) if a.max(c) <= b.min(d) => {
+            Some(What::Angle(a.max(c), b.min(d)))
+        }
+        (What::Count(a, b), What::Count(c, d)) if a.max(c) <= b.min(d) => {
+            Some(What::Count(a.max(c), b.min(d)))
+        }
+        (What::Choice(names), What::Choice(others)) if names == others => Some(a),
+        (What::Text(_), What::Text(_)) | (What::Family, What::Family) => Some(a),
+        _ => None,
     };
-    let has = |b: &Body, field: &Field| {
-        values(b).is_some_and(|v| v.sort().fields.iter().any(|f| alike(f, field)))
+    let with = |field: Field, body: &Body| {
+        let mut fields = values(body)?.sort().fields.iter();
+        let same = fields.find(|f| f.key == field.key && f.label == field.label)?;
+        let what = both(field.what, same.what)?;
+        Some(Field { what, ..field })
     };
     let first = bodies.first().and_then(values);
     let fields = first.map_or(&[][..], |v| v.sort().fields).iter();
-    fields
-        .filter(|f| bodies.iter().all(|b| has(b, f)))
-        .collect()
+    let common = |field: &Field| bodies.iter().try_fold(*field, with);
+    fields.filter_map(common).collect()
 }
 
 /// A field for a number that is not the same for all. Gives what was typed.
@@ -193,10 +207,10 @@ fn part_rows(ui: &mut Ui, bodies: &mut [Body]) -> Option<String> {
                 let new = match now {
                     Some(now) => {
                         let mut new = now;
-                        number_field(ui, field, &mut new);
+                        number_field(ui, &field, &mut new);
                         (new != now).then_some(new)
                     }
-                    None => differing(ui, field),
+                    None => differing(ui, &field),
                 };
                 if let Some(new) = new {
                     changed = change_parts(bodies, |v| v.set(field.key, new));
@@ -218,7 +232,13 @@ fn turn_row(ui: &mut Ui, bodies: &mut [Body], start: &[Body]) -> bool {
         new: 0.0,
     };
     ui.label(ANGLE.label);
-    let turns = match shared(bodies.iter().map(|b| b.rotation.z)) {
+    let first = bodies.first().map_or(0.0, |b| b.rotation.z);
+    // 180 and -180 degrees are the same.
+    let same = |b: &Body| {
+        let apart = (b.rotation.z - first).rem_euclid(360.0);
+        apart.min(360.0 - apart) < 1e-3
+    };
+    let turns = match bodies.iter().all(same).then_some(first) {
         Some(now) => {
             let mut new = f64::from(now);
             number_field(ui, &ANGLE, &mut new);
@@ -230,7 +250,10 @@ fn turn_row(ui: &mut Ui, bodies: &mut [Body], start: &[Body]) -> bool {
             turned
         }
         None => {
-            if let Some(by) = differing(ui, &ANGLE) {
+            let field = ui.scope(|ui| differing(ui, &ANGLE));
+            let hint = "Their angles differ: this turns all of them by as much";
+            field.response.on_hover_text(hint);
+            if let Some(by) = field.inner {
                 let now = bodies.to_vec();
                 turn_to(bodies, &now, by as f32);
             }
@@ -247,18 +270,19 @@ fn box_around(bodies: &[Body]) -> Bounds {
 }
 
 /// The fields of several bodies. `start` is how they were before the turn going on now.
-/// Gives whether that goes on, and why a part can't be as typed. `bed` is the plate's size: positions are shown from its front left corner.
+/// Gives whether that goes on, and why a part can't be as typed. `around` is the box around
+/// them. `bed` is the plate's size: positions are shown from its front left corner.
 fn several_fields(
     ui: &mut Ui,
     bodies: &mut [Body],
     start: &[Body],
+    around: Bounds,
     from: &mut MeasuredFrom,
     bed: (f32, f32),
 ) -> (bool, Option<String>) {
     let (mut turns, mut refused) = (false, None);
     settings_grid(ui, "design_several", |ui| {
         from.choice(ui);
-        let around = box_around(bodies);
         let point = match from {
             MeasuredFrom::Middle => around.center(),
             MeasuredFrom::Edges => around.min,
@@ -307,12 +331,19 @@ impl DesignTab {
         let now = of(self.doc.design());
         // Turned from the start again at each step of a drag, or the middle would wander.
         let revision = self.doc.revision();
-        let start = self.card.turn.take().filter(|(at, _)| *at == revision);
+        let turning = self.before.is_some();
+        let start = self.card.turn.take();
+        let start = start.filter(|(at, _)| turning && *at == revision);
         let start = start.map_or_else(|| now.clone(), |(_, start)| start);
         let free = now.iter().all(|b| !b.locked);
         let mut new = now.clone();
+        let known = self.card.around.filter(|(at, _)| *at == revision);
+        let around = known.map_or_else(|| box_around(&now), |(_, around)| around);
+        self.card.around = Some((revision, around));
         let from = &mut self.measured_from;
-        let fields = ui.add_enabled_ui(free, |ui| several_fields(ui, &mut new, &start, from, bed));
+        let fields = ui.add_enabled_ui(free, |ui| {
+            several_fields(ui, &mut new, &start, around, from, bed)
+        });
         let (turns, refused) = fields.inner;
         if let Some(why) = refused {
             self.refuse(why);
@@ -336,7 +367,7 @@ impl DesignTab {
 mod tests {
     use super::super::properties::{bounds_of, in_step};
     use super::*;
-    use crate::design::parts::flat_sorts;
+    use crate::design::parts::{flat_sorts, SORTS};
 
     /// A tab with these flat shapes, all selected.
     fn with_parts(labels: &[&str]) -> DesignTab {
@@ -372,6 +403,17 @@ mod tests {
         tab.doc.design().bodies.iter().map(number).collect()
     }
 
+    fn take_texts(shape: &egui::Shape, texts: &mut Vec<(String, egui::Pos2)>) {
+        match shape {
+            egui::Shape::Text(text) => {
+                let middle = text.visual_bounding_rect().center();
+                texts.push((text.galley.text().into(), middle));
+            }
+            egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| take_texts(s, texts)),
+            _ => {}
+        }
+    }
+
     /// The Properties card with a mouse and keys.
     struct Card {
         ctx: egui::Context,
@@ -390,16 +432,6 @@ mod tests {
         }
 
         fn frame(&mut self, events: Vec<egui::Event>) {
-            fn take(shape: &egui::Shape, texts: &mut Vec<(String, egui::Pos2)>) {
-                match shape {
-                    egui::Shape::Text(text) => {
-                        let middle = text.visual_bounding_rect().center();
-                        texts.push((text.galley.text().into(), middle));
-                    }
-                    egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| take(s, texts)),
-                    _ => {}
-                }
-            }
             let size = egui::vec2(600.0, 1500.0);
             let input = egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
@@ -413,7 +445,7 @@ mod tests {
             drawn.textures_delta.clear();
             self.texts.clear();
             for clipped in &drawn.shapes {
-                take(&clipped.shape, &mut self.texts);
+                take_texts(&clipped.shape, &mut self.texts);
             }
             // As the app does.
             let typing = self.ctx.memory(|m| m.focused().is_some());
@@ -700,5 +732,203 @@ mod tests {
             Vec3::new(20.0, MAX_SIZE_MM, 5.0),
         );
         assert!((most.x - MAX_SIZE_MM).abs() < 1.0 && (most.x / most.y - 2.0).abs() < 1e-3);
+    }
+
+    /// The whole app with a mouse and keys, and the texts it shows.
+    struct Whole {
+        ctx: egui::Context,
+        app: GcodeCraftApp,
+        texts: Vec<(String, egui::Pos2)>,
+    }
+
+    impl Whole {
+        fn new(tab: DesignTab) -> Self {
+            let mut app = GcodeCraftApp::for_tests();
+            app.design = tab;
+            app.mode = Mode::Design;
+            let (ctx, texts) = (app.egui_ctx.clone(), Vec::new());
+            let mut whole = Self { ctx, app, texts };
+            // Until the shapes are built.
+            while whole.app.design.scene.body(whole.last()).is_none() {
+                whole.frame(Vec::new());
+            }
+            whole.frame(Vec::new());
+            whole
+        }
+
+        fn last(&self) -> BodyId {
+            self.app.design.doc.design().bodies.last().expect("one").id
+        }
+
+        fn frame(&mut self, events: Vec<egui::Event>) {
+            let size = egui::vec2(1600.0, 1800.0);
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                events,
+                ..Default::default()
+            };
+            let app = &mut self.app;
+            let mut drawn = self.ctx.run_ui(input, |ui| {
+                eframe::App::ui(app, ui, &mut eframe::Frame::_new_kittest());
+            });
+            drawn.textures_delta.clear();
+            self.texts.clear();
+            for clipped in &drawn.shapes {
+                take_texts(&clipped.shape, &mut self.texts);
+            }
+        }
+
+        fn button(&mut self, at: egui::Pos2, pressed: bool) {
+            self.frame(vec![
+                egui::Event::PointerMoved(at),
+                egui::Event::PointerButton {
+                    pos: at,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ]);
+        }
+
+        fn row(&self, text: &str) -> egui::Pos2 {
+            let row = self.texts.iter().rfind(|(t, _)| t == text);
+            row.unwrap_or_else(|| panic!("no {text}")).1
+        }
+
+        fn write(&mut self, label: &str, text: &str) {
+            let row = self.row(label);
+            let beside = |p: &egui::Pos2| (p.y - row.y).abs() < 6.0 && p.x > row.x + 5.0;
+            let mut fields = self.texts.iter().map(|(_, p)| *p).filter(beside);
+            let at = fields.next().expect("a field");
+            self.button(at, true);
+            self.button(at, false);
+            self.frame(Vec::new());
+            self.frame(vec![egui::Event::Text(text.into())]);
+        }
+
+        fn xs(&self) -> Vec<f32> {
+            let bodies = &self.app.design.doc.design().bodies;
+            bodies.iter().map(|b| b.position.x).collect()
+        }
+
+        /// Where a body is in the view.
+        fn in_view(&self, at: usize) -> egui::Pos2 {
+            let design = &self.app.design;
+            let point = design.doc.design().bodies[at].position;
+            let seen = self.app.camera.project(point, design.view_rect);
+            seen.expect("in view").0
+        }
+    }
+
+    /// Two boxes at x = -60 and -30, and a third at 50.
+    fn three_boxes() -> DesignTab {
+        let mut tab = DesignTab::default();
+        for (name, x) in [("One", -60.0), ("Two", -30.0), ("Three", 50.0)] {
+            tab.add_shape(Primitive::DEFAULTS[0]).expect("a box");
+            tab.change(|d| {
+                if let Some(body) = d.bodies.last_mut() {
+                    body.position.x = x;
+                    body.name = name.into();
+                }
+            });
+        }
+        tab.settle();
+        let ids: Vec<BodyId> = tab.doc.design().bodies.iter().map(|b| b.id).collect();
+        tab.selection.set(Some(ids[0]));
+        tab.selection.toggle(ids[1]);
+        tab
+    }
+
+    #[test]
+    fn test_a_number_typed_for_a_bundle_stays_when_a_row_is_clicked() {
+        for bundled in [false, true] {
+            let mut tab = three_boxes();
+            if bundled {
+                tab.bundle_selected();
+            }
+            let mut whole = Whole::new(tab);
+            whole.write("Position X", "75");
+            let row = whole.row("Three");
+            // Both at once, as in a slow frame.
+            let button = |pressed| egui::Event::PointerButton {
+                pos: row,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            whole.frame(vec![egui::Event::PointerMoved(row)]);
+            whole.frame(vec![button(true), button(false)]);
+            for _ in 0..4 {
+                whole.frame(Vec::new());
+            }
+            assert_eq!(whole.xs(), [-50.0, -20.0, 50.0], "bundled: {bundled}");
+            assert_eq!(whole.app.design.selection.ids(), [whole.last()]);
+        }
+    }
+
+    #[test]
+    fn test_a_typed_number_stays_when_another_shape_is_dragged() {
+        let mut whole = Whole::new(three_boxes());
+        whole.write("Position X", "75");
+        let from = whole.in_view(2);
+        whole.button(from, true);
+        for step in 1..8 {
+            let at = from + egui::vec2(step as f32 * 8.0, 0.0);
+            whole.frame(vec![egui::Event::PointerMoved(at)]);
+        }
+        whole.button(from + egui::vec2(56.0, 0.0), false);
+        whole.frame(Vec::new());
+        let xs = whole.xs();
+        assert_eq!(xs[..2], [-50.0, -20.0]);
+        assert!(xs[2] > 51.0, "{xs:?}");
+        // The number and the drag are a step each.
+        whole.app.design.undo();
+        assert_eq!(whole.xs(), [-50.0, -20.0, 50.0]);
+        whole.app.design.undo();
+        assert_eq!(whole.xs(), [-60.0, -30.0, 50.0]);
+    }
+
+    #[test]
+    fn test_a_common_field_only_takes_what_all_can_have() {
+        for order in [["Rectangle", "Vase"], ["Vase", "Rectangle"]] {
+            let mut tab = DesignTab::default();
+            for label in order {
+                let sort = SORTS.iter().copied().find(|s| s.label == label);
+                tab.add_part(sort.expect("a sort")).expect("a part");
+            }
+            select_all(&mut tab);
+            let mut card = Card::new(tab);
+            card.write("Height", "5");
+            card.enter();
+            assert_eq!(numbers(&card.tab, "height"), [10.0, 10.0]);
+        }
+    }
+
+    #[test]
+    fn test_each_turn_goes_about_the_middle_there_is_now() {
+        let mut tab = with_parts(&["Rectangle", "Circle"]);
+        tab.change(|d| d.bodies[1].position = Vec3::new(60.0, 25.0, 5.0));
+        tab.settle();
+        let mut card = Card::new(tab);
+        card.write("Rotate Z", "45");
+        card.enter();
+        let now = box_around(&card.tab.doc.design().bodies).center();
+        let was = card.tab.doc.design().bodies[0].position;
+        card.write("Rotate Z", "90");
+        card.enter();
+        let turned = now + (was - now).turned(Vec3::new(0.0, 0.0, 45.0));
+        let at = card.tab.doc.design().bodies[0].position;
+        assert!((at - turned).length() < 1e-3, "{at:?} {turned:?}");
+    }
+
+    #[test]
+    fn test_half_a_turn_either_way_is_the_same_angle() {
+        let mut tab = with_parts(&["Rectangle", "Circle"]);
+        tab.change(|d| {
+            d.bodies[0].rotation.z = 180.0;
+            d.bodies[1].rotation.z = -180.0;
+        });
+        tab.settle();
+        assert!(!Card::new(tab).shows("---"));
     }
 }
