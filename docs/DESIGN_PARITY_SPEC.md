@@ -429,6 +429,7 @@ and the body shows a warning.
 | `ttf-parser` 0.25 | MIT OR Apache-2.0 | Glyph outlines |
 | `fontdb` 0.23 | MIT | Finding installed fonts |
 | `usvg` 0.45 | Apache-2.0 OR MIT | Reading SVG, with its text feature off |
+| `clipper2-rust` 2.0.4 | BSL-1.0 | Even-odd filling of outlines; already in the tree under `manifold-rust` |
 
 No font file is added: the fallback is a font egui already carries. DXF is read by a small parser
 in `import2d.rs`.

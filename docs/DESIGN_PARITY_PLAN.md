@@ -68,9 +68,9 @@ bundles, and P15 covers M4.7; mark those parent tasks when each parity task land
   - `Kernel` gains `type Flat: Flat;`, `fn extrude(flat: &Self::Flat, height: f64) -> Result<Self, String>` and `fn shadow(&self) -> Self::Flat`
   - `pub struct RustFlat(CrossSection)` implements `Flat`
 
-Kernel notes, checked against 0.19.10: extrude with `Manifold::from_impl(constructors::extrude(&polygons, height, 0, 0.0, Vec2::new(1.0, 1.0)))`; offset with `offset_with_params(d, 1, 2.0, segments)` (1 = round joins); a stroke is `CrossSection::compose` of one `hull_cross_sections` of two circles per segment; `project()` gives the shadow. `CrossSection::new` uses the positive fill rule, so pass it contours already oriented by `even_odd`.
+Kernel notes, checked against 0.19.10: extrude with `Manifold::from_impl(constructors::extrude(&polygons, height, 0, 0.0, Vec2::new(1.0, 1.0)))`; offset with `offset_with_params(d, 1, 2.0, segments)` (1 = round joins); a stroke is `CrossSection::compose` of one `hull_cross_sections` of two circles per segment; `project()` gives the shadow. `CrossSection::new` uses the positive fill rule, so `from_outline` first fills all contours together even-odd with `clipper2-rust` (already in the tree through `manifold-rust`); winding and contour order do not matter.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 | Test | Asserts |
 |---|---|
@@ -85,10 +85,10 @@ Kernel notes, checked against 0.19.10: extrude with `Manifold::from_impl(constru
 | `test_shadow_of_a_block` | shadow of a 20 x 10 x 5 block: area 200 |
 | `test_circle_chords_stay_within_tolerance` | `arc_steps(r, 360)` for r = 1, 10, 100: r x (1 - cos(pi / n)) is at most 0.01 |
 
-- [ ] **Step 2:** Run `cargo nextest run -E 'test(design::)'`. Expected: the new tests fail to compile.
-- [ ] **Step 3:** Implement the interfaces above.
-- [ ] **Step 4:** Run the same command. Expected: PASS, including the existing 12 kernel cases.
-- [ ] **Step 5:** Commit: `feat: add 2D outlines and extrusion to the design kernel`.
+- [x] **Step 2:** Run `cargo nextest run -E 'test(design::)'`. Expected: the new tests fail to compile.
+- [x] **Step 3:** Implement the interfaces above.
+- [x] **Step 4:** Run the same command. Expected: PASS, including the existing 12 kernel cases.
+- [x] **Step 5:** Commit: `feat: add 2D outlines and extrusion to the design kernel`.
 
 ---
 
@@ -189,7 +189,7 @@ Port the outline maths from gcodekit6 `parametric_shapes.rs`, without `lyon`.
   - `pub fn text_outline(t: &TextShape) -> Result<TextOutline, String>`
   - `pub fn set_fallback_font(bytes: &'static [u8])`, called once from `App` start-up with a font from `egui::FontDefinitions::default()`, so `text.rs` needs no `egui`
 
-Glyphs overlap in some fonts, so even-odd filling is wrong here. If a glyph's signed area is negative, reverse all its contours, then union the glyphs through `Flat`. Bold or italic that the family lacks falls back to its regular face.
+Glyphs overlap in some fonts, so even-odd filling is wrong here. If a glyph's signed area is negative, reverse all its contours, then union the glyphs through `Flat`. `Flat::from_outline` fills even-odd, so P4 adds `Flat::from_wound(o: &Outline) -> Self` with the positive fill rule for glyphs; P15 uses it for SVG paths whose fill rule is nonzero. Bold or italic that the family lacks falls back to its regular face.
 
 - [ ] **Step 1: Write the failing tests** (all with the fallback font)
 
@@ -565,6 +565,8 @@ The mesh is a grid of points for the top, the same grid at z = 0, and a wall aro
 - Produces: `pub struct Imported { pub outlines: Vec<Outline>, pub skipped: Vec<(String, usize)> }`, `pub fn read_svg(bytes: &[u8]) -> Result<Imported, String>`, `pub fn read_dxf(bytes: &[u8]) -> Result<Imported, String>`
 
 SVG: physical units are used when the file has them, otherwise 96 px per inch; Y is flipped; one outline per path element, using its fill rule. DXF: ASCII only; LINE, ARC, CIRCLE, ELLIPSE, LWPOLYLINE (with bulges), POLYLINE, SPLINE and INSERT; `$INSUNITS` sets the scale, millimetres if it is absent. Loose DXF segments whose ends meet within 0.01 mm are joined, then nested closed contours become one outline with holes.
+
+Filling time grows with the number of crossings: a 2,001-point star in which nearly every edge crosses every other took 30 s in P1's review. Refuse or reduce such a file, or fill it away from the window's thread, and test it.
 
 - [ ] **Step 1: Write the failing tests** (fixtures as string constants)
 
