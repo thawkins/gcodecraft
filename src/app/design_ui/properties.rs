@@ -612,7 +612,7 @@ impl DesignTab {
         body.kind.is_inexact().then_some(id)
     }
 
-    fn make_exact(&mut self) {
+    pub(super) fn make_exact(&mut self) {
         self.settle();
         let Some(id) = self.inexact() else { return };
         if let Some(Err(why)) = self.change(|d| d.make_exact(id)) {
@@ -622,7 +622,7 @@ impl DesignTab {
     }
 
     /// Makes the selected groups plain solids.
-    fn merge_selected(&mut self) {
+    pub(super) fn merge_selected(&mut self) {
         self.settle();
         let ids = self.selected_groups();
         self.change(|d| ids.into_iter().for_each(|id| d.bake(id)));
@@ -631,7 +631,7 @@ impl DesignTab {
 
     /// Mirrors the selected bodies about their common middle, or adds a mirrored copy
     /// against their right, back or top side and selects that.
-    fn mirror_selected(&mut self, axis: usize) {
+    pub(super) fn mirror_selected(&mut self, axis: usize) {
         self.settle();
         let (ids, copy) = (self.selection.ids().to_vec(), self.mirror_copy);
         let mirrored = self.change(|d| {

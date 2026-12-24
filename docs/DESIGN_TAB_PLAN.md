@@ -79,7 +79,7 @@ below.
 | M4 | Sketches and body creation | FR-2.3 (sketch), FR-8.1..8.7 | 17-23 days | 0.5.0 | Done 2026-12-24 |
 | M5 | Fitting parts and print checks | FR-3.4, FR-9.1..9.6, FR-10.1..10.4 | 22-29 days | 0.6.0 | Done 2026-12-24 |
 | M6 | Print preparation and export | FR-2.6, FR-7.10, FR-10.5..10.6, FR-11.2..11.7 | 14-19 days | 0.7.0 | Done 2026-12-24 |
-| M7 | Polish and parity | FR-3.5, FR-5.9, FR-14.4, FR-15.1..15.4 | 11-15 days | 0.8.0 | In progress |
+| M7 | Polish and parity | FR-3.5, FR-5.9, FR-14.4, FR-15.1..15.4 | 11-15 days | 0.8.0 | Done 2026-12-24 |
 
 The task estimates add up to 152 working days (129-176 across the range
 bounds). M1 is the first independently useful release: a model can be built,
@@ -208,11 +208,11 @@ scenario A7).
 | ID | Task | Done when | Est. |
 |---|---|---|---|
 | M7.1 | **Imperial units.** **Done 2026-12-24.** Display and numeric entry in inches as fractions or decimals; grid steps in inches; all design fields convert on display only. | Tests: round-trip mm <-> inch displays; fraction parsing/formatting; grid labels. | 2 |
-| M7.2 | **Command search (Ctrl+K).** Search over tools, shapes and commands by name; Enter runs the command; shortcut shown beside entries. | Tests: search finds Fillet and Box; Enter runs the action. Screenshot. | 2 |
-| M7.3 | **Detail level and view modes.** Slider hides aids in steps (notes, labels, dimensions, guides, axis arrows, grid), hold-to-peek; focus/presentation modes hiding panels with Esc to return. | Tests: detail level maps to visibility flags; presentation mode hides panels. Screenshots. | 2 |
-| M7.4 | **History view.** Scrub earlier states without changing the document; export or fork from a scrubbed state. | Tests: scrub shows an earlier fingerprint; export uses that state; document unchanged. | 1.5 |
-| M7.5 | **Custom shortcuts, favourites and custom shapes.** Rebind commands, favourite shapes/tools shown in a bar beside File, save a shape to the library and insert it again (FR-3.5). | Tests: binding round trip; favourite action runs; custom shape round trip. | 2.5 |
-| M7.6 | **Final docs and parity checklist.** Update spec appendix statuses, `FEATURES.md`, `README.md`, `QUICKSTART.md`, `CHANGELOG.md`; run the full acceptance list. | All acceptance scenarios pass; suite, clippy and fmt clean. | 1 |
+| M7.2 | **Command search (Ctrl+K).** **Done 2026-12-24.** Search over tools, shapes and commands by name; Enter runs the command; shortcut shown beside entries. | Tests: search finds Fillet and Box; Enter runs the action. Screenshot. | 2 |
+| M7.3 | **Detail level and view modes.** **Done 2026-12-24.** Slider hides aids in steps (notes, labels, dimensions, guides, axis arrows, grid), hold-to-peek; focus/presentation modes hiding panels with Esc to return. | Tests: detail level maps to visibility flags; presentation mode hides panels. Screenshots. | 2 |
+| M7.4 | **History view.** **Done 2026-12-24.** Scrub earlier states without changing the document; export or fork from a scrubbed state. | Tests: scrub shows an earlier fingerprint; export uses that state; document unchanged. | 1.5 |
+| M7.5 | **Custom shortcuts, favourites and custom shapes.** **Done 2026-12-24.** Rebind commands, favourite shapes/tools shown in a bar beside File, save a shape to the library and insert it again (FR-3.5). | Tests: binding round trip; favourite action runs; custom shape round trip. | 2.5 |
+| M7.6 | **Final docs and parity checklist.** **Done 2026-12-24.** Update spec appendix statuses, `FEATURES.md`, `README.md`, `QUICKSTART.md`, `CHANGELOG.md`; run the full acceptance list. | All acceptance scenarios pass; suite, clippy and fmt clean. | 1 |
 | M7.7 | **Own-axes drag for turned parts.** **Done 2026-12-24.** Holding J while dragging moves or rotates a turned body along its own axes instead of the plate axes (FR-5.9). | Tests: J-drag on a 90 degree turned box moves along its local X; without J it moves along the plate axes. | 1.5 |
 
 ## Order and checkpoints

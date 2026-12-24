@@ -194,7 +194,7 @@ impl DesignTab {
     }
 
     /// Cuts the selected body at the plane, as one undo step, and selects what is kept.
-    fn split_selected(&mut self, keep: Keep) {
+    pub(super) fn split_selected(&mut self, keep: Keep) {
         let (Some((body, around)), Some(plane)) = (self.to_cut(), self.cut_plane()) else {
             return;
         };
@@ -205,7 +205,7 @@ impl DesignTab {
     }
 
     /// Makes a mold around the selected body, as one undo step, and selects its halves.
-    fn mold_selected(&mut self) {
+    pub(super) fn mold_selected(&mut self) {
         let Some((body, around)) = self.to_cut() else {
             return;
         };

@@ -41,7 +41,7 @@ impl Design {
         Some(id)
     }
 
-    fn new_bundle(&mut self, name: String) -> BundleId {
+    pub(super) fn new_bundle(&mut self, name: String) -> BundleId {
         let id = BundleId(self.take_id());
         self.bundles.push(Bundle { id, name });
         id

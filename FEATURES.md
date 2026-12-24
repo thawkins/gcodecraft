@@ -13,7 +13,7 @@ Status:
 
 ## Designing models (src/design/, src/app/design_ui.rs)
 
-The Design tab is GcodeCraft's own. It is being built in steps, listed in
+The Design tab is GcodeCraft's own. How it was built is in
 [docs/DESIGN_TAB_PLAN.md](docs/DESIGN_TAB_PLAN.md).
 
 | Feature | GcodeCraft |
@@ -23,7 +23,10 @@ The Design tab is GcodeCraft's own. It is being built in steps, listed in
 | Holes and groups | **Yes (new)**: a shape marked as a hole (H) is cut out of the solids it is grouped with (G). Intersect keeps only what the shapes share; Merge makes one fixed shape; Ungroup (Ctrl+Shift+G) gives the parts back |
 | Inches | **Yes (new)**: the Design tab's sizes, places, grid and typed numbers in mm, decimal inches or fractions such as 1 3/8; "20 mm" or "1/2 in" can be typed at any time |
 | A shape's own axes | **Yes (new)**: hold J while dragging, or switch it on in the View card, to move and turn a turned shape along its own directions |
-| Undo / redo | **Yes (new)**: the Design tab has its own steps, and the Edit menu names each one |
+| Undo / redo | **Yes (new)**: the Design tab has its own steps, and the Edit menu names each one. "Look back" (Ctrl+H) goes through earlier states without changing anything, to export one or go on from it |
+| Command search | **Yes (new)**: Ctrl+K finds every tool, shape and command by name. Its keys can be changed there, and a star puts it beside the menus |
+| My shapes | **Yes (new)**: what is selected can be saved and added again to any design |
+| A clearer view | **Yes (new)**: a Detail slider (`[` and `]`) hides notes, numbers, sizes, guides, axis arrows and the grid one after the other, and holding Q shows them all. F11 hides the panel, F5 everything but the shapes; Esc goes back |
 | Import and export | **Yes (new)**: STL, OBJ, 3MF and STEP, the whole design or the selection. The outline from above can be saved as SVG or DXF with true arcs, and the view as SVG lines or a PNG picture. A 1:1 drawing (PDF or SVG on A4, A3, Letter or Tabloid) has front, top and right views, hidden edges, sizes and a hole table. Exported 3MF files carry names and colours; colours are not read back in |
 | Send to Prepare, Slice plate | **Yes (new)**: puts each solid on the plate as an object. Sending again replaces it and keeps its own print settings |
 | Snapping | **Yes (new)**: while moving or pulling a side, to the grid, the plate's middle, and other shapes' sides, inner walls and middles, with a dashed guide line; hold Alt to leave it out |

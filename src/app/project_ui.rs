@@ -88,6 +88,9 @@ impl GcodeCraftApp {
                 self.redo();
                 ui.close();
             }
+            if self.mode == Mode::Design {
+                self.design_edit_entries(ui);
+            }
         });
     }
 
