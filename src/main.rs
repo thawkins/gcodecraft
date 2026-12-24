@@ -66,6 +66,7 @@ Usage:
                                               (a serial port such as /dev/ttyUSB0 or COM3
                                               connects over USB at 115200 baud)
   gcodecraft --device                         open on the Device page (known printers)
+  gcodecraft --design                         open on the Design page (an empty plate so far)
   gcodecraft --tool move|scale|rotate MODEL   start with this selection tool
   gcodecraft --file-menu                      open with the File menu showing
   gcodecraft --connect ADDRESS --camera big|max
@@ -116,6 +117,7 @@ struct Args {
     preview: bool,
     connect: Option<String>,
     device: bool,
+    design: bool,
     tool: Option<String>,
     file_menu: bool,
     camera: Option<bool>,
@@ -162,6 +164,7 @@ fn parse_args(raw: impl Iterator<Item = String>) -> Result<Option<Args>, String>
             "--preview" => a.preview = true,
             "--connect" => a.connect = Some(value("--connect")?),
             "--device" => a.device = true,
+            "--design" => a.design = true,
             "--tool" => a.tool = Some(value("--tool")?),
             "--file-menu" => a.file_menu = true,
             "--camera" => {
@@ -260,6 +263,7 @@ fn run_window(args: Args) -> ExitCode {
         slice_on_start: args.preview,
         connect: args.connect,
         device_page: args.device,
+        design_page: args.design,
         tool: args.tool.clone(),
         file_menu: args.file_menu,
         camera: args.camera,

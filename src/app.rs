@@ -1,7 +1,8 @@
 //! The main window: page tabs on top, the 3D plate with the Printer box and model tools,
 //! Filament / Process settings (or slice results) on the right, and a status bar.
-//! The Prepare screen's parts live in prepare_ui.rs.
+//! The Prepare screen's parts live in prepare_ui.rs, the Design screen's in design_ui.rs.
 
+mod design_ui;
 mod dialogs;
 mod plates_ui;
 mod prepare_ui;
@@ -48,6 +49,8 @@ pub struct StartOptions {
     pub connect: Option<String>,
     /// Open on the Device page.
     pub device_page: bool,
+    /// Open on the Design page.
+    pub design_page: bool,
     /// Start with this selection tool ("move", "scale" or "rotate").
     pub tool: Option<String>,
     /// Show the File menu open (for checking pictures).
@@ -56,8 +59,9 @@ pub struct StartOptions {
     pub camera: Option<bool>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Mode {
+    Design,
     Prepare,
     Preview,
     Printer,
@@ -255,6 +259,9 @@ impl GcodeCraftApp {
             {
                 app.tool = found;
             }
+        }
+        if start.design_page {
+            app.mode = Mode::Design;
         }
         if start.device_page {
             app.mode = Mode::Printer;
@@ -700,12 +707,15 @@ impl GcodeCraftApp {
         self.settled_fp = self.project_fingerprint();
     }
 
+    /// Undo and redo cover the plate and settings, so they are off on the Design page,
+    /// where those changes could not be seen.
     fn can_undo(&self) -> bool {
-        self.history.can_undo() || self.project_fingerprint() != self.settled_fp
+        self.mode != Mode::Design
+            && (self.history.can_undo() || self.project_fingerprint() != self.settled_fp)
     }
 
     fn can_redo(&self) -> bool {
-        self.history.can_redo()
+        self.mode != Mode::Design && self.history.can_redo()
     }
 
     /// Goes back one step.
@@ -1818,7 +1828,7 @@ impl GcodeCraftApp {
         }
 
         if !preview {
-            prepare_view_hint(ui, rect, buttons.left() - 16.0);
+            view_hint(ui, rect, buttons.left() - 16.0, PREPARE_HINT);
             return;
         }
         self.layer_slider_overlay(ui, rect);
@@ -2083,10 +2093,10 @@ impl GcodeCraftApp {
             let y = i.modifiers.command && i.key_pressed(egui::Key::Y);
             (z && !i.modifiers.shift, y || (z && i.modifiers.shift))
         });
-        if undo {
+        if undo && self.can_undo() {
             self.undo();
         }
-        if redo {
+        if redo && self.can_redo() {
             self.redo();
         }
         if del && self.mode == Mode::Prepare {
@@ -2224,14 +2234,20 @@ impl eframe::App for GcodeCraftApp {
             .resizable(true)
             .default_size(430.0)
             .size_range(340.0..=640.0)
-            .show(ui, |ui| {
-                if self.mode == Mode::Prepare {
-                    self.right_panel(ui);
-                } else {
+            .show(ui, |ui| match self.mode {
+                Mode::Design => self.design_panel(ui),
+                Mode::Prepare => self.right_panel(ui),
+                Mode::Preview | Mode::Printer => {
                     egui::ScrollArea::vertical().show(ui, |ui| self.results_panel(ui));
                 }
             });
-        egui::CentralPanel::no_frame().show(ui, |ui| self.viewport(ui));
+        egui::CentralPanel::no_frame().show(ui, |ui| {
+            if self.mode == Mode::Design {
+                self.design_viewport(ui);
+            } else {
+                self.viewport(ui);
+            }
+        });
 
         self.run_screenshot(&ctx);
     }
@@ -2274,10 +2290,12 @@ fn empty_plate_hint(ui: &Ui, rect: egui::Rect) {
     );
 }
 
-/// The mouse hint along the bottom left of the Prepare view, wrapped to end before
-/// `right` (the Slice plate / Send print buttons).
-fn prepare_view_hint(ui: &Ui, rect: egui::Rect, right: f32) {
-    let hint = "Click a model to select it · drag its handles to move (M), scale (S) or rotate (R) · drag empty space to turn the view · right-drag to pan · scroll to zoom";
+/// How to use the mouse on the Prepare view.
+const PREPARE_HINT: &str = "Click a model to select it · drag its handles to move (M), scale (S) or rotate (R) · drag empty space to turn the view · right-drag to pan · scroll to zoom";
+
+/// A mouse hint along the bottom left of a 3D view, wrapped to end before `right` (such
+/// as the Slice plate / Send print buttons).
+fn view_hint(ui: &Ui, rect: egui::Rect, right: f32, hint: &str) {
     let width = (right - rect.left() - 12.0).max(120.0);
     let galley = ui.painter().layout(
         hint.to_string(),
@@ -3124,6 +3142,26 @@ mod tests {
             assert_eq!(&app.project_fingerprint(), want);
         }
         assert!(!app.can_redo());
+    }
+
+    #[test]
+    fn test_design_tab_comes_first_and_the_app_still_starts_on_prepare() {
+        let labels = prepare_ui::TABS.map(|(_, label)| label);
+        assert_eq!(labels, ["Design", "Prepare", "Preview", "Device"]);
+        assert_eq!(prepare_ui::TABS[0].0, Mode::Design);
+        assert_eq!(GcodeCraftApp::for_tests().mode, Mode::Prepare);
+    }
+
+    #[test]
+    fn test_undo_is_off_on_the_design_page() {
+        let mut app = GcodeCraftApp::for_tests();
+        app.add_object(cube("a"));
+        app.note_changes(true);
+        assert!(app.can_undo());
+        app.mode = Mode::Design;
+        assert!(!app.can_undo() && !app.can_redo());
+        app.mode = Mode::Prepare;
+        assert!(app.can_undo());
     }
 
     #[test]
