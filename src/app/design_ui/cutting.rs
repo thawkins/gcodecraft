@@ -234,7 +234,12 @@ impl DesignTab {
         self.cutting.why.take()
     }
 
-    fn select_made(&mut self, made: Result<Result<Vec<BodyId>, String>, DesignError>) {
+    /// Shows why something could not be done.
+    pub(super) fn refuse(&mut self, why: String) {
+        self.cutting.why = Some(why);
+    }
+
+    pub(super) fn select_made(&mut self, made: Result<Result<Vec<BodyId>, String>, DesignError>) {
         self.settle();
         let made = made.map_err(|e| e.to_string()).and_then(|made| made);
         self.cutting.why = None;

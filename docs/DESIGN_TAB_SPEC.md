@@ -467,7 +467,7 @@ DesignDoc {
   mapping at handoff (FR-13.2) is an ordering rule between the two plate lists,
   not a reference inside the document.
 - `BodyKind`: `Primitive(Primitive)`, `Mesh(Surface)`, `Group(Group)`,
-  `SketchSolid { sketch, feature }`, `Generated(Generator)`.
+  `Sketch(SketchSolid)`, `Generated(Generator)`.
 - A group is itself a body, so it is moved, sized, coloured, copied and made a
   hole like any other. It owns its member bodies, placed from its middle, and
   their finished shape, so nothing can be in two groups or inside itself. An
@@ -485,6 +485,9 @@ DesignDoc {
 - A sketch keeps the plane it was drawn on. Its curves name points of the sketch, so
   curves that share a point are joined there. Rectangles and polygons are lines. Its
   rules (sizes, angles, equal, together) are kept but not yet followed (M4.5).
+- A body made from sketches holds them, with how it was made (`Making`: extrude, revolve,
+  sweep, loft); they leave the document's list. To change one, a copy goes back to the list
+  with the body's id as its `solid`, and the body follows it while its outline is closed.
 - Imported meshes are stored once in a design-level mesh table keyed by id.
 - Derived meshes are cached per body against a revision counter; they are not
   part of the document that is saved, except imported mesh assets.
@@ -577,6 +580,7 @@ Written inside the existing `.gcodecraft` JSON object (see `src/project.rs`):
 | `src/design/scene.rs` | Evaluation job (thread + mpsc + progress), derived mesh cache, bounds/volume |
 | `src/design/sketch.rs` | Sketch data and finding its closed outlines |
 | `src/design/sketch_file.rs` | Sketches in the project file |
+| `src/design/solid.rs` | Solids made from sketches, and changing them |
 | `src/design/drawing.rs` | What each click in a sketch adds, snapping, typed sizes, trimming |
 | `src/design/workplane.rs` | Workplanes: face or base-plane placement, offset, shape alignment (UI-free) |
 | `src/design/snap.rs` | Grid, body-edge, centre, guide snapping and hit maths |

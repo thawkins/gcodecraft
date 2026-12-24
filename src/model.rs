@@ -598,6 +598,14 @@ pub fn rotation_inside(outer: Vec3, inner: Vec3) -> Vec3 {
     )))
 }
 
+/// The angles of a turn by `inner` followed by a turn by `outer` the other way round, so
+/// that `rotation_inside(outer, ...)` of it is `inner` again.
+pub fn rotation_undone(outer: Vec3, inner: Vec3) -> Vec3 {
+    let m = rotation_matrix(outer);
+    let back = std::array::from_fn(|i| std::array::from_fn(|j| m[j][i]));
+    tidy(angles_of(&mat_mul(&back, &rotation_matrix(inner))))
+}
+
 /// The angles after turning further, the shortest way, so that what pointed along `from`
 /// points along `to` (both of length 1).
 pub fn rotation_towards(rotation: Vec3, from: Vec3, to: Vec3) -> Vec3 {
