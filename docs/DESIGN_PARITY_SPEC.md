@@ -100,9 +100,9 @@ because main covers them; the plan lists each one with its place in main.
 | FR-17.3 | Shift makes a drawn shape equal-sided and turns a line in 45 degree steps. | P6, done |
 | FR-17.7 | The Draw tool's options say what new shapes get: Solid or Pocket, height (10 mm at first) and line width (2 mm at first). | P6, done |
 | FR-17.8 | A pocket drawn over exactly one visible, unlocked solid is grouped with it in the same undo step, tops level. Otherwise it is added alone, and the status bar says that it cuts nothing until it is grouped. | P6, done |
-| FR-18.4 | With several shapes selected, position acts on their common box, a typed turn goes about its middle, and a value that differs shows `---`. A change applies to all of them in one undo step, and to the shapes it was typed for. | P7 |
+| FR-18.4 | With several shapes selected, position acts on their common box, a typed turn goes about its middle, and a value that differs shows `---`. A change applies to all of them in one undo step, and to the shapes it was typed for. | P7, done |
 | FR-18.6 | Standard gear modules, chains and belts are offered as lists. Other values can be typed. | P3, done |
-| FR-18.7 | X and Y can be locked to each other while a size is typed. | P7 |
+| FR-18.7 | X and Y can be locked to each other while a size is typed. | P7, done |
 | FR-19.5 | Cut, Copy and Paste. Paste puts the copies' middle on the point that was right-clicked, or 10 mm to the right and back when the keyboard is used. | P9 |
 | FR-19.6 | Turn by 45 and 90 (each way) and 180 degrees from the right-click menu, about the upright line through the selection's middle. | P9 |
 | FR-19.8 | Outline to sketch, and To rectangle. | P10 |
@@ -125,7 +125,7 @@ because main covers them; the plan lists each one with its place in main.
 | X, Y | Position X, Y, of the middle or of the left, front and bottom | Main |
 | (-Z), start depth, pocket depth | Position Z and Size Z of the hole | Main |
 | Width, height | Size X, Size Y. "Height" always means Z | Main |
-| Lock Aspect | Lock X to Y | P7 |
+| Lock Aspect | Lock X to Y | P7, done |
 | Rotation angle | Rotate Z (and X, Y) | Main |
 
 ### 5.2 Shape

@@ -24,7 +24,7 @@ P3 to P16 were compared with the code at `c18a11d` (main `0c2ebef` merged). What
 | P4 Text | Done |
 | P5 Profile bodies and project file | **Dropped** |
 | P6 Drawing tools | Done |
-| P7 Properties | Smaller: only several shapes at once, and Lock aspect |
+| P7 Properties | Done |
 | P8 Combine, bundle, align, Objects card | **Dropped**; its keys move to P9 |
 | P9 Clipboard, turns and keys | Smaller: arrays dropped |
 | P10 Outline to sketch | Smaller: divide and join dropped |
@@ -339,7 +339,7 @@ Today the card only says how many objects are selected.
   - fields for several shapes: position of their common box, Rotate Z about its middle, Colour, Hole, and every part field that all of them have. A field whose values differ shows `---`; setting it changes all of them in one undo step. Locked shapes stop the change, as elsewhere.
   - a "Lock X to Y" box beside Size, off at first and kept while the program runs: typing X or Y changes the other in proportion; Z stays
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 | Test | Asserts |
 |---|---|
@@ -350,10 +350,10 @@ Today the card only says how many objects are selected.
 | `test_locked_x_and_y` | 20 x 10 x 5, X to 40: 40 x 20 x 5 |
 | `test_a_field_left_open_changes_the_shapes_it_was_typed_for` | type for A, select B: B is unchanged |
 
-- [ ] **Step 2:** Run `cargo nextest run -E 'test(design_ui)'`. Expected: the new tests fail.
-- [ ] **Step 3:** Implement.
-- [ ] **Step 4:** Run again. Expected: PASS.
-- [ ] **Step 5:** Commit: `feat: change the properties of several shapes at once`.
+- [x] **Step 2:** Run `cargo nextest run -E 'test(design_ui)'`. Expected: the new tests fail.
+- [x] **Step 3:** Implement.
+- [x] **Step 4:** Run again. Expected: PASS.
+- [x] **Step 5:** Commit: `feat: change the properties of several shapes at once`.
 
 ---
 
