@@ -2,7 +2,7 @@
 
 use super::super::kernel::Kernel;
 use super::super::sketch::Vec2;
-use super::gears::with_bore;
+use super::gears::{nearest, with_bore};
 use super::shaping::{cylinder, turned, upright, Solid, ROUND};
 use super::{count, mm, preset, Field, Sort, Values, What};
 use crate::model::Mesh;
@@ -115,7 +115,8 @@ pub(super) static BELT: Sort = Sort {
     },
 };
 
-// The simple teeth and the list of belts are from gcodekit6 (crates/gcodekit6-designer/src/parametric_shapes.rs and standards.rs),
+// The simple teeth and the list of belts are from gcodekit6
+// (crates/gcodekit6-designer/src/parametric_shapes.rs and standards.rs),
 // Copyright (c) 2024-2026 Tim Hawkins and GCodeKit Contributors, Copyright (c) 2026 feveal,
 // under the MIT licence, whose terms are those in the LICENSE file of this program.
 
@@ -161,8 +162,8 @@ pub(super) static TIMING: Sort = Sort {
     tall: Some("width"),
     build: |v| {
         let (teeth, pitch, width) = (v.get("teeth"), v.get("pitch"), v.get("width"));
-        let made = upright(&timing(teeth, pitch)?, 0.0, width)?;
-        with_bore(made, v, teeth * pitch / TAU - SIMPLE_DEPTH, width)
+        let outline = timing(teeth, pitch)?;
+        with_bore(upright(&outline, 0.0, width)?, v, nearest(&outline), width)
     },
 };
 
