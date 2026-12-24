@@ -351,11 +351,15 @@ impl Design {
             rotation: Vec3::default(),
             pivot: Vec3::default(),
             visible: true,
+            bundle: first
+                .bundle
+                .filter(|_| members.iter().all(|m| m.bundle == first.bundle)),
             ..first.clone()
         };
         self.next_id += 1;
         for m in &mut members {
             m.position = m.position - made.middle;
+            m.bundle = None;
         }
         group.kind = BodyKind::Group(Group {
             op: made.op,
@@ -388,6 +392,8 @@ impl Design {
                 copy.each_mut(&mut |b| b.id = BodyId(self.take_id()));
             }
         }
+        let bundle = self.bodies[at].bundle;
+        members.iter_mut().for_each(|m| m.bundle = bundle);
         let ids = members.iter().map(|m| m.id).collect();
         self.bodies.splice(at..=at, members);
         Some(ids)

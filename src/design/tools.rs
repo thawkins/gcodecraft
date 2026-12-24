@@ -540,7 +540,7 @@ mod tests {
         let (a, copy) = doc
             .edit(|d| {
                 let a = d.add_primitive(Primitive::DEFAULTS[2]);
-                (a, d.duplicate(a).expect("the body"))
+                (a, d.duplicate(&[a])[0])
             })
             .expect("valid");
         assert_ne!(a, copy);

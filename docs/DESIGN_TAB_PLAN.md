@@ -71,8 +71,8 @@ below.
 | Milestone | Theme | Requirements | Estimate | Version | Status |
 |---|---|---|---|---|---|
 | M0 | Foundations and kernel spike | FR-1.1..1.3, FR-1.6, FR-2.1..2.5, FR-4.x | 12-17 days | 0.1.0 | Done 2026-12-24 |
-| M1 | Core modelling and handoff | FR-1.4..1.5, FR-2.6..2.7, FR-3.1..3.3, FR-5.1..5.5, FR-6.1..6.3, FR-6.5..6.6, FR-6.8, FR-11.1..11.2, FR-12.1..12.8, FR-13.1..13.8, FR-14.1..14.3 | 20-27 days | 0.2.0 | Planned |
-| M2 | Layout and precision | FR-5.6..5.8, FR-5.10, FR-6.4, FR-6.7 | 15-21 days | 0.3.0 | Planned |
+| M1 | Core modelling and handoff | FR-1.4..1.5, FR-2.6..2.7, FR-3.1..3.3, FR-5.1..5.5, FR-6.1..6.3, FR-6.5..6.6, FR-6.8, FR-11.1..11.2, FR-12.1..12.8, FR-13.1..13.8, FR-14.1..14.3 | 20-27 days | 0.2.0 | Done 2026-12-24 |
+| M2 | Layout and precision | FR-5.6..5.8, FR-5.10, FR-6.4, FR-6.7 | 15-21 days | 0.3.0 | Done 2026-12-24 |
 | M3 | Edge treatments and body ops | FR-7.1..7.9 | 18-25 days | 0.4.0 | Planned |
 | M4 | Sketches and body creation | FR-2.3 (sketch), FR-8.1..8.7 | 17-23 days | 0.5.0 | Planned |
 | M5 | Fitting parts and print checks | FR-3.4, FR-9.1..9.6, FR-10.1..10.4 | 22-29 days | 0.6.0 | Planned |
@@ -131,7 +131,7 @@ faces, align, guides, measurements, arrays (spec acceptance scenario A2).
 | M2.5 | **Reference points and guide lines.** Done 2026-12-24 in `src/design/marks.rs`; corners and edges are the ones nearest to the click, and sloping guide lines are drawn but not snapped to. Right-click menu to mark centre, corners and edge midpoints; drag or type coordinates; guide lines parallel to top-face edges at an offset; both saved and used as snap targets. | Tests: marks save/load, snapping hits them, guide offset correct. | 2 |
 | M2.6 | **Measure tools.** Done 2026-12-24 in `src/design/measure.rs`, as one Measure tool (T) with three rulers. Tape measure, framing square and protractor overlays snapping to corners/edges, showing distance/angle; readout in the status bar. | Tests: distance and angle maths; snapping picks the right corner. Screenshot of an overlay. | 2 |
 | M2.7 | **Multi-select, arrays and pivot.** Done 2026-12-24 in `src/design/array.rs`, `tools.rs` and `design_ui/pivot.rs`; an array is a group with one member and a pattern, and several shapes are sized evenly only. Multi-selection transform; Array (linear, grid, circular) as an editable pattern feature; per-body pivot (type or drag, snaps to corners/midpoints/face centres, saved). | Tests: array counts and spacing; transform applies to all selected; pivot round trip and rotation about pivot. | 2.5 |
-| M2.8 | **Bundles and object tree.** Non-boolean Bundle group (moves/copies as one, children editable); object tree card with parent/child rows, reorder, hide/lock columns. | Tests: bundle moves children together and survives save/load; tree order matches document. Screenshot of the tree. | 1.5 |
+| M2.8 | **Bundles and object tree.** Done 2026-12-24 in `src/design/bundle.rs` and `design_ui/tree.rs`. Non-boolean Bundle group (moves/copies as one, children editable); object tree card with parent/child rows, reorder, hide/lock columns. | Tests: bundle moves children together and survives save/load; tree order matches document. Screenshot of the tree. | 1.5 |
 
 ## M3: Edge treatments and body ops (0.4.0)
 

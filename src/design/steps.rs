@@ -69,6 +69,8 @@ fn changes(before: &Design, after: &Design) -> String {
             };
             format!("{verb} a guide")
         }
+        None if before.bundles != after.bundles => "Renamed a bundle".into(),
+        None if before.bodies != after.bodies => "Changed the order".into(),
         None => "Changed the design".into(),
         Some((first, rest)) if rest.iter().all(|v| v == first) => {
             format!("{first} {}", all(&changed))
@@ -102,6 +104,11 @@ fn verb(was: &Body, now: &Body) -> &'static str {
         "Changed"
     } else if with(&|b| (b.kind, b.position) = (now.kind.clone(), now.position)) {
         "Sized"
+    } else if with(&|b| b.bundle = now.bundle) {
+        match now.bundle {
+            Some(_) => "Bundled",
+            None => "Unbundled",
+        }
     } else if with(&|b| b.name = now.name.clone()) {
         "Renamed"
     } else if with(&|b| b.colour = now.colour) {
