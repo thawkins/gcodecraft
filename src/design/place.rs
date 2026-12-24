@@ -1,7 +1,8 @@
-//! Puts bodies in place against a face: setting them down on it, or laying one of their
-//! own faces on the plate.
+//! Puts bodies in place: against a face, on the plate, or in line with each other.
 
 use super::body::Body;
+use super::snap::Axis;
+use super::workplane::Face;
 use crate::geometry::{Bounds, Vec3};
 use crate::model::{rotation_towards, Triangle};
 
@@ -40,10 +41,42 @@ pub fn lay_down(body: &mut Body, normal: Vec3) {
     body.position.z -= body.bounds().min.z;
 }
 
+/// Which part of the boxes around bodies is brought in line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    /// The left, front or bottom side.
+    Low,
+    Middle,
+    /// The right, back or top side.
+    High,
+}
+
+/// How far to move what is in the box `from` along `axis` to bring it in line with `to`.
+pub fn align(from: &Bounds, to: &Bounds, axis: Axis, part: Part) -> Vec3 {
+    let at = |b: &Bounds| match part {
+        Part::Low => axis.of(b.min),
+        Part::Middle => axis.of(b.center()),
+        Part::High => axis.of(b.max),
+    };
+    axis.unit() * (at(to) - at(from))
+}
+
+/// Turns and moves a body so that its face lies against `target`, `gap` mm away from it.
+/// With `centred`, the middles of the two faces also meet.
+pub fn face_to_face(body: &mut Body, face: &Face, target: &Face, gap: f32, centred: bool) {
+    let against = target.normal * -1.0;
+    let turn = rotation_towards(Vec3::default(), face.normal, against);
+    body.rotation = rotation_towards(body.rotation, face.normal, against);
+    let middle = body.position + (face.middle - body.position).turned(turn);
+    let to_middle = target.middle - middle;
+    let straight = target.normal * to_middle.dot(target.normal);
+    let by = if centred { to_middle } else { straight };
+    body.position = body.position + by + target.normal * gap;
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::primitive::Primitive;
-    use super::super::workplane::Face;
     use super::super::Design;
     use super::*;
 
@@ -84,6 +117,51 @@ mod tests {
                 let touching = if sink { far } else { near };
                 assert!(touching.abs() < 1e-3, "face {i}, {sink}: {near} {far}");
                 assert_eq!(body.rotation, Vec3::default());
+            }
+        }
+    }
+
+    #[test]
+    fn test_boxes_are_brought_in_line_by_each_part() {
+        let (still, moving) = (turned_box(), block(8.0, 6.0, 12.0));
+        let to = still.bounds();
+        for axis in Axis::ALL {
+            for part in [Part::Low, Part::Middle, Part::High] {
+                let mut body = moving.clone();
+                let by = align(&body.bounds(), &to, axis, part);
+                body.position = body.position + by;
+                let b = body.bounds();
+                let off = match part {
+                    Part::Low => b.min - to.min,
+                    Part::Middle => b.center() - to.center(),
+                    Part::High => b.max - to.max,
+                };
+                assert!(axis.of(off).abs() < 1e-3, "{axis:?} {part:?}: {off:?}");
+                assert_eq!(by, axis.unit() * axis.of(by));
+            }
+        }
+    }
+
+    #[test]
+    fn test_any_two_faces_can_be_put_against_each_other() {
+        let still = turned_box().placed_mesh();
+        let mut start = block(12.0, 9.0, 7.0);
+        start.rotation = Vec3::new(-20.0, 15.0, 80.0);
+        let mesh = start.placed_mesh();
+        for i in 0..still.triangles.len() {
+            let target = Face::of(&still.triangles, i).expect("a face");
+            for j in 0..mesh.triangles.len() {
+                let face = Face::of(&mesh.triangles, j).expect("a face");
+                for centred in [false, true] {
+                    let mut body = start.clone();
+                    face_to_face(&mut body, &face, &target, 0.4, centred);
+                    let now = Face::of(&body.placed_mesh().triangles, j).expect("a face");
+                    let (near, _) = reach(&body, &target);
+                    assert!((near - 0.4).abs() < 5e-3, "{i} {j}: {near}");
+                    assert!(now.normal.dot(target.normal) < -0.999_99);
+                    let apart = (now.middle - target.middle).length();
+                    assert!(!centred || (apart - 0.4).abs() < 5e-3, "{apart}");
+                }
             }
         }
     }

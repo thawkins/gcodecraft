@@ -1,7 +1,8 @@
-//! Line icons for the selection tool strip (Move, Scale, Rotate, Face, Workplane), drawn with the
+//! Line icons for the selection tool strip (Move, Scale, Rotate, Face, Workplane, Align), drawn with the
 //! painter so they stay sharp at any size and need no image files. Original drawings using
 //! common symbols: a four-way arrow, a small box growing into a large one, a curved arrow,
-//! a tilted face with an arrow down to a plate line, and a sheet of squares.
+//! a tilted face with an arrow down to a plate line, a sheet of squares, and two boxes
+//! meeting at a line.
 
 use crate::gizmo::Tool;
 use eframe::egui::{self, Color32, Pos2, Rect, Shape, Stroke, Vec2};
@@ -79,6 +80,19 @@ pub fn draw(painter: &egui::Painter, rect: Rect, tool: Tool, color: Color32) {
                 stroke,
             );
             arrow_head(painter, tip, d, head, color);
+        }
+        Tool::Align => {
+            // Two boxes against the line where they meet.
+            let x = c.x + s * 0.04;
+            let line = [c.y - s * 0.38, c.y + s * 0.38].map(|y| Pos2::new(x, y));
+            painter.extend(Shape::dashed_line(&line, stroke, s * 0.1, s * 0.07));
+            for (left, half_height) in [(x - s * 0.38, 0.2), (x + s * 0.06, 0.3)] {
+                let box_ = Rect::from_min_max(
+                    Pos2::new(left, c.y - s * half_height),
+                    Pos2::new(left + s * 0.32, c.y + s * half_height),
+                );
+                painter.rect_stroke(box_, 1.0, stroke, egui::StrokeKind::Middle);
+            }
         }
         Tool::Workplane => {
             // A sheet lying flat, with lines across it.

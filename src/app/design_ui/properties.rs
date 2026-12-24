@@ -3,7 +3,9 @@
 
 use super::*;
 use crate::design::group::{combine, Combined, GroupOp};
+use crate::design::place::Part;
 use crate::design::primitive::{Measure, MAX_SIZE_MM, MIN_SIZE_MM};
+use crate::design::snap::Axis;
 use std::sync::mpsc::{Receiver, TryRecvError};
 
 /// The gap left between a body and its copy, in mm.
@@ -242,6 +244,7 @@ impl DesignTab {
         ui.add_enabled_ui(free, |ui| {
             self.group_buttons(ui);
             self.mirror_buttons(ui);
+            self.align_buttons(ui);
         });
     }
 
@@ -290,6 +293,66 @@ impl DesignTab {
             ui.checkbox(&mut self.mirror_copy, "Keep the original")
                 .on_hover_text("Puts the mirror image against the original");
         });
+    }
+
+    /// Brings several bodies in line with the first one, or sets what the Align tool does.
+    fn align_buttons(&mut self, ui: &mut Ui) {
+        if self.tool == Tool::Align {
+            settings_grid(ui, "design_align", |ui| {
+                mm_field(ui, "Gap", &mut self.align_gap, -MAX_SIZE_MM);
+            });
+            ui.checkbox(&mut self.align_centred, "Bring the middles together");
+        }
+        let design = self.doc.design();
+        let [first, _, ..] = self.selection.ids() else {
+            return;
+        };
+        let name = design.body(*first).map_or("", Body::title);
+        dim(ui, &format!("Align with {name}, which stays:"));
+        let mut wanted = None;
+        settings_grid(ui, "design_align_parts", |ui| {
+            for (axis, label, low, high) in [
+                (Axis::X, "Left to right", "Left", "Right"),
+                (Axis::Y, "Front to back", "Front", "Back"),
+                (Axis::Z, "Height", "Bottom", "Top"),
+            ] {
+                ui.label(label);
+                ui.horizontal(|ui| {
+                    let parts = [
+                        (low, Part::Low),
+                        ("Middle", Part::Middle),
+                        (high, Part::High),
+                    ];
+                    for (name, part) in parts {
+                        if ui.button(name).clicked() {
+                            wanted = Some((axis, part));
+                        }
+                    }
+                });
+                ui.end_row();
+            }
+        });
+        if let Some((axis, part)) = wanted {
+            self.align_selected(axis, part);
+        }
+    }
+
+    /// Brings the selected bodies in line with the one selected first, as one undo step.
+    pub(super) fn align_selected(&mut self, axis: Axis, part: Part) {
+        self.settle();
+        let bounds = |id: &BodyId| Some((*id, self.scene.body(*id)?.bounds));
+        let boxes: Vec<(BodyId, Bounds)> = self.selection.ids().iter().filter_map(bounds).collect();
+        let [(_, first), others @ ..] = &boxes[..] else {
+            return;
+        };
+        self.change(|d| {
+            for (id, bounds) in others {
+                if let Some(body) = d.body_mut(*id).filter(|b| !b.locked) {
+                    body.position = body.position + place::align(bounds, first, axis, part);
+                }
+            }
+        });
+        self.settle();
     }
 
     /// The groups among the selected bodies that are not locked.
@@ -482,6 +545,32 @@ mod tests {
         tab.selection.set(None);
         let ids: Vec<BodyId> = tab.doc.design().bodies.iter().map(|b| b.id).collect();
         ids.into_iter().for_each(|id| tab.selection.toggle(id));
+    }
+
+    #[test]
+    fn test_the_selection_lines_up_with_the_first_one_in_one_step() {
+        let mut tab = with_shapes(3);
+        tab.change(|d| {
+            d.bodies[1].position = Vec3::new(50.0, 30.0, 25.0);
+            d.bodies[2].position = Vec3::new(-60.0, 7.0, 10.0);
+            d.bodies[2].locked = true;
+        });
+        tab.settle();
+        tab.scene.settle(&tab.doc);
+        select_all(&mut tab);
+        tab.align_selected(Axis::Z, Part::High);
+        let places = |tab: &DesignTab| -> Vec<Vec3> {
+            let bodies = &tab.doc.design().bodies;
+            bodies.iter().map(|b| b.position).collect()
+        };
+        let [first, moved, locked] = places(&tab)[..] else {
+            panic!("three shapes");
+        };
+        assert_eq!(first, Vec3::new(0.0, 0.0, 10.0));
+        assert!((moved - Vec3::new(50.0, 30.0, 10.0)).length() < 1e-3);
+        assert_eq!(locked, Vec3::new(-60.0, 7.0, 10.0));
+        tab.undo();
+        assert_eq!(places(&tab)[1].z, 25.0);
     }
 
     #[test]
