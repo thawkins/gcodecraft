@@ -43,7 +43,8 @@ pub(super) struct Cutting {
     at: f32,
     stretch: f32,
     offset: f32,
-    /// Why the last button did nothing.
+    simplify: f32,
+    /// Why the last button did nothing, until it is shown.
     why: Option<String>,
 }
 
@@ -55,6 +56,7 @@ impl Default for Cutting {
             at: 0.5,
             stretch: 10.0,
             offset: 1.0,
+            simplify: 0.1,
             why: None,
         }
     }
@@ -109,7 +111,7 @@ impl DesignTab {
         let Some((_, bounds)) = self.to_cut() else {
             return;
         };
-        ui.collapsing("Cut, stretch and offset", |ui| {
+        ui.collapsing("Cut, stretch, offset and simplify", |ui| {
             self.cutting.open = true;
             self.unfolded(ui, bounds.size());
         });
@@ -150,7 +152,7 @@ impl DesignTab {
                 }
             }
         });
-        let (mut stretch, mut offset) = (false, false);
+        let (mut stretch, mut offset, mut simplify) = (false, false, false);
         settings_grid(ui, "design_stretch", |ui| {
             let hint = format!("Pull the {beyond} away from the plane by this much");
             stretch = ui.button("Stretch").on_hover_text(hint).clicked();
@@ -160,10 +162,11 @@ impl DesignTab {
             offset = ui.button("Offset").on_hover_text(hint).clicked();
             super::edges::mm_value(ui, &mut now.offset, -MAX_SIZE_MM);
             ui.end_row();
+            let hint = "Use fewer triangles, nowhere further off than this";
+            simplify = ui.button("Simplify").on_hover_text(hint).clicked();
+            super::edges::mm_value(ui, &mut now.simplify, 0.0);
+            ui.end_row();
         });
-        if let Some(why) = &now.why {
-            ui.colored_label(theme::WARNING, why);
-        }
         if let Some(keep) = keep {
             self.split_selected(keep);
         }
@@ -172,6 +175,9 @@ impl DesignTab {
         }
         if offset {
             self.rework_selected(GroupOp::Offset(self.cutting.offset));
+        }
+        if simplify {
+            self.rework_selected(GroupOp::Simplify(self.cutting.simplify));
         }
     }
 
@@ -209,6 +215,25 @@ impl DesignTab {
         self.select_made(made);
     }
 
+    /// Cuts the shapes selected after the first one right through that, along the
+    /// workplane's upward direction.
+    pub(super) fn punch_selected(&mut self) {
+        let [target, punches @ ..] = self.selection.ids() else {
+            return;
+        };
+        let (target, punches) = (*target, punches.to_vec());
+        let plane = self.doc.design().workplane;
+        let along = plane.unwrap_or(BasePlane::Plate.into()).normal();
+        self.settle();
+        let made = self.try_change(|d| d.punch(target, &punches, along).map(|id| vec![id]));
+        self.select_made(made);
+    }
+
+    /// Why the last cut, stretch, offset or punch could not be made; told only once.
+    pub(super) fn take_refusal(&mut self) -> Option<String> {
+        self.cutting.why.take()
+    }
+
     fn select_made(&mut self, made: Result<Result<Vec<BodyId>, String>, DesignError>) {
         self.settle();
         let made = made.map_err(|e| e.to_string()).and_then(|made| made);
@@ -223,7 +248,7 @@ impl DesignTab {
     }
 }
 
-/// How far a body is offset or stretched, to adjust.
+/// How far a body is offset, stretched or simplified, to adjust.
 pub(super) fn amount_field(ui: &mut Ui, body: &mut Body) {
     let Some(now) = body.amount() else {
         return;
@@ -232,6 +257,7 @@ pub(super) fn amount_field(ui: &mut Ui, body: &mut Body) {
     let label = body.kind.label();
     let min = match label {
         "Stretch" => MIN_SIZE_MM,
+        "Simplify" => 0.0,
         _ => -MAX_SIZE_MM,
     };
     settings_grid(ui, "design_amount", |ui| {

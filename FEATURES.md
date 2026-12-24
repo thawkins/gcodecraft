@@ -33,7 +33,9 @@ The Design tab is GcodeCraft's own. It is being built in steps, listed in
 | Moving several shapes, arrays, pivot | **Yes (new)**: selected shapes move, turn and size together; a shape can be repeated in a line, grid or circle whose count and spacing stay adjustable; the point a shape turns about can be dragged or typed |
 | Bundles and the object list | **Yes (new)**: a bundle keeps shapes together without joining them; the Objects card shows bundles, groups and their parts, hides or locks each row, and rows can be dragged into another order |
 | Rounded, bevelled edges and hollow shapes | **Yes (new)**: with the Edges tool (E), click edges and faces of a shape, then Fillet, Chamfer or Hollow; each keeps an adjustable size and can be removed. Not for imported models |
+| Deleting faces | **Yes (new)**: pick the faces of a hole, pocket or boss with the Edges tool and press Delete to take it away |
 | Splitting, stretching, offsetting, hull | **Yes (new)**: cut a shape at a plane and keep one or both sides, pull one end out, grow or shrink it, or wrap several shapes in one. Ungroup brings the original back. Offset is not for imported models |
+| Punch, adapter, simplify | **Yes (new)**: cut one shape right through another, join two shapes one above the other by a piece from face to face (hollow between two pipes), or reduce the number of triangles within a tolerance |
 | Sketches, text | Not yet |
 
 ## Preparing models

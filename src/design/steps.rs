@@ -31,7 +31,10 @@ pub fn describe(before: &Design, after: &Design) -> String {
             let verb = match &group.kind {
                 BodyKind::Group(g) if g.op == GroupOp::Intersect => "Intersected",
                 BodyKind::Group(g) if matches!(g.op, GroupOp::Array(_)) => "Repeated",
+                BodyKind::Group(_) if is_cut(group, before) => "Punched",
                 BodyKind::Group(g) if g.op == GroupOp::Hull => "Wrapped",
+                BodyKind::Group(g) if g.op == GroupOp::Adapter => "Connected",
+                BodyKind::Group(g) if matches!(g.op, GroupOp::Simplify(_)) => "Simplified",
                 BodyKind::Group(g) if matches!(g.op, GroupOp::Offset(_)) => "Offset",
                 BodyKind::Group(g) if matches!(g.op, GroupOp::Stretch(_)) => "Stretched",
                 BodyKind::Primitive(_) | BodyKind::Mesh(_) | BodyKind::Group(_) => "Grouped",
@@ -126,6 +129,7 @@ fn verb(was: &Body, now: &Body) -> &'static str {
             Ordering::Greater => match now.features.last() {
                 Some(Feature::Fillet { .. }) => "Rounded",
                 Some(Feature::Chamfer { .. }) => "Bevelled",
+                Some(Feature::Delete { .. }) => "Deleted a face of",
                 Some(Feature::Shell { .. }) | None => "Hollowed",
             },
             Ordering::Less => "Removed a feature of",

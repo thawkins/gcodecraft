@@ -73,7 +73,7 @@ below.
 | M0 | Foundations and kernel spike | FR-1.1..1.3, FR-1.6, FR-2.1..2.5, FR-4.x | 12-17 days | 0.1.0 | Done 2026-12-24 |
 | M1 | Core modelling and handoff | FR-1.4..1.5, FR-2.6..2.7, FR-3.1..3.3, FR-5.1..5.5, FR-6.1..6.3, FR-6.5..6.6, FR-6.8, FR-11.1..11.2, FR-12.1..12.8, FR-13.1..13.8, FR-14.1..14.3 | 20-27 days | 0.2.0 | Done 2026-12-24 |
 | M2 | Layout and precision | FR-5.6..5.8, FR-5.10, FR-6.4, FR-6.7 | 15-21 days | 0.3.0 | Done 2026-12-24 |
-| M3 | Edge treatments and body ops | FR-7.1..7.9 | 18-25 days | 0.4.0 | Planned |
+| M3 | Edge treatments and body ops | FR-7.1..7.9 | 18-25 days | 0.4.0 | Done 2026-12-24 |
 | M4 | Sketches and body creation | FR-2.3 (sketch), FR-8.1..8.7 | 17-23 days | 0.5.0 | Planned |
 | M5 | Fitting parts and print checks | FR-3.4, FR-9.1..9.6, FR-10.1..10.4 | 22-29 days | 0.6.0 | Planned |
 | M6 | Print preparation and export | FR-2.6, FR-7.10, FR-10.5..10.6, FR-11.2..11.7 | 14-19 days | 0.7.0 | Planned |
@@ -146,8 +146,8 @@ the B-rep kernel decision (spec section 7.2).
 | M3.4 | **Chamfer feature.** Done 2026-12-24 with M3.2. Distance, convex or concave, editable and removable, same feature plumbing as fillet. | Tests: 45 degree chamfer volume; edit and remove. | 1.5 |
 | M3.5 | **Shell/hollow.** Done 2026-12-24 with M3.2. A flat face that runs on into a rounded edge can't be left open; the message says to hollow first. Wall thickness and one or more open faces; inner offset computed by the kernel. | Tests: hollow box volume matches wall thickness; open-face variant opens the picked face; watertight. | 3 |
 | M3.6 | **Split, offset and stretch.** Done 2026-12-24 in `src/design/cut.rs` and `design_ui/cutting.rs`: each makes a group that holds the original, so it can be adjusted or taken apart. Offset is not for imported meshes. Split at a chosen plane keeping either or both sides (each closed, resting on plate); offset grow/shrink; stretch region beyond a plane. | Tests: split cube gives two closed half volumes; offset changes bounds by the amount; stretch moves one end. | 3 |
-| M3.7 | **Delete face, punch/cut-out, hull, adapter.** Hull done 2026-12-24 with M3.6. Delete a picked face; punch through with a sketch or body; convex hull of a selection; adapter between two profiles; simplify mesh within a tolerance keeping sharp edges and hole rims. | Tests: hull volume/bounds; punch hole present; simplify reduces triangles while bounds hold; delete face reports kernel outcome. | 3 |
-| M3.8 | **Docs and screenshots.** Document edge treatments in `FEATURES.md` and spec status; screenshots of fillet, shell and edge selection. | Acceptance A3 recorded; tests and clippy clean. | 1 |
+| M3.7 | **Delete face, punch/cut-out, hull, adapter.** Done 2026-12-24 (hull with M3.6): `src/design/adapter.rs`, `cut.rs`, `exact.rs`. Deleting works where the picked faces leave whole openings in flat faces, as a hole, pocket or boss does. A punch is another shape; sketches come with M4. Delete a picked face; punch through with a sketch or body; convex hull of a selection; adapter between two profiles; simplify mesh within a tolerance keeping sharp edges and hole rims. | Tests: hull volume/bounds; punch hole present; simplify reduces triangles while bounds hold; delete face reports kernel outcome. | 3 |
+| M3.8 | **Docs and screenshots.** Done 2026-12-24; A3 is `test_a_box_is_rounded_and_hollowed_and_put_back`. Document edge treatments in `FEATURES.md` and spec status; screenshots of fillet, shell and edge selection. | Acceptance A3 recorded; tests and clippy clean. | 1 |
 
 ## M4: Sketches and body creation (0.5.0)
 

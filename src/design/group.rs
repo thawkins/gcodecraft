@@ -4,6 +4,7 @@
 //! finished shape. A group inside another is finished already when the outer one is made,
 //! so nested groups always work out from the inside.
 
+use super::adapter;
 use super::array::Pattern;
 use super::body::{Body, BodyKind};
 use super::cut::Stretch;
@@ -123,6 +124,10 @@ pub enum GroupOp {
     Array(Pattern),
     /// Wrapped in the smallest shape without hollows. Holes are cut out of that.
     Hull,
+    /// Two shapes, one above the other, with a piece that leads from one to the other.
+    Adapter,
+    /// Together, with fewer triangles, nowhere further off than this many mm.
+    Simplify(f32),
     /// Together, and grown by this much on every side, or shrunk when it is negative.
     Offset(f32),
     /// Together, with one end pulled out.
@@ -190,7 +195,12 @@ impl Group {
         let op = match self.op {
             GroupOp::Array(pattern) => GroupOp::Array(pattern.mirrored(axis)),
             GroupOp::Stretch(stretch) => GroupOp::Stretch(stretch.mirrored(axis)),
-            GroupOp::Join | GroupOp::Intersect | GroupOp::Hull | GroupOp::Offset(_) => self.op,
+            GroupOp::Join
+            | GroupOp::Intersect
+            | GroupOp::Hull
+            | GroupOp::Adapter
+            | GroupOp::Simplify(_)
+            | GroupOp::Offset(_) => self.op,
         };
         Self {
             op,
@@ -296,9 +306,15 @@ pub fn combine(op: GroupOp, bodies: &[Body]) -> Result<Combined, String> {
             let from = bodies.first().ok_or("Nothing is selected.")?.position;
             stretch.of(&together(op, bodies)?, from)
         }
-        GroupOp::Join | GroupOp::Array(_) | GroupOp::Intersect | GroupOp::Hull => {
-            together(op, bodies)?
+        GroupOp::Simplify(within) => {
+            let solid = RustManifold::from_mesh(&together(op, bodies)?)?;
+            solid.simplified(within.into()).to_mesh()
         }
+        GroupOp::Join
+        | GroupOp::Array(_)
+        | GroupOp::Intersect
+        | GroupOp::Hull
+        | GroupOp::Adapter => together(op, bodies)?,
     };
     check_triangles(mesh.triangles.len()).map_err(|e| e.to_string())?;
     if !is_watertight(&mesh) {
@@ -321,20 +337,31 @@ fn together(op: GroupOp, bodies: &[Body]) -> Result<Mesh, String> {
     let (holes, solids): (Vec<&Body>, Vec<&Body>) =
         bodies.iter().partition(|b| b.hole && !only_holes);
     let solid = |b: &&Body| b.solid();
-    let mut solids = solids.iter().map(solid);
+    let parts = solids;
+    let mut solids = parts.iter().map(solid);
     let mut made = solids.next().ok_or("Nothing is selected.")??;
     for next in solids {
         made = match op {
             GroupOp::Join
             | GroupOp::Array(_)
             | GroupOp::Hull
+            | GroupOp::Adapter
+            | GroupOp::Simplify(_)
             | GroupOp::Offset(_)
             | GroupOp::Stretch(_) => made.union(&next?),
             GroupOp::Intersect => made.intersection(&next?),
         };
     }
     if op == GroupOp::Hull {
-        made = made.hull();
+        let points: Vec<Vec3> = made.to_mesh().triangles.into_iter().flatten().collect();
+        made = RustManifold::hull_of(&points);
+    }
+    if op == GroupOp::Adapter {
+        let [a, b] = parts[..] else {
+            return Err("An adapter joins two shapes.".into());
+        };
+        let piece: RustManifold = adapter::between(&a.finished_mesh()?, &b.finished_mesh()?)?;
+        made = made.union(&piece);
     }
     for hole in holes.iter().map(solid) {
         made = made.difference(&hole?);
@@ -346,6 +373,8 @@ fn together(op: GroupOp, bodies: &[Body]) -> Result<Mesh, String> {
             GroupOp::Join
             | GroupOp::Array(_)
             | GroupOp::Hull
+            | GroupOp::Adapter
+            | GroupOp::Simplify(_)
             | GroupOp::Offset(_)
             | GroupOp::Stretch(_) => "The holes would cut everything away.".into(),
         });
@@ -503,6 +532,8 @@ impl Body {
                 GroupOp::Join
                 | GroupOp::Intersect
                 | GroupOp::Hull
+                | GroupOp::Adapter
+                | GroupOp::Simplify(_)
                 | GroupOp::Offset(_)
                 | GroupOp::Stretch(_) => None,
             },
@@ -521,19 +552,25 @@ impl Body {
         self.set_op(GroupOp::Array(pattern.clamped()))
     }
 
-    /// How far a body is offset or stretched, as seen; `None` when it is neither.
+    /// How far a body is offset, stretched or simplified, as seen; `None` when it is none
+    /// of these.
     pub fn amount(&self) -> Option<f32> {
         match &self.kind {
             BodyKind::Group(group) => match group.op {
                 GroupOp::Offset(by) => Some(by * group.scale.x),
                 GroupOp::Stretch(s) => Some(s.by * scaled(s.along, group.scale).length()),
-                GroupOp::Join | GroupOp::Intersect | GroupOp::Array(_) | GroupOp::Hull => None,
+                GroupOp::Simplify(within) => Some(within * group.scale.x),
+                GroupOp::Join
+                | GroupOp::Intersect
+                | GroupOp::Array(_)
+                | GroupOp::Hull
+                | GroupOp::Adapter => None,
             },
             BodyKind::Primitive(_) | BodyKind::Mesh(_) => None,
         }
     }
 
-    /// Offsets or stretches it by another amount; its underside stays where it is. Gives
+    /// Offsets, stretches or simplifies it by another amount; its underside stays where it is. Gives
     /// the reason when it can't be.
     pub fn set_amount(&mut self, amount: f32) -> Result<(), String> {
         let (BodyKind::Group(group), Some(now)) = (&self.kind, self.amount()) else {
@@ -546,7 +583,12 @@ impl Body {
                 let by = s.by * amount / now;
                 GroupOp::Stretch(Stretch { by, ..s }.clamped())
             }
-            op @ (GroupOp::Join | GroupOp::Intersect | GroupOp::Array(_) | GroupOp::Hull) => op,
+            GroupOp::Simplify(_) => GroupOp::Simplify(amount / group.scale.x),
+            op @ (GroupOp::Join
+            | GroupOp::Intersect
+            | GroupOp::Array(_)
+            | GroupOp::Hull
+            | GroupOp::Adapter) => op,
         })?;
         self.position.z += low - self.bounds().min.z;
         Ok(())
@@ -625,6 +667,8 @@ impl Body {
                 GroupOp::Join
                 | GroupOp::Intersect
                 | GroupOp::Hull
+                | GroupOp::Adapter
+                | GroupOp::Simplify(_)
                 | GroupOp::Offset(_)
                 | GroupOp::Stretch(_) => 1,
             },

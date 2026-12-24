@@ -18,6 +18,8 @@ pub enum Feature {
     Chamfer { distance: f32, edges: Vec<Vec3> },
     /// Leaves only a wall this thick, and takes these faces away.
     Shell { wall: f32, open: Vec<Vec3> },
+    /// Takes these faces away and closes what they leave, as when a hole is filled.
+    Delete { faces: Vec<Vec3> },
 }
 
 impl Feature {
@@ -27,31 +29,36 @@ impl Feature {
             Self::Fillet { .. } => "Fillet",
             Self::Chamfer { .. } => "Chamfer",
             Self::Shell { .. } => "Hollow",
+            Self::Delete { .. } => "Delete",
         }
     }
 
-    /// Its measurement and the points that name its edges or faces.
-    pub fn parts(&self) -> (f32, &Vec<Vec3>) {
+    /// Its measurement, if it has one, and the points that name its edges or faces.
+    pub fn parts(&self) -> (Option<f32>, &Vec<Vec3>) {
         match self {
-            Self::Fillet { radius, edges } => (*radius, edges),
-            Self::Chamfer { distance, edges } => (*distance, edges),
-            Self::Shell { wall, open } => (*wall, open),
+            Self::Fillet { radius, edges } => (Some(*radius), edges),
+            Self::Chamfer { distance, edges } => (Some(*distance), edges),
+            Self::Shell { wall, open } => (Some(*wall), open),
+            Self::Delete { faces } => (None, faces),
         }
     }
 
     /// The same as `parts`, to change.
-    pub fn parts_mut(&mut self) -> (&mut f32, &mut Vec<Vec3>) {
+    pub fn parts_mut(&mut self) -> (Option<&mut f32>, &mut Vec<Vec3>) {
         match self {
-            Self::Fillet { radius, edges } => (radius, edges),
-            Self::Chamfer { distance, edges } => (distance, edges),
-            Self::Shell { wall, open } => (wall, open),
+            Self::Fillet { radius, edges } => (Some(radius), edges),
+            Self::Chamfer { distance, edges } => (Some(distance), edges),
+            Self::Shell { wall, open } => (Some(wall), open),
+            Self::Delete { faces } => (None, faces),
         }
     }
 
     /// Brings its numbers into their allowed ranges.
     pub fn clamp(&mut self) {
         let (size, picks) = self.parts_mut();
-        *size = within(*size, MIN_SIZE_MM, MAX_SIZE_MM, MIN_SIZE_MM);
+        if let Some(size) = size {
+            *size = within(*size, MIN_SIZE_MM, MAX_SIZE_MM, MIN_SIZE_MM);
+        }
         picks.retain(|p| p.x.is_finite() && p.y.is_finite() && p.z.is_finite());
         picks.truncate(MAX_PICKS);
     }
@@ -66,6 +73,8 @@ impl Feature {
 
     /// Makes it fit its body stretched evenly by this factor.
     pub(super) fn scale(&mut self, by: f32) {
-        *self.parts_mut().0 *= by;
+        if let Some(size) = self.parts_mut().0 {
+            *size *= by;
+        }
     }
 }
