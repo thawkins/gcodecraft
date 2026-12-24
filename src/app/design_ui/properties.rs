@@ -170,6 +170,42 @@ impl DesignTab {
         self.selection_buttons(ui);
     }
 
+    /// The Workplane card: the planes to put it on, and how far it is lifted off.
+    pub(super) fn workplane_fields(&mut self, ui: &mut Ui) {
+        let now = self.doc.design().workplane;
+        let mut new = now;
+        ui.horizontal(|ui| {
+            for plane in BasePlane::ALL {
+                let on = Workplane::from(plane);
+                let same = now.map_or(plane == BasePlane::Plate, |p| {
+                    (p.base, p.rotation) == (on.base, on.rotation)
+                });
+                if ui.selectable_label(same, plane.label()).clicked() {
+                    new = (plane != BasePlane::Plate).then_some(on);
+                }
+            }
+            if ui
+                .button("On a face...")
+                .on_hover_text("Then click the face of a shape (W)")
+                .clicked()
+            {
+                self.tool = Tool::Workplane;
+            }
+        });
+        settings_grid(ui, "design_workplane", |ui| {
+            let mut offset = new.map_or(0.0, |p| p.offset);
+            if mm_field(ui, "Offset", &mut offset, -MAX_SIZE_MM) {
+                let plane = new.unwrap_or(BasePlane::Plate.into());
+                new = Some(Workplane { offset, ..plane });
+            }
+        });
+        // On the plate and not lifted, it is the plate.
+        let new = new.filter(|p| *p != BasePlane::Plate.into());
+        if new != now {
+            self.change(|d| d.workplane = new);
+        }
+    }
+
     /// Whether every selected body passes `test`.
     fn all_selected(&self, test: impl Fn(&Body) -> bool) -> bool {
         let design = self.doc.design();

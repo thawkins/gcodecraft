@@ -57,6 +57,7 @@ fn changes(before: &Design, after: &Design) -> String {
         verbs.push(verb(was, now));
     }
     match verbs.split_first() {
+        None if before.workplane != after.workplane => "Moved the workplane".into(),
         None => "Changed the design".into(),
         Some((first, rest)) if rest.iter().all(|v| v == first) => {
             format!("{first} {}", all(&changed))

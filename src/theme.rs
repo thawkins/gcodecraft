@@ -23,6 +23,8 @@ pub const OBJECT_OUTSIDE: Color32 = Color32::from_rgb(232, 120, 80);
 /// A hole in the Design view: see-through grey, with a dashed edge.
 pub const DESIGN_HOLE: Color32 = Color32::from_rgba_premultiplied(95, 98, 104, 120);
 pub const DESIGN_HOLE_EDGE: Color32 = Color32::from_rgb(190, 196, 206);
+/// The Design view's workplane, and the face it would be put on.
+pub const DESIGN_WORKPLANE: Color32 = Color32::from_rgb(240, 170, 70);
 /// The Design view's lines through what a dragged shape snapped to.
 pub const DESIGN_GUIDE: Color32 = Color32::from_rgb(255, 120, 210);
 /// The colours offered for a design's bodies.
