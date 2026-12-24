@@ -47,6 +47,7 @@ jobs:
           archive="gcodecraft-${VERSION}-linux-x86_64"
           mkdir "$archive"
           cp target/x86_64-unknown-linux-gnu/release/gcodecraft "$archive/"
+          cp -R docs/licenses "$archive/"
           tar -czf "$archive.tar.gz" "$archive"
       - name: Install packaging tools
         run: |
@@ -92,6 +93,7 @@ jobs:
           archive="gcodecraft-${VERSION}-macos-arm64"
           mkdir "$archive"
           cp target/aarch64-apple-darwin/release/gcodecraft "$archive/"
+          cp -R docs/licenses "$archive/"
           tar -czf "$archive.tar.gz" "$archive"
       - uses: actions/upload-artifact@v7
         with:
@@ -119,6 +121,7 @@ jobs:
           $archive = "gcodecraft-$env:VERSION-windows-x86_64"
           New-Item -ItemType Directory -Force -Path $archive | Out-Null
           Copy-Item "target\x86_64-pc-windows-msvc\release\gcodecraft.exe" "$archive\"
+          Copy-Item docs\licenses "$archive\" -Recurse
           Compress-Archive -Path $archive -DestinationPath "$archive.zip"
       - name: Install WiX packaging tool
         run: cargo install cargo-wix --locked

@@ -160,6 +160,7 @@ pub struct GcodeCraftApp {
     objects: Vec<PlacedObject>,
     plate: Vec<Vec<Triangle>>,
     object_draw_cache: view3d::ObjectDrawCache,
+    design: design_ui::DesignTab,
     /// Every plate of the project (`plates_ui`); the one being worked on is
     /// `active_plate`, whose entry here is empty (its objects are in `objects`).
     plates: Vec<plates_ui::StoredPlate>,
@@ -317,6 +318,7 @@ impl GcodeCraftApp {
             active_plate: 0,
             plate: Vec::new(),
             object_draw_cache: Default::default(),
+            design: Default::default(),
             selected: None,
             mode: Mode::Prepare,
             drag: Drag::None,

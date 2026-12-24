@@ -55,6 +55,16 @@
                                 KeyPath='yes'/>
                         </Component>
                     </Directory>
+                    <Directory Id='Licenses' Name='licenses'>
+                        <Component Id='licenses0' Guid='*'>
+                            <File
+                                Id='manifoldLicense'
+                                Name='manifold-rust.txt'
+                                DiskId='1'
+                                Source='docs\licenses\manifold-rust.txt'
+                                KeyPath='yes'/>
+                        </Component>
+                    </Directory>
                 </Directory>
             </Directory>
         </Directory>
@@ -69,6 +79,7 @@
             Display='expand'
             Absent='disallow'>
             <ComponentRef Id='binary0'/>
+            <ComponentRef Id='licenses0'/>
             <Feature
                 Id='Environment'
                 Title='PATH Environment Variable'

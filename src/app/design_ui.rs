@@ -1,9 +1,12 @@
-//! The Design screen's layout: an empty plate in the 3D view, with cards for the
-//! design's objects, properties and shapes on the right.
+//! The Design screen's layout: the design's bodies on a plate in the 3D view, with cards
+//! for its objects, properties and shapes on the right.
 //!
 //! Nothing can be built here yet; docs/DESIGN_TAB_PLAN.md lists the steps that follow.
 
 use super::*;
+use crate::design::scene::Scene;
+use crate::design::view::{self, DesignView, ViewCache};
+use crate::design::{BodyId, DesignDoc, Selection};
 
 /// The right-hand cards, top to bottom, with what each says while it is empty.
 const CARDS: [(&str, &str); 3] = [
@@ -11,6 +14,27 @@ const CARDS: [(&str, &str); 3] = [
     ("Properties", "Nothing is selected."),
     ("Shapes", "There are no shapes to add yet."),
 ];
+
+/// What the Design screen works with.
+#[derive(Default)]
+pub(super) struct DesignTab {
+    doc: DesignDoc,
+    scene: Scene,
+    selection: Selection,
+    view_cache: ViewCache,
+}
+
+impl DesignTab {
+    /// Selects the clicked body alone (or nothing); with `extend`, adds it to the
+    /// selection or takes it out, and a click on nothing changes nothing.
+    fn click(&mut self, body: Option<BodyId>, extend: bool) {
+        match body {
+            Some(id) if extend => self.selection.toggle(id),
+            None if extend => {}
+            _ => self.selection.set(body),
+        }
+    }
+}
 
 impl GcodeCraftApp {
     /// The panel to the right of the Design view.
@@ -24,8 +48,9 @@ impl GcodeCraftApp {
         });
     }
 
-    /// The Design 3D view: the plate alone. It shares the camera with Prepare and turns,
-    /// pans and zooms the same way, but never shows or touches Prepare's models.
+    /// The Design 3D view: the plate and the design's bodies. It shares the camera with
+    /// Prepare and turns, pans and zooms the same way, but never shows or touches
+    /// Prepare's models.
     pub(super) fn design_viewport(&mut self, ui: &mut Ui) {
         let (rect, response) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
         let painter = ui.painter_at(rect);
@@ -38,6 +63,28 @@ impl GcodeCraftApp {
             self.printer.bed_y,
             self.printer.max_z,
         );
+        let tab = &mut self.design;
+        tab.scene.update(&tab.doc);
+        if tab.scene.progress().is_some() {
+            ui.ctx().request_repaint();
+        }
+        let hovered = response
+            .hover_pos()
+            .filter(|_| !response.dragged())
+            .and_then(|at| view::pick(&self.camera, rect, &tab.doc, &tab.scene, at));
+        if response.clicked() {
+            tab.click(
+                hovered,
+                ui.input(|i| i.modifiers.command || i.modifiers.shift),
+            );
+        }
+        let shown = DesignView {
+            doc: &tab.doc,
+            scene: &tab.scene,
+            selection: &tab.selection,
+            hovered,
+        };
+        view::draw(&painter, &self.camera, rect, &shown, &mut tab.view_cache);
         if response.dragged_by(egui::PointerButton::Primary) {
             self.camera.orbit(response.drag_delta());
         } else if response.dragged() {

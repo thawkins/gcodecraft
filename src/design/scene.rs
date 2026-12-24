@@ -7,6 +7,7 @@
 
 use super::body::{Body, BodyKind};
 use super::kernel::{is_watertight, Kernel, RustManifold};
+use super::outline::Edges;
 use super::{check_triangles, BodyId, DesignDoc};
 use crate::geometry::{Bounds, Vec3};
 use crate::model::Mesh;
@@ -20,6 +21,8 @@ use std::sync::Arc;
 pub struct Evaluated {
     pub mesh: Mesh,
     pub bounds: Bounds,
+    /// For drawing its outline.
+    pub edges: Edges,
     /// Cubic millimetres.
     pub volume: f64,
 }
@@ -60,6 +63,7 @@ fn evaluate(id: BodyId, recipe: &Recipe) -> Answer {
     }
     Ok(Evaluated {
         bounds: Bounds::of(mesh.triangles.iter().flatten().copied()),
+        edges: Edges::of(&mesh),
         volume: solid.volume(),
         mesh,
     })
@@ -215,6 +219,21 @@ impl Scene {
         self.entries.get(&id)?.error.as_deref()
     }
 
+    /// Updates as the app does each frame, until nothing is running.
+    #[cfg(test)]
+    pub fn settle(&mut self, doc: &DesignDoc) {
+        use std::time::{Duration, Instant};
+        let start = Instant::now();
+        loop {
+            self.update(doc);
+            if self.progress().is_none() {
+                return;
+            }
+            assert!(start.elapsed() < Duration::from_secs(20), "still working");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
     /// How much of the running job is done, from 0 to 1; `None` when nothing is running.
     pub fn progress(&self) -> Option<f32> {
         self.job
@@ -233,19 +252,9 @@ mod tests {
     use super::super::primitive::Primitive;
     use super::*;
     use std::f64::consts::PI;
-    use std::time::{Duration, Instant};
 
-    /// Updates as the app does each frame, until nothing is running.
     fn settle(scene: &mut Scene, doc: &DesignDoc) {
-        let start = Instant::now();
-        loop {
-            scene.update(doc);
-            if scene.progress().is_none() {
-                return;
-            }
-            assert!(start.elapsed() < Duration::from_secs(20), "still working");
-            std::thread::sleep(Duration::from_millis(2));
-        }
+        scene.settle(doc);
     }
 
     fn cube(side: f32) -> Primitive {
