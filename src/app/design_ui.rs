@@ -756,7 +756,9 @@ impl GcodeCraftApp {
             rect.center().y - TOOL_STRIP_ABOVE_CENTRE,
         );
         let hint = |t| match t {
-            Tool::Move => "Drag an arrow, or the shape itself, to move it. It snaps to the grid and to other shapes (Alt: no snapping)",
+            Tool::Move => {
+                "Drag an arrow, or the shape itself, to move it; Alt leaves out the snapping"
+            }
             Tool::Scale => {
                 "Drag a corner to size the shape evenly, or a side for one direction (Ctrl swaps)"
             }
