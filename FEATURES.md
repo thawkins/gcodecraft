@@ -37,6 +37,7 @@ The Design tab is GcodeCraft's own. How it was built is in
 | Reference points and guide lines | **Yes (new)**: right-click a shape to mark a corner, an edge's or face's middle, or any place, or to add a line beside an edge; drag them or type their numbers; shapes snap to them |
 | Measure | **Yes (new)**: the Measure tool (T) shows the distance, the width, depth and height, or the angle between points; it picks corners and edges |
 | Moving several shapes, arrays, pivot | **Yes (new)**: selected shapes move, turn and size together, and the Properties card changes the place, turn, colour and common measurements of all of them; a shape can be repeated in a line, grid or circle whose count and spacing stay adjustable; the point a shape turns about can be dragged or typed |
+| Cut, copy, paste and quick turns | **Yes (new)**: Ctrl+X, C and V, also between plates and projects; right-click to paste at a place or to turn by 45, 90 or 180 degrees |
 | Bundles and the object list | **Yes (new)**: a bundle keeps shapes together without joining them; the Objects card shows bundles, groups and their parts, hides or locks each row, and rows can be dragged into another order |
 | Rounded, bevelled edges and hollow shapes | **Yes (new)**: with the Edges tool (E), click edges and faces of a shape, then Fillet, Chamfer or Hollow; each keeps an adjustable size and can be removed. Not for imported models |
 | Deleting faces | **Yes (new)**: pick the faces of a hole, pocket or boss with the Edges tool and press Delete to take it away |

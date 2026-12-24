@@ -10,6 +10,7 @@ mod presets_ui;
 mod project_ui;
 mod settings_ui;
 
+use crate::design::clipboard::Clipboard;
 use crate::design::group::GroupOp;
 use crate::design::io::import;
 use crate::design::library::Library;
@@ -303,6 +304,8 @@ pub struct GcodeCraftApp {
     presets: crate::presets::UserPresets,
     /// How this person likes the Design page.
     design_settings: DesignSettings,
+    /// The shapes that were cut or copied on the Design page.
+    design_clipboard: Clipboard,
     /// Shapes this person saved to use again.
     own_shapes: Library,
     /// A preset being named before it is saved: which kind, and the name so far.
@@ -456,6 +459,7 @@ impl GcodeCraftApp {
             file_dialog: None,
             presets: Default::default(),
             design_settings: Default::default(),
+            design_clipboard: Default::default(),
             own_shapes: Default::default(),
             naming: None,
             tool: gizmo::Tool::Move,

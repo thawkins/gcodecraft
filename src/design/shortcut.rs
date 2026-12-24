@@ -43,6 +43,13 @@ impl Shortcut {
         }
     }
 
+    pub const fn alt(key: Key) -> Self {
+        Self {
+            alt: true,
+            ..Self::key(key)
+        }
+    }
+
     pub const fn ctrl_shift(key: Key) -> Self {
         Self {
             shift: true,
@@ -64,6 +71,10 @@ impl Shortcut {
                 alt: held.alt,
                 key: *key,
             }),
+            // These don't come as keys.
+            Event::Cut => Some(Self::ctrl(Key::X)),
+            Event::Copy => Some(Self::ctrl(Key::C)),
+            Event::Paste(_) => Some(Self::ctrl(Key::V)),
             _ => None,
         })
     }
@@ -159,6 +170,19 @@ mod tests {
         assert_eq!(Shortcut::pressed(&input), None);
         input.events.push(press(Key::B, Modifiers::COMMAND));
         assert_eq!(Shortcut::pressed(&input), Some(Shortcut::ctrl(Key::B)));
+    }
+
+    #[test]
+    fn test_the_keys_of_the_clipboard_are_read() {
+        for (event, key) in [
+            (Event::Cut, Key::X),
+            (Event::Copy, Key::C),
+            (Event::Paste("text".into()), Key::V),
+        ] {
+            let mut input = InputState::default();
+            input.events = vec![event];
+            assert_eq!(Shortcut::pressed(&input), Some(Shortcut::ctrl(key)));
+        }
     }
 
     #[test]

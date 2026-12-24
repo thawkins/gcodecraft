@@ -9,6 +9,7 @@ pub mod array;
 pub mod body;
 pub mod bundle;
 pub mod check;
+pub mod clipboard;
 pub mod cut;
 pub mod draw;
 pub mod drawing;

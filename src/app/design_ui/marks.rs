@@ -1,6 +1,7 @@
 //! Reference points and guide lines in the window: the right-click menu that adds them,
 //! dragging them in the view, and the Guides card.
 
+use super::commands::Command;
 use super::properties::mm_field;
 use super::*;
 use crate::design::marks::{nearest_corner, nearest_edge, Mark, MarkKind};
@@ -21,8 +22,45 @@ pub(super) struct MarkDrag {
 
 /// What was right-clicked: a place on a face, or on the plate.
 pub(super) struct Clicked {
-    at: Vec3,
+    pub(super) at: Vec3,
     face: Option<(Hit, Face)>,
+}
+
+/// A line of the right-click menu that runs a command.
+pub(super) struct Entry {
+    command: Command,
+    keys: String,
+    why_not: Option<&'static str>,
+}
+
+impl Entry {
+    /// Draws it, and gives its command when it is clicked.
+    fn show(&self, ui: &mut Ui, name: &str) -> Option<Command> {
+        let button = egui::Button::new(name).right_text(self.keys.as_str());
+        let mut button = ui.add_enabled(self.why_not.is_none(), button);
+        if let Some(why) = self.why_not {
+            button = button.on_disabled_hover_text(why);
+        }
+        button.clicked().then(|| {
+            ui.close();
+            self.command.clone()
+        })
+    }
+}
+
+impl GcodeCraftApp {
+    /// What the right-click menu can do with shapes: the clipboard, then the turns.
+    pub(super) fn menu_entries(&self) -> Vec<Entry> {
+        let commands = [Command::Cut, Command::Copy, Command::Paste].into_iter();
+        let entry = |command: Command| Entry {
+            keys: self
+                .keys_of(&command)
+                .map_or(String::new(), |k| k.to_string()),
+            why_not: self.why_not(&command),
+            command,
+        };
+        commands.chain(Command::TURNS).map(entry).collect()
+    }
 }
 
 impl DesignTab {
@@ -63,18 +101,40 @@ impl DesignTab {
             Some((hit, _)) => Some(hit.point),
             None => cam.plate_point(at, rect),
         };
+        // The menu is about the shape it opens on, with what is selected with it.
+        let on = face.as_ref().map(|(hit, _)| hit.body);
+        if let Some(id) = on.filter(|id| self.picks_shapes() && !self.selection.contains(*id)) {
+            let ids = self.doc.design().together_with(id);
+            self.click(&ids, false);
+        }
         self.clicked = place.map(|at| Clicked { at, face });
     }
 
-    /// The right-click menu.
-    pub(super) fn mark_menu(&mut self, ui: &mut Ui) {
+    /// The right-click menu. Gives the command that was chosen, if one was.
+    pub(super) fn mark_menu(&mut self, ui: &mut Ui, entries: &[Entry]) -> Option<Command> {
         let Some(Clicked { at, face }) = &self.clicked else {
-            return ui.close();
+            ui.close();
+            return None;
         };
+        let mut wanted = None;
+        let is_turn = |e: &&Entry| matches!(e.command, Command::Turn(_));
+        let (turns, others): (Vec<&Entry>, Vec<&Entry>) = entries.iter().partition(is_turn);
+        for entry in others {
+            wanted = entry.show(ui, &entry.command.name()).or(wanted);
+        }
+        ui.menu_button("Turn", |ui| {
+            for entry in turns {
+                let name = entry.command.name();
+                let name = name.trim_start_matches("Turn ");
+                wanted = entry.show(ui, name).or(wanted.take());
+            }
+        });
+        ui.separator();
         let mut choices = vec![("Mark this place", Some(MarkKind::Point(*at)))];
         if let Some((hit, face)) = face {
             let Some(shape) = self.scene.body(hit.body) else {
-                return ui.close();
+                ui.close();
+                return wanted;
             };
             let edges = shape.edges.straight();
             let point = |p: Option<Vec3>| p.map(MarkKind::Point);
@@ -131,6 +191,7 @@ impl DesignTab {
         if let Some(kind) = chosen {
             self.add_mark(kind);
         }
+        wanted
     }
 
     /// Takes hold of the mark at `at`, if there is one.
@@ -271,6 +332,7 @@ impl DesignTab {
 
 #[cfg(test)]
 mod tests {
+    use super::super::several::tests::{three_boxes, Whole};
     use super::*;
 
     fn view() -> (Camera, egui::Rect) {
@@ -316,5 +378,91 @@ mod tests {
         tab.note_clicked(&cam, rect, at(Vec3::new(60.0, 10.0, 0.0)));
         let clicked = tab.clicked.as_ref().expect("the plate");
         assert!(clicked.face.is_none() && clicked.at.z.abs() < 1e-3);
+    }
+
+    /// Right-clicks a place in the view.
+    fn right_click(whole: &mut Whole, at: egui::Pos2) {
+        for pressed in [true, false] {
+            whole.frame(vec![
+                egui::Event::PointerMoved(at),
+                egui::Event::PointerButton {
+                    pos: at,
+                    button: egui::PointerButton::Secondary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ]);
+        }
+        (0..3).for_each(|_| whole.frame(Vec::new()));
+    }
+
+    fn choose(whole: &mut Whole, name: &str) {
+        let at = whole.row(name);
+        for pressed in [true, false] {
+            whole.frame(vec![
+                egui::Event::PointerMoved(at),
+                egui::Event::PointerButton {
+                    pos: at,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ]);
+        }
+        (0..3).for_each(|_| whole.frame(Vec::new()));
+    }
+
+    #[test]
+    fn test_the_menu_takes_the_shape_it_was_opened_on_and_pastes_there() {
+        // The first two of three boxes are selected.
+        let mut whole = Whole::new(three_boxes());
+        let third = whole.in_view(2);
+        right_click(&mut whole, third);
+        assert_eq!(whole.app.design.selection.ids().len(), 1);
+        choose(&mut whole, "Cut");
+        assert_eq!(whole.xs(), [-60.0, -30.0]);
+        let rect = whole.app.design.view_rect;
+        let place = Vec3::new(20.0, -60.0, 0.0);
+        let at = whole.app.camera.project(place, rect).expect("in view").0;
+        right_click(&mut whole, at);
+        choose(&mut whole, "Paste");
+        let design = whole.app.design.doc.design();
+        let pasted = design.bodies.last().expect("the copy").position;
+        assert!((pasted.x - 20.0).abs() < 0.1 && (pasted.y + 60.0).abs() < 0.1);
+        assert_eq!(design.bodies.len(), 3);
+    }
+
+    #[test]
+    fn test_the_menu_keeps_a_selection_it_was_opened_on() {
+        let mut whole = Whole::new(three_boxes());
+        let first = whole.in_view(0);
+        right_click(&mut whole, first);
+        assert_eq!(whole.app.design.selection.ids().len(), 2);
+        choose(&mut whole, "Turn");
+        choose(&mut whole, "90\u{b0} left");
+        let turned = |b: &crate::design::body::Body| b.rotation.z == 90.0;
+        let bodies = &whole.app.design.doc.design().bodies;
+        assert!(turned(&bodies[0]) && turned(&bodies[1]) && !turned(&bodies[2]));
+    }
+
+    #[test]
+    fn test_copy_keys_do_nothing_while_typing() {
+        let mut whole = Whole::new(three_boxes());
+        whole.write("Position X", "7");
+        let before = whole.app.design.doc.revision();
+        for event in [
+            egui::Event::Copy,
+            egui::Event::Cut,
+            egui::Event::Paste("8".into()),
+        ] {
+            whole.frame(vec![event]);
+        }
+        assert_eq!(whole.app.design.doc.revision(), before);
+        assert!(whole.app.design_clipboard.is_empty());
+        // And they do once nothing is typed in.
+        whole.ctx.memory_mut(|m| m.stop_text_input());
+        whole.frame(vec![egui::Event::Copy]);
+        whole.frame(vec![egui::Event::Paste("8".into())]);
+        assert_eq!(whole.app.design.doc.design().bodies.len(), 5);
     }
 }

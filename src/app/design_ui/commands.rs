@@ -7,7 +7,10 @@ use super::*;
 use crate::design::cut::Keep;
 use crate::design::drawing::Pen;
 use crate::design::parts::{Sort, SORTS};
+use crate::design::place::Part;
 use crate::design::shortcut::Shortcut;
+use crate::design::sketch::Vec2;
+use crate::design::snap::Axis;
 use crate::design::units::Units;
 use eframe::egui::Key;
 
@@ -31,6 +34,14 @@ pub(super) enum Command {
     Mirror(usize),
     Split,
     Mold,
+    /// To the left by so many degrees, or to the right when below 0.
+    Turn(i16),
+    /// With the shape that was selected first.
+    Align(Axis, Part),
+    Cut,
+    Copy,
+    /// Beside where the shapes were.
+    Paste,
     Duplicate,
     Delete,
     Hole,
@@ -52,6 +63,15 @@ pub(super) enum Command {
 }
 
 impl Command {
+    /// The turns, all about the middle of what is selected.
+    pub(super) const TURNS: [Self; 5] = [
+        Self::Turn(45),
+        Self::Turn(-45),
+        Self::Turn(90),
+        Self::Turn(-90),
+        Self::Turn(180),
+    ];
+
     /// All of them, with the person's own shapes.
     fn all(own: &[String]) -> Vec<Self> {
         let mut all = vec![Self::Search];
@@ -76,9 +96,16 @@ impl Command {
             Self::MakeExact,
         ]);
         all.extend([0, 1, 2].map(Self::Mirror));
+        all.extend(Self::TURNS);
+        for axis in [Axis::X, Axis::Y] {
+            all.extend([Part::Low, Part::Middle, Part::High].map(|p| Self::Align(axis, p)));
+        }
         all.extend([
             Self::Split,
             Self::Mold,
+            Self::Cut,
+            Self::Copy,
+            Self::Paste,
             Self::Duplicate,
             Self::Delete,
             Self::Hole,
@@ -135,6 +162,25 @@ impl Command {
             Self::Mirror(_) => "Mirror top to bottom",
             Self::Split => "Split",
             Self::Mold => "Mold",
+            Self::Turn(180) => "Turn 180\u{b0}",
+            Self::Turn(by) => {
+                let side = if *by > 0 { "left" } else { "right" };
+                return format!("Turn {}\u{b0} {side}", by.abs());
+            }
+            Self::Align(axis, part) => match (axis, part) {
+                (Axis::X, Part::Low) => "Align left",
+                (Axis::X, Part::Middle) => "Align middles left to right",
+                (Axis::X, Part::High) => "Align right",
+                (Axis::Y, Part::Low) => "Align front",
+                (Axis::Y, Part::Middle) => "Align middles front to back",
+                (Axis::Y, Part::High) => "Align back",
+                (Axis::Z, Part::Low) => "Align bottom",
+                (Axis::Z, Part::Middle) => "Align middles bottom to top",
+                (Axis::Z, Part::High) => "Align top",
+            },
+            Self::Cut => "Cut",
+            Self::Copy => "Copy",
+            Self::Paste => "Paste",
             Self::Duplicate => "Duplicate",
             Self::Delete => "Delete",
             Self::Hole => "Hole or solid",
@@ -174,6 +220,9 @@ impl Command {
             Self::Treat(Treat::Delete) => "fill",
             Self::Group(GroupOp::Join) => "union join combine cut",
             Self::Merge => "bake",
+            Self::Turn(_) => "rotate degrees",
+            Self::Align(..) => "line up centre",
+            Self::Cut | Self::Copy | Self::Paste => "clipboard",
             Self::Duplicate => "copy",
             Self::Delete => "remove",
             Self::Hole => "cut",
@@ -209,7 +258,17 @@ impl Command {
             Self::Search => Shortcut::ctrl(Key::K),
             Self::Tool(tool) => Shortcut::key(Key::from_name(tool.key())?),
             Self::Group(GroupOp::Join) => Shortcut::key(Key::G),
+            Self::Bundle => Shortcut::ctrl(Key::G),
             Self::Ungroup => Shortcut::ctrl_shift(Key::G),
+            Self::Align(Axis::X, Part::Low) => Shortcut::alt(Key::L),
+            Self::Align(Axis::X, Part::Middle) => Shortcut::alt(Key::C),
+            Self::Align(Axis::X, Part::High) => Shortcut::alt(Key::R),
+            Self::Align(Axis::Y, Part::Low) => Shortcut::alt(Key::O),
+            Self::Align(Axis::Y, Part::Middle) => Shortcut::alt(Key::V),
+            Self::Align(Axis::Y, Part::High) => Shortcut::alt(Key::T),
+            Self::Cut => Shortcut::ctrl(Key::X),
+            Self::Copy => Shortcut::ctrl(Key::C),
+            Self::Paste => Shortcut::ctrl(Key::V),
             Self::Duplicate => Shortcut::ctrl(Key::D),
             Self::Delete => Shortcut::key(Key::Delete),
             Self::Hole => Shortcut::key(Key::H),
@@ -290,8 +349,12 @@ impl GcodeCraftApp {
 
     /// The keys that run a command now.
     pub(super) fn keys_of(&self, command: &Command) -> Option<Shortcut> {
-        let changed = self.design_settings.shortcuts.get(&command.name());
-        changed.copied().unwrap_or_else(|| command.usual_keys())
+        let chosen = &self.design_settings.shortcuts;
+        chosen.get(&command.name()).copied().unwrap_or_else(|| {
+            // Unless the person gave them to another command.
+            let free = |k: &Shortcut| !chosen.values().any(|c| *c == Some(*k));
+            command.usual_keys().filter(free)
+        })
     }
 
     /// Gives a command other keys, or none. A command that had them loses them.
@@ -326,7 +389,7 @@ impl GcodeCraftApp {
     }
 
     /// Why a command can't do anything now, if it can't.
-    fn why_not(&self, command: &Command) -> Option<&'static str> {
+    pub(super) fn why_not(&self, command: &Command) -> Option<&'static str> {
         const SELECT: &str = "Select a shape first.";
         const SELECT_TWO: &str = "Select two or more shapes first.";
         const LOCKED: &str = "What is selected is locked.";
@@ -348,7 +411,15 @@ impl GcodeCraftApp {
             return (!looks).then_some("Go back to the latest state first.");
         }
         let (least, why) = match command {
-            Command::Group(_) | Command::Punch | Command::Bundle => (2, SELECT_TWO),
+            Command::Cut | Command::Copy | Command::Paste if tab.tool == Tool::Sketch => {
+                return Some("This works on shapes. Pick another tool first.");
+            }
+            Command::Paste if self.design_clipboard.is_empty() => {
+                return Some("Cut or copy a shape first.");
+            }
+            Command::Group(_) | Command::Punch | Command::Bundle | Command::Align(..) => {
+                (2, SELECT_TWO)
+            }
             Command::Delete if tab.tool == Tool::Sketch => (0, SELECT),
             Command::Ungroup
             | Command::Merge
@@ -356,6 +427,9 @@ impl GcodeCraftApp {
             | Command::Mirror(_)
             | Command::Split
             | Command::Mold
+            | Command::Turn(_)
+            | Command::Cut
+            | Command::Copy
             | Command::Duplicate
             | Command::Delete
             | Command::Hole
@@ -364,7 +438,11 @@ impl GcodeCraftApp {
             Command::Redo if !tab.can_redo() => return Some("There is nothing to redo."),
             _ => return None,
         };
-        let copies = matches!(command, Command::Duplicate | Command::SaveShape);
+        // These change no shape that is locked.
+        let copies = matches!(
+            command,
+            Command::Copy | Command::Duplicate | Command::SaveShape | Command::Align(..)
+        );
         if selected < least {
             Some(why)
         } else if least > 0 && !copies && !tab.all_selected(|b| !b.locked) {
@@ -399,6 +477,14 @@ impl GcodeCraftApp {
             Command::Mirror(axis) => tab.mirror_selected(*axis),
             Command::Split => tab.split_selected(Keep::Both),
             Command::Mold => tab.mold_selected(),
+            Command::Turn(degrees) => tab.turn_selected(f32::from(*degrees)),
+            Command::Align(axis, part) => tab.align_selected(*axis, *part),
+            Command::Cut => {
+                self.copy_shapes();
+                self.design.remove_selected();
+            }
+            Command::Copy => self.copy_shapes(),
+            Command::Paste => self.paste_shapes(None),
             Command::Duplicate => tab.duplicate_selected(),
             Command::Delete => tab.delete_selected(),
             Command::Hole => tab.toggle_hole(),
@@ -424,6 +510,27 @@ impl GcodeCraftApp {
         }
         if let Some(why) = why {
             self.status = why;
+        }
+    }
+
+    /// Keeps copies of what is selected, to paste.
+    fn copy_shapes(&mut self) {
+        let design = self.design.doc.design();
+        self.design_clipboard = design.copy(self.design.selection.ids());
+        // The system only passes Ctrl+V on when it has a text to paste.
+        self.egui_ctx.copy_text(self.design_clipboard.names());
+    }
+
+    /// Adds what was cut or copied, around a place or else beside where it was.
+    pub(super) fn paste_shapes(&mut self, place: Option<Vec3>) {
+        let middle = place.map(|p| Vec2::new(p.x.into(), p.y.into()));
+        match self.design.paste(&self.design_clipboard, middle) {
+            // The next one goes beside this one, not over it.
+            Ok(ids) if middle.is_none() => {
+                self.design_clipboard = self.design.doc.design().copy(&ids);
+            }
+            Ok(_) => {}
+            Err(why) => self.status = why.to_string(),
         }
     }
 
@@ -657,6 +764,7 @@ impl Line<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::design::body::Body;
 
     fn app() -> GcodeCraftApp {
         let mut app = GcodeCraftApp::for_tests();
@@ -725,5 +833,148 @@ mod tests {
         app.set_keys(&Command::Hole, Some(h));
         assert_eq!(app.keys_of(&hull), None);
         assert!(app.design_settings.shortcuts.is_empty(), "all as usual");
+    }
+
+    fn bodies(app: &GcodeCraftApp) -> &[Body] {
+        &app.design.doc.design().bodies
+    }
+
+    /// An app with two boxes, both selected.
+    fn with_two() -> GcodeCraftApp {
+        let mut app = app();
+        for x in [-30.0, 50.0] {
+            app.add_shape(Primitive::DEFAULTS[0]);
+            app.design.change(|d| {
+                if let Some(body) = d.bodies.last_mut() {
+                    body.position.x = x;
+                }
+            });
+        }
+        app.design.settle();
+        let ids: Vec<BodyId> = bodies(&app).iter().map(|b| b.id).collect();
+        app.design.selection.set(None);
+        ids.into_iter()
+            .for_each(|id| app.design.selection.toggle(id));
+        app
+    }
+
+    #[test]
+    fn test_no_two_commands_have_the_same_keys() {
+        let app = app();
+        let keys = |c: &Command| Some((app.keys_of(c)?, c.name()));
+        let keys: Vec<(Shortcut, String)> = app.commands().iter().filter_map(keys).collect();
+        for (i, (key, name)) in keys.iter().enumerate() {
+            let other = keys[..i].iter().find(|(k, _)| k == key);
+            assert!(other.is_none(), "{key} runs {name} and {other:?}");
+            assert!(key.taken().is_none() || name == "Undo" || name == "Redo");
+        }
+    }
+
+    #[test]
+    fn test_keys_a_person_chose_win_from_new_ones() {
+        let mut app = app();
+        let hull = Command::Group(GroupOp::Hull);
+        let g = Shortcut::ctrl(Key::G);
+        // As saved before bundling had keys.
+        app.design_settings.shortcuts.insert(hull.name(), Some(g));
+        assert_eq!(app.keys_of(&hull), Some(g));
+        assert_eq!(app.keys_of(&Command::Bundle), None);
+    }
+
+    #[test]
+    fn test_cut_then_paste() {
+        let mut app = with_two();
+        assert_eq!(
+            app.why_not(&Command::Paste),
+            Some("Cut or copy a shape first.")
+        );
+        app.run_command(&Command::Cut);
+        assert!(bodies(&app).is_empty());
+        app.run_command(&Command::Paste);
+        assert_eq!(bodies(&app).len(), 2);
+        assert_eq!(app.design.selection.ids().len(), 2);
+        app.run_command(&Command::Undo);
+        assert!(bodies(&app).is_empty());
+        app.run_command(&Command::Undo);
+        assert_eq!(bodies(&app).len(), 2);
+        // A locked shape can be copied, not cut.
+        app.design.change(|d| d.bodies[0].locked = true);
+        app.design.settle();
+        let ids: Vec<BodyId> = bodies(&app).iter().map(|b| b.id).collect();
+        app.design.selection.set(Some(ids[0]));
+        app.run_command(&Command::Cut);
+        assert_eq!(bodies(&app).len(), 2);
+        app.run_command(&Command::Copy);
+        app.run_command(&Command::Paste);
+        assert_eq!(bodies(&app).len(), 3);
+    }
+
+    #[test]
+    fn test_pasting_again_does_not_hide_the_last_copy() {
+        let mut app = with_two();
+        let id = bodies(&app)[0].id;
+        app.design.selection.set(Some(id));
+        app.run_command(&Command::Copy);
+        app.run_command(&Command::Paste);
+        app.run_command(&Command::Paste);
+        let xs: Vec<f32> = bodies(&app).iter().map(|b| b.position.x).collect();
+        assert_eq!(xs, [-30.0, 50.0, -20.0, -10.0]);
+    }
+
+    #[test]
+    fn test_shapes_go_to_another_project() {
+        let mut app = with_two();
+        app.run_command(&Command::Copy);
+        app.design = DesignTab::default();
+        app.run_command(&Command::Paste);
+        assert_eq!(bodies(&app).len(), 2);
+    }
+
+    #[test]
+    fn test_the_sketch_tool_keeps_the_clipboard_from_shapes() {
+        let mut app = with_two();
+        app.run_command(&Command::Copy);
+        app.design.tool = Tool::Sketch;
+        for command in [Command::Cut, Command::Copy, Command::Paste] {
+            app.run_command(&command);
+            assert_eq!(bodies(&app).len(), 2);
+        }
+    }
+
+    #[test]
+    fn test_turns_and_aligning_are_a_step_each() {
+        let mut app = with_two();
+        app.run_command(&Command::Turn(90));
+        assert!(bodies(&app).iter().all(|b| b.rotation.z == 90.0));
+        assert!(bodies(&app)
+            .iter()
+            .all(|b| (b.position.x - 10.0).abs() < 1e-3));
+        app.run_command(&Command::Undo);
+        app.design.scene.settle(&app.design.doc);
+        app.run_command(&Command::Align(Axis::X, Part::High));
+        assert_eq!(bodies(&app)[1].position.x, -30.0);
+        app.run_command(&Command::Undo);
+        assert_eq!(bodies(&app)[1].position.x, 50.0);
+        let id = bodies(&app)[0].id;
+        app.design.selection.set(Some(id));
+        app.run_command(&Command::Align(Axis::Y, Part::Low));
+        assert_eq!(app.status, "Select two or more shapes first.");
+    }
+
+    #[test]
+    fn test_copying_puts_text_on_the_systems_clipboard() {
+        // Without any there, Ctrl+V does not reach the program.
+        let mut app = with_two();
+        let ctx = app.egui_ctx.clone();
+        let mut out = ctx.run_ui(egui::RawInput::default(), |_| {
+            app.run_command(&Command::Copy);
+        });
+        out.textures_delta.clear();
+        let copied = out
+            .platform_output
+            .commands
+            .iter()
+            .any(|c| matches!(c, egui::OutputCommand::CopyText(text) if text == "Box\nBox"));
+        assert!(copied);
     }
 }

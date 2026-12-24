@@ -169,10 +169,9 @@ fn change_parts(bodies: &mut [Body], change: impl Fn(&mut Values)) -> Result<(),
 /// the middle of the box around them.
 fn turn_to(bodies: &mut [Body], start: &[Body], degrees: f32) {
     let middle = box_around(start).center();
-    let turn = Vec3::new(0.0, 0.0, degrees);
     for (body, start) in bodies.iter_mut().zip(start) {
-        body.position = middle + (start.position - middle).turned(turn);
-        body.rotation = start.rotation + turn;
+        (body.position, body.rotation) = (start.position, start.rotation);
+        body.turn_about(middle, degrees);
     }
 }
 
@@ -367,7 +366,7 @@ impl DesignTab {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::super::properties::{bounds_of, in_step};
     use super::*;
     use crate::design::parts::{flat_sorts, SORTS};
@@ -738,14 +737,14 @@ mod tests {
     }
 
     /// The whole app with a mouse and keys, and the texts it shows.
-    struct Whole {
-        ctx: egui::Context,
-        app: GcodeCraftApp,
+    pub struct Whole {
+        pub ctx: egui::Context,
+        pub app: GcodeCraftApp,
         texts: Vec<(String, egui::Pos2)>,
     }
 
     impl Whole {
-        fn new(tab: DesignTab) -> Self {
+        pub fn new(tab: DesignTab) -> Self {
             let mut app = GcodeCraftApp::for_tests();
             app.design = tab;
             app.mode = Mode::Design;
@@ -763,7 +762,7 @@ mod tests {
             self.app.design.doc.design().bodies.last().expect("one").id
         }
 
-        fn frame(&mut self, events: Vec<egui::Event>) {
+        pub fn frame(&mut self, events: Vec<egui::Event>) {
             let size = egui::vec2(1600.0, 1800.0);
             let input = egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
@@ -793,12 +792,12 @@ mod tests {
             ]);
         }
 
-        fn row(&self, text: &str) -> egui::Pos2 {
+        pub fn row(&self, text: &str) -> egui::Pos2 {
             let row = self.texts.iter().rfind(|(t, _)| t == text);
             row.unwrap_or_else(|| panic!("no {text}")).1
         }
 
-        fn write(&mut self, label: &str, text: &str) {
+        pub fn write(&mut self, label: &str, text: &str) {
             let row = self.row(label);
             let beside = |p: &egui::Pos2| (p.y - row.y).abs() < 6.0 && p.x > row.x + 5.0;
             let mut fields = self.texts.iter().map(|(_, p)| *p).filter(beside);
@@ -809,13 +808,13 @@ mod tests {
             self.frame(vec![egui::Event::Text(text.into())]);
         }
 
-        fn xs(&self) -> Vec<f32> {
+        pub fn xs(&self) -> Vec<f32> {
             let bodies = &self.app.design.doc.design().bodies;
             bodies.iter().map(|b| b.position.x).collect()
         }
 
         /// Where a body is in the view.
-        fn in_view(&self, at: usize) -> egui::Pos2 {
+        pub fn in_view(&self, at: usize) -> egui::Pos2 {
             let design = &self.app.design;
             let point = design.doc.design().bodies[at].position;
             let seen = self.app.camera.project(point, design.view_rect);
@@ -824,7 +823,7 @@ mod tests {
     }
 
     /// Two boxes at x = -60 and -30, and a third at 50.
-    fn three_boxes() -> DesignTab {
+    pub fn three_boxes() -> DesignTab {
         let mut tab = DesignTab::default();
         for (name, x) in [("One", -60.0), ("Two", -30.0), ("Three", 50.0)] {
             tab.add_shape(Primitive::DEFAULTS[0]).expect("a box");

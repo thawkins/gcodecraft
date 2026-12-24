@@ -3,9 +3,11 @@
 
 use super::*;
 use crate::design::array::{Pattern, MAX_COPIES, MAX_GRID};
+use crate::design::clipboard::Clipboard;
 use crate::design::group::{combine, Combined, GroupOp};
 use crate::design::place::Part;
 use crate::design::primitive::{Measure, MAX_SIZE_MM, MIN_SIZE_MM};
+use crate::design::sketch::Vec2;
 use crate::design::snap::Axis;
 use std::sync::mpsc::{Receiver, TryRecvError};
 
@@ -738,11 +740,39 @@ impl DesignTab {
         if self.tool == Tool::Sketch {
             return self.delete_curves();
         }
+        self.remove_selected();
+    }
+
+    /// Takes the selected bodies out, except locked ones.
+    pub(super) fn remove_selected(&mut self) {
         self.settle();
         let selection = self.selection.clone();
         self.change(|d| d.bodies.retain(|b| b.locked || !selection.contains(b.id)));
         self.settle();
         self.selection.keep_existing(self.doc.design());
+    }
+
+    /// Adds copied bodies as one undo step, and selects them.
+    pub(super) fn paste(
+        &mut self,
+        from: &Clipboard,
+        middle: Option<Vec2>,
+    ) -> Result<Vec<BodyId>, DesignError> {
+        self.settle();
+        let pasted = self.try_change(|d| d.paste(from, middle));
+        self.settle();
+        let ids = pasted?;
+        self.selection.set(None);
+        ids.iter().for_each(|id| self.selection.toggle(*id));
+        Ok(ids)
+    }
+
+    /// Turns the selected bodies together, as one undo step.
+    pub(super) fn turn_selected(&mut self, degrees: f32) {
+        self.settle();
+        let ids = self.selection.ids().to_vec();
+        self.change(|d| d.turn_together(&ids, degrees));
+        self.settle();
     }
 
     /// Adds copies of the selected bodies to the right of them, and selects the copies.

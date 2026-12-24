@@ -17,6 +17,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   workplane, as a solid or as a pocket cut out of the solid under it.
 - Sprockets for the usual roller chains, timing pulleys with simple teeth, L- and
   U-brackets, and a list of standard modules for gears in the Design tab.
+- Cut, copy and paste in the Design tab (Ctrl+X, C, V), also between plates and projects.
+  The right-click menu has them too, and pastes where it was opened; it now selects the
+  shape it opens on.
+- Quick turns by 45, 90 and 180 degrees in the right-click menu, keys to align shapes
+  (Alt+L, R, T, O, C, V) and Ctrl+G to bundle them.
 - With several shapes selected in the Design tab, the Properties card moves, turns and
   colours all of them, makes them holes, and changes the measurements they have in common;
   `---` stands for a value that differs. "Lock X to Y" keeps a shape's proportions while a

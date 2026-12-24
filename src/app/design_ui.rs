@@ -48,6 +48,7 @@ use crate::design::{
 use crate::geometry::Bounds;
 use crate::gizmo::{Frame, Handle, Tool};
 use crate::history::History;
+use commands::Command;
 use properties::{Grouping, MeasuredFrom};
 use viewing::length_value;
 pub(super) use viewing::Screen;
@@ -1185,6 +1186,7 @@ impl GcodeCraftApp {
         if let Some(why) = refused.or_else(|| self.design.take_refusal()) {
             self.status = why;
         }
+        let entries = self.menu_entries();
         let (cam, tab) = (&mut self.camera, &mut self.design);
         tab.scene.update(&tab.doc);
         if let Some(said) = tab.finish_drawn() {
@@ -1291,7 +1293,8 @@ impl GcodeCraftApp {
                 tab.note_clicked(cam, rect, at);
             }
         }
-        response.context_menu(|ui| tab.mark_menu(ui));
+        let mut wanted = None;
+        response.context_menu(|ui| wanted = tab.mark_menu(ui, &entries));
         let shown = DesignView {
             doc: &tab.doc,
             scene: &tab.scene,
@@ -1356,6 +1359,14 @@ impl GcodeCraftApp {
         }
         if let Some(text) = measured {
             self.status = text;
+        }
+        match wanted {
+            // Where the menu was opened.
+            Some(Command::Paste) => {
+                self.paste_shapes(self.design.clicked.as_ref().map(|c| c.at));
+            }
+            Some(command) => self.run_command(&command),
+            None => {}
         }
         if response.hovered() {
             let scroll = ui.input(|i| i.smooth_scroll_delta.y);
