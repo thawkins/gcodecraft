@@ -5,6 +5,7 @@
 
 use super::array::Pattern;
 use super::body::{Body, BodyKind};
+use super::bundle::Bundle;
 use super::group::{Group, GroupOp, Surface};
 use super::marks::{Mark, MarkKind};
 use super::primitive::Primitive;
@@ -52,6 +53,12 @@ pub fn to_json(design: &Design) -> Value {
             "offset": plane.offset,
             "rotation": vec3_json(plane.rotation),
         });
+    }
+    if !design.bundles.is_empty() {
+        let bundles = design.bundles.iter();
+        v["bundles"] = bundles
+            .map(|b| json!({ "id": b.id.to_string(), "name": b.name }))
+            .collect();
     }
     if !design.marks.is_empty() {
         v["guides"] = design.marks.iter().map(mark_json).collect();
@@ -128,6 +135,9 @@ fn body_json<'a>(body: &'a Body, meshes: &mut Vec<&'a Surface>) -> Value {
     });
     if body.pivot != Vec3::default() {
         v["pivot"] = vec3_json(body.pivot);
+    }
+    if let Some(bundle) = body.bundle {
+        v["bundle"] = json!(bundle.to_string());
     }
     match &body.kind {
         BodyKind::Primitive(shape) => {
@@ -266,6 +276,14 @@ pub fn from_json(v: &Value) -> Result<Design, String> {
     design.bodies = list(v, "bodies")
         .map(|b| body_from(b, &meshes))
         .collect::<Result<_, String>>()?;
+    design.bundles = list(v, "bundles")
+        .map(|b| {
+            Ok(Bundle {
+                id: text(b, "id")?.parse()?,
+                name: text(b, "name")?.into(),
+            })
+        })
+        .collect::<Result<_, String>>()?;
     design.workplane = v.get("workplane").map(|w| {
         let mut plane = Workplane {
             base: vec3_from(w, "base", 0.0),
@@ -284,6 +302,7 @@ pub fn from_json(v: &Value) -> Result<Design, String> {
         body.each(0, &mut |b, _| last = last.max(b.id.0));
     }
     last = design.marks.iter().fold(last, |last, m| last.max(m.id.0));
+    last = design.bundles.iter().fold(last, |last, b| last.max(b.id.0));
     design.next_id = last.saturating_add(1);
     Ok(design)
 }
@@ -361,6 +380,10 @@ fn body_from(v: &Value, meshes: &[(&str, Surface)]) -> Result<Body, String> {
         hole: flag("hole", false),
         visible: flag("visible", true),
         locked: flag("locked", false),
+        bundle: match v.get("bundle") {
+            Some(_) => Some(text(v, "bundle")?.parse()?),
+            None => None,
+        },
     };
     body.clamp();
     Ok(body)
@@ -468,9 +491,9 @@ mod tests {
         *kind = kind.with_size(Vec3::new(30.0, 20.0, 10.0));
         let ball = d.add_primitive(Primitive::DEFAULTS[3]);
         let outer = group(&mut d, &[inner, ball]);
-        let baked = d.duplicate(outer).expect("a copy");
+        let baked = d.duplicate(&[outer])[0];
         d.bake(baked);
-        d.duplicate(baked).expect("a copy");
+        d.duplicate(&[baked]);
         d.add_mark(MarkKind::Point(Vec3::new(1.5, -2.0, 30.0)));
         d.add_mark(MarkKind::Line {
             edge: [Vec3::new(0.0, 1.0, 2.0), Vec3::new(9.0, 1.0, 2.0)],
@@ -541,6 +564,22 @@ mod tests {
         assert_eq!(back.bodies[1].pivot, Vec3::new(1.0, 0.0, -1.0));
         let far = |d: &Design| d.bodies[2].bounds().max;
         assert!((far(&back) - far(&design)).length() < 1e-3);
+    }
+
+    #[test]
+    fn test_bundles_come_back() {
+        let mut design = Design::default();
+        let ids = [0, 1, 2].map(|i| design.add_primitive(Primitive::DEFAULTS[i]));
+        let bundle = design.bundle(&ids[1..]).expect("a bundle");
+        design.bundles[0].name = "Pair".into();
+        let mut back = from_json(&to_json(&design)).expect("a design");
+        assert_eq!(back, design);
+        assert_eq!(back.bundled(bundle), ids[1..]);
+        assert_ne!(back.bundle(&ids), Some(bundle), "a new id");
+        // A bundle that is not there is refused.
+        let mut v = to_json(&design);
+        v["bundles"] = json!([]);
+        assert!(from_json(&v).is_err());
     }
 
     #[test]

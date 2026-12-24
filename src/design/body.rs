@@ -2,7 +2,7 @@
 
 use super::group::{Group, GroupOp, Surface};
 use super::primitive::{within, Primitive, MAX_SIZE_MM};
-use super::{BodyId, PlateId};
+use super::{BodyId, BundleId, PlateId};
 use crate::geometry::Vec3;
 use crate::model::Mesh;
 
@@ -83,6 +83,8 @@ pub struct Body {
     pub visible: bool,
     /// Can't be moved or changed in the view.
     pub locked: bool,
+    /// The bundle it is in, which a body inside a group never is.
+    pub bundle: Option<BundleId>,
 }
 
 impl Body {
@@ -101,6 +103,7 @@ impl Body {
             hole: false,
             visible: true,
             locked: false,
+            bundle: None,
         }
     }
 

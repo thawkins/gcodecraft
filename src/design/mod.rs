@@ -6,6 +6,7 @@
 
 pub mod array;
 pub mod body;
+pub mod bundle;
 pub mod file;
 pub mod fixture;
 pub mod group;
@@ -27,6 +28,7 @@ pub mod workplane;
 
 use crate::geometry::Vec3;
 use body::{Body, BodyKind};
+use bundle::Bundle;
 use marks::{Mark, MarkKind};
 use std::collections::HashSet;
 use std::fmt;
@@ -70,6 +72,7 @@ macro_rules! id_type {
 
 id_type!(PlateId, "p", "Names one design plate.");
 id_type!(BodyId, "b", "Names one body.");
+id_type!(BundleId, "u", "Names one bundle.");
 id_type!(MarkId, "g", "Names one reference point or guide line.");
 
 /// A design plate: bodies belong to the plate they stand on.
@@ -135,6 +138,8 @@ pub struct Design {
     pub plates: Vec<Plate>,
     /// Those in a group are held by the group.
     pub bodies: Vec<Body>,
+    /// Bodies that belong together without being joined. Each keeps its bodies in a row.
+    pub bundles: Vec<Bundle>,
     /// Where new shapes go; on the plate when there is none.
     pub workplane: Option<Workplane>,
     /// Reference points and guide lines.
@@ -156,6 +161,7 @@ impl Default for Design {
                 name: "Plate 1".into(),
             }],
             bodies: Vec::new(),
+            bundles: Vec::new(),
             workplane: None,
             marks: Vec::new(),
             next_id: 2,
@@ -211,16 +217,6 @@ impl Design {
         self.bodies.is_empty() && self.marks.is_empty() && self.workplane.is_none()
     }
 
-    /// Adds a copy of a body in the same place and returns its id; `None` when there is no
-    /// such body.
-    pub fn duplicate(&mut self, id: BodyId) -> Option<BodyId> {
-        let mut copy = self.body(id)?.clone();
-        copy.each_mut(&mut |b| b.id = BodyId(self.take_id()));
-        let id = copy.id;
-        self.bodies.push(copy);
-        Some(id)
-    }
-
     /// The body with this id, unless it is in a group.
     pub fn body(&self, id: BodyId) -> Option<&Body> {
         self.bodies.iter().find(|b| b.id == id)
@@ -243,6 +239,7 @@ impl Design {
         }
         let plates = unique(self.plates.iter().map(|p| p.id))?;
         unique(bodies.iter().map(|(b, _)| b.id))?;
+        let bundles = unique(self.bundles.iter().map(|b| b.id))?;
         unique(self.marks.iter().map(|m| m.id))?;
         require(&plates, self.active_plate, || "The design".into())?;
         for mark in &self.marks {
@@ -250,6 +247,9 @@ impl Design {
         }
         for (b, depth) in bodies {
             require(&plates, b.plate, || format!("Body {}", b.id))?;
+            if let Some(bundle) = b.bundle {
+                require(&bundles, bundle, || format!("Body {}", b.id))?;
+            }
             if depth > MAX_GROUP_DEPTH && matches!(b.kind, BodyKind::Group(_)) {
                 return Err(DesignError::GroupsTooDeep(b.id));
             }
@@ -337,6 +337,7 @@ impl DesignDoc {
         let mut design = self.design.clone();
         let answer = change(&mut design);
         design.bodies.iter_mut().for_each(Body::clamp);
+        design.tidy_bundles();
         design.workplane.iter_mut().for_each(Workplane::clamp);
         design.marks.iter_mut().for_each(|m| m.kind.clamp());
         design.validate()?;
@@ -437,9 +438,9 @@ mod tests {
         let (mut doc, body) = one_body();
         let copy = doc.edit(|d| {
             let id = grouped(d, &[body]);
-            d.duplicate(id)
+            d.duplicate(&[id])[0]
         });
-        assert!(copy.is_ok_and(|id| id.is_some()));
+        assert!(copy.is_ok());
         assert_eq!(doc.design().bodies.len(), 2);
     }
 

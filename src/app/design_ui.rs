@@ -7,6 +7,7 @@ mod marks;
 mod measuring;
 mod pivot;
 mod properties;
+mod tree;
 
 use super::*;
 use crate::design::body::{Body, BodyKind};
@@ -20,7 +21,9 @@ use crate::design::snap::{Guide, Targets};
 use crate::design::tools::{self, Grip};
 use crate::design::view::{self, DesignView, Hit, ViewCache};
 use crate::design::workplane::{BasePlane, Face, Workplane};
-use crate::design::{file, handoff, steps, BodyId, Design, DesignDoc, DesignError, Selection};
+use crate::design::{
+    file, handoff, steps, BodyId, BundleId, Design, DesignDoc, DesignError, Selection,
+};
 use crate::geometry::Bounds;
 use crate::gizmo::{Frame, Handle, Tool};
 use crate::history::History;
@@ -78,6 +81,8 @@ pub(super) struct DesignTab {
     mark_drag: Option<marks::MarkDrag>,
     /// Whether the pivot is being dragged.
     pivot_drag: bool,
+    /// The rows being dragged in the Objects card.
+    row_drag: Option<Vec<BodyId>>,
     measuring: measuring::Measuring,
     /// Where the right-click menu was opened.
     clicked: Option<marks::Clicked>,
@@ -110,6 +115,7 @@ impl Default for DesignTab {
             first_face: None,
             mark_drag: None,
             pivot_drag: false,
+            row_drag: None,
             measuring: Default::default(),
             clicked: None,
             align_gap: 0.0,
@@ -250,13 +256,16 @@ impl DesignTab {
     /// finished shapes; `None` when one can't be or its shape is not known yet.
     fn held(&self, ids: &[BodyId]) -> Option<Held> {
         let design = self.doc.design();
-        let free = |b: &&Body| !b.locked && b.visible && b.plate == design.active_plate;
+        let free = |b: &&Body| !b.locked && b.plate == design.active_plate;
         let mut bodies = Vec::new();
         let mut corners = Vec::new();
         for id in ids {
             bodies.push(design.body(*id).filter(free)?.clone());
             let bounds = self.scene.body(*id)?.bounds;
             corners.extend([bounds.min, bounds.max]);
+        }
+        if !bodies.iter().any(|b| b.visible) {
+            return None;
         }
         let bounds = Bounds::of(corners);
         let (body, several) = match bodies.len() {
@@ -291,7 +300,7 @@ impl DesignTab {
             Grip::Handle(handle, frame)
         } else if let Some(hit) = view::pick(cam, rect, &self.doc, &self.scene, at) {
             if !ids.contains(&hit.body) {
-                ids = vec![hit.body];
+                ids = self.doc.design().together_with(hit.body);
             }
             let plane = self.doc.design().workplane;
             let up = plane.map_or(Vec3::new(0.0, 0.0, 1.0), |p| p.normal());
@@ -305,7 +314,7 @@ impl DesignTab {
         self.settle();
         if copy && grip.moves() {
             // When the design is full, the bodies themselves move instead.
-            let copied = self.change(|d| ids.iter().filter_map(|id| d.duplicate(*id)).collect());
+            let copied = self.change(|d| d.duplicate(&ids));
             if let Some(copied) = copied {
                 ids = copied;
                 let design = self.doc.design();
@@ -517,70 +526,17 @@ impl DesignTab {
         self.scene.progress().is_some() || self.grouping.is_some()
     }
 
-    /// The objects' names, to click, with what sets each apart and any that failed marked.
-    fn object_list(&mut self, ui: &mut Ui) {
-        if let Some(why) = self.unread() {
-            let text = format!(
-                "The project's design could not be read, but it is still in the project. {why}"
-            );
-            ui.label(RichText::new(text).color(theme::WARNING));
-            if ui
-                .button("Start a new design")
-                .on_hover_text("Drops the unreadable design the next time the project is saved")
-                .clicked()
-            {
-                self.start_over();
+    /// Selects the clicked bodies alone (or nothing); with `extend`, adds them to the
+    /// selection or takes them out, and a click on nothing changes nothing.
+    fn click(&mut self, bodies: &[BodyId], extend: bool) {
+        if !extend {
+            self.selection.set(None);
+        }
+        let out = !bodies.is_empty() && bodies.iter().all(|id| self.selection.contains(*id));
+        for id in bodies {
+            if self.selection.contains(*id) == out {
+                self.selection.toggle(*id);
             }
-            return;
-        }
-        let bodies = &self.doc.design().bodies;
-        if bodies.is_empty() {
-            dim(ui, "The design has no objects.");
-        }
-        let mut clicked = None;
-        for body in bodies {
-            let selected = self.selection.contains(body.id);
-            ui.horizontal(|ui| {
-                if ui.selectable_label(selected, body.title()).clicked() {
-                    clicked = Some(body.id);
-                }
-                let marks = [
-                    (body.hole, "hole"),
-                    (!body.visible, "hidden"),
-                    (body.locked, "locked"),
-                ];
-                for (_, mark) in marks.iter().filter(|(on, _)| *on) {
-                    dim(ui, mark);
-                }
-            });
-            body.each(0, &mut |part, depth| {
-                if depth > 0 {
-                    ui.horizontal(|ui| {
-                        ui.add_space(16.0 * depth as f32);
-                        let mark = if part.hole { " (hole)" } else { "" };
-                        dim(ui, &format!("{}{mark}", part.title()));
-                    });
-                }
-            });
-            if let Some(why) = self.scene.error(body.id) {
-                ui.label(RichText::new(why).color(theme::WARNING));
-            }
-        }
-        if clicked.is_some() {
-            self.click(
-                clicked,
-                ui.input(|i| i.modifiers.command || i.modifiers.shift),
-            );
-        }
-    }
-
-    /// Selects the clicked body alone (or nothing); with `extend`, adds it to the
-    /// selection or takes it out, and a click on nothing changes nothing.
-    fn click(&mut self, body: Option<BodyId>, extend: bool) {
-        match body {
-            Some(id) if extend => self.selection.toggle(id),
-            None if extend => {}
-            _ => self.selection.set(body),
         }
     }
 }
@@ -924,7 +880,12 @@ impl GcodeCraftApp {
         } else if response.clicked() && tab.tool == Tool::Align {
             tab.align_face(face.clone());
         } else if response.clicked() && handle.is_none() && tab.picks_shapes() {
-            tab.click(hovered, keys.command || keys.shift);
+            // The whole bundle first; a double click picks the one shape.
+            let ids = match hovered {
+                Some(id) if !response.double_clicked() => tab.doc.design().together_with(id),
+                one => one.into_iter().collect(),
+            };
+            tab.click(&ids, keys.command || keys.shift);
         }
         if response.secondary_clicked() {
             if let Some(at) = pointer {

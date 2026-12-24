@@ -450,7 +450,8 @@ DesignDoc {
   name, units, active_plate: PlateId,
   plates: Vec<DesignPlate>,        // id, name
   bodies: Vec<Body>,               // id, name, plate, kind, transform, colour,
-                                   // hole, visible, locked
+                                   // hole, visible, locked, pivot, bundle
+  bundles: Vec<Bundle>,            // id, name
   features: Vec<Feature>,          // id, kind, target, params, operands
   sketches: Vec<Sketch>,           // id, workplane, curves, constraints
   workplane: Option<Workplane>,    // base, offset, rotation; none = the plate
@@ -472,6 +473,9 @@ DesignDoc {
   array is a group with one member and a `Pattern` that says where the copies go.
 - A body's `pivot`, the point it turns about, is kept as a share of its size, so
   it stays at its corner or middle when the body is sized.
+- A bundle (non-boolean group) is only a name: its bodies stay in the document's
+  list, next to each other, and each says which bundle it is in. A bundle can't
+  hold another bundle.
 - Imported meshes are stored once in a design-level mesh table keyed by id.
 - `Feature`: `Fillet`, `Chamfer`, `Shell`, `Mirror`, `Split`,
   `Offset`, `DeleteFace`, `Extrude`, `Revolve`, `Sweep`, `Loft`,

@@ -223,7 +223,10 @@ impl DesignTab {
                     });
                 }
             }
-            ids => dim(ui, &format!("{} objects are selected.", ids.len())),
+            ids => {
+                dim(ui, &format!("{} objects are selected.", ids.len()));
+                self.bundle_name(ui);
+            }
         }
         self.pivot_fields(ui, bed);
         ui.add_space(6.0);
@@ -313,6 +316,7 @@ impl DesignTab {
             let button = ui.add_enabled(on, egui::Button::new(name));
             button.on_hover_text(hint).clicked()
         };
+        let any = !self.selected_groups().is_empty();
         ui.horizontal_wrapped(|ui| {
             let hint = "Join the shapes into one and cut the holes out of it (G)";
             if button(ui, several, "Group", hint) {
@@ -322,9 +326,18 @@ impl DesignTab {
             if button(ui, several, "Intersect", hint) {
                 self.group_selected(GroupOp::Intersect);
             }
-            let any = !self.selected_groups().is_empty();
-            let hint = "Take the group apart again (Ctrl+Shift+G)";
-            if button(ui, any, "Ungroup", hint) {
+            let hint = "Keep the shapes together without joining them; a double click picks one";
+            let bundles = self.doc.design().whole_bundles(self.selection.ids());
+            if button(
+                ui,
+                several && self.selected_bundle().is_none(),
+                "Bundle",
+                hint,
+            ) {
+                self.bundle_selected();
+            }
+            let hint = "Take the group or bundle apart again (Ctrl+Shift+G)";
+            if button(ui, any || !bundles.is_empty(), "Ungroup", hint) {
                 self.ungroup_selected();
             }
             let hint = "Keep the group's shape as one object and drop its parts";
@@ -509,9 +522,50 @@ impl DesignTab {
         None
     }
 
-    /// Takes the selected groups apart and selects what was in them.
+    /// The bundle that is selected, when all of it is and nothing else.
+    fn selected_bundle(&self) -> Option<BundleId> {
+        let (design, ids) = (self.doc.design(), self.selection.ids());
+        let bundles = design.whole_bundles(ids);
+        let all = |b: &BundleId| design.bundled(*b).len() == ids.len();
+        bundles.into_iter().find(all)
+    }
+
+    /// The name of the selected bundle, to change.
+    fn bundle_name(&mut self, ui: &mut Ui) {
+        let Some(id) = self.selected_bundle() else {
+            return;
+        };
+        let bundles = &self.doc.design().bundles;
+        let Some(at) = bundles.iter().position(|b| b.id == id) else {
+            return;
+        };
+        let mut name = bundles[at].name.clone();
+        ui.horizontal(|ui| {
+            ui.label("Name");
+            ui.add(egui::TextEdit::singleline(&mut name).desired_width(180.0));
+        });
+        if name != self.doc.design().bundles[at].name {
+            self.change(|d| d.bundles[at].name = name);
+        }
+    }
+
+    /// Puts the selected bodies in a bundle, as one undo step.
+    pub(super) fn bundle_selected(&mut self) {
+        self.settle();
+        let ids = self.selection.ids().to_vec();
+        self.change(|d| d.bundle(&ids));
+        self.settle();
+    }
+
+    /// Takes the selected bundles apart, or else the selected groups, and selects what was
+    /// in them.
     pub(in crate::app) fn ungroup_selected(&mut self) {
         self.settle();
+        let bundles = self.doc.design().whole_bundles(self.selection.ids());
+        if !bundles.is_empty() {
+            self.change(|d| bundles.into_iter().for_each(|id| d.unbundle(id)));
+            return self.settle();
+        }
         for id in self.selected_groups() {
             if let Some(Some(parts)) = self.change(|d| d.ungroup(id)) {
                 self.selection.toggle(id);
@@ -540,9 +594,9 @@ impl DesignTab {
             let plane = if copy { around.max } else { middle };
             let at = [plane.x, plane.y, plane.z][axis];
             let mut mirrored = Vec::new();
+            let ids = if copy { d.duplicate(&ids) } else { ids };
             for id in ids {
-                let id = if copy { d.duplicate(id) } else { Some(id) };
-                if let Some(body) = id.and_then(|id| d.body_mut(id)) {
+                if let Some(body) = d.body_mut(id) {
                     body.mirror(axis, at);
                     mirrored.push(body.id);
                 }
@@ -612,12 +666,13 @@ fn bounds_of(design: &Design, ids: &[BodyId]) -> Bounds {
 /// Copies bodies, moved right together until they clear the originals.
 fn copy_beside(design: &mut Design, ids: &[BodyId]) -> Vec<BodyId> {
     let step = bounds_of(design, ids).size().x + COPY_GAP;
-    let copy = |id: &BodyId| {
-        let new = design.duplicate(*id)?;
-        design.body_mut(new)?.position.x += step;
-        Some(new)
-    };
-    ids.iter().filter_map(copy).collect()
+    let copies = design.duplicate(ids);
+    for id in &copies {
+        if let Some(copy) = design.body_mut(*id) {
+            copy.position.x += step;
+        }
+    }
+    copies
 }
 
 #[cfg(test)]

@@ -23,7 +23,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   measured. Several shapes can be moved, turned and sized together, a shape can be
   repeated in a line, grid or circle that stays adjustable, and the point a shape turns
   about can be set. Shapes can be grouped, with holes cut out, intersected, merged and
-  mirrored. Every step can be undone, and the Edit menu says
+  mirrored, or kept together as a bundle without being joined. The Objects card shows
+  them as a tree, with buttons to hide and lock, and its rows can be dragged. Every step can be undone, and the Edit menu says
   what it was. The design is saved in the project, and New, Open and closing ask about
   unsaved changes to it. A project with a design has format version 3; other projects
   are written as before. "Send to Prepare" puts the solids on the plate, and sending
