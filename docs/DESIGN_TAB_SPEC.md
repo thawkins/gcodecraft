@@ -7,6 +7,8 @@ model creation and editing, matching the functional scope of the Layerling CAD
 package (https://github.com/henmedia/layerling), implemented natively in Rust
 and styled to match GcodeCraft. The implementation plan is in
 [DESIGN_TAB_PLAN.md](DESIGN_TAB_PLAN.md).
+The gcodekit6 object types, properties and tools are added by
+[DESIGN_PARITY_SPEC.md](DESIGN_PARITY_SPEC.md); its section 9 lists what it changes here.
 
 Related documents: [SPEC.md](../SPEC.md), [FEATURES.md](../FEATURES.md),
 [README.md](../README.md), [MECHANICS.md](../MECHANICS.md),

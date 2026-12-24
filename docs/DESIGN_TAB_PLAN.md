@@ -2,7 +2,8 @@
 
 Date: 2026-12-24. Baseline: GcodeCraft 0.0.1-alpha.5. The specification is
 [DESIGN_TAB_SPEC.md](DESIGN_TAB_SPEC.md); its requirement IDs (FR-x.y) are cited
-below.
+below. The gcodekit6 parity tasks (P1 to P16) are in
+[DESIGN_PARITY_PLAN.md](DESIGN_PARITY_PLAN.md).
 
 ## Rules for every task
 
