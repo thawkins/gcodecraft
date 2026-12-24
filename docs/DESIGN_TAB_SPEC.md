@@ -552,7 +552,7 @@ Written inside the existing `.gcodecraft` JSON object (see `src/project.rs`):
     ],
     "workplane": { "base": [0.0, -10.0, 5.0], "offset": 0.0, "rotation": [90.0, 0.0, 0.0] },
     "guides": [],
-    "notes": [],
+    "notes": [ { "id": "n9", "text": "Glue here", "body": "b2", "at": [0.5, 0.0, 1.0] } ],
     "meshes": [ { "id": "m1", "mesh": "<base64 f32 triangles>" } ]
   },
   "objects": [ ... ]
@@ -562,8 +562,7 @@ Written inside the existing `.gcodecraft` JSON object (see `src/project.rs`):
 - A project with no design omits `design` and keeps the version written today
   (`ONE_PLATE_VERSION` = 1 for one plate, `VERSION` = 2 for several plates) and
   the current JSON shape byte-for-byte.
-- `notes` are written from the milestone that adds them,
-  `sketches` and `guides` (the marks) when there are any, and `workplane` when it is not on the plate.
+- `notes`, `sketches` and `guides` (the marks) are written when there are any, and `workplane` when it is not on the plate.
 - A design that can't be read is reported, kept in the project and saved again as
   it was, until the user starts a new design. A group's shape is worked out again
   on opening.
@@ -616,6 +615,8 @@ Written inside the existing `.gcodecraft` JSON object (see `src/project.rs`):
 | `src/design/io.rs` | Design import/export (STL/OBJ/3MF/STEP); the file formats themselves are in `src/formats.rs`, and STEP is in `exact.rs` |
 | `src/design/picture_file.rs` | Flat files: the outline from above as SVG or DXF, the view as SVG or PNG |
 | `src/design/flat.rs` | The outline of solids from above, with true arcs and circles |
+| `src/design/sheet.rs` | 1:1 drawings with three views, sizes and a hole table, as PDF or SVG |
+| `src/design/notes.rs` | Notes pinned to a place or a body |
 | `src/design/lineart.rs` | Which parts of a drawing's lines can be seen |
 | `src/raster.rs` | Paints solids into a picture with a depth per pixel, so overlapping bodies hide each other correctly |
 | `src/design/outline.rs` | A body's outline as seen from the eye |

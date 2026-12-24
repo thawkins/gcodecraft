@@ -1,6 +1,7 @@
 //! The design's plates: adding and removing them, moving bodies between them, and laying
 //! bodies out on as many as they need.
 
+use super::notes::Anchor;
 use super::{BodyId, BundleId, Design, Plate, PlateId};
 use crate::geometry::{Bounds, Vec3};
 use std::collections::HashMap;
@@ -53,6 +54,10 @@ impl Design {
         self.bodies.iter().all(|b| b.plate != id)
             && self.marks.iter().all(|m| m.plate != id)
             && self.sketches.iter().all(|s| s.plate != id)
+            && self.notes.iter().all(|n| match n.anchor {
+                Anchor::Place { plate, .. } => plate != id,
+                Anchor::Body { .. } => true,
+            })
     }
 
     /// Removes a plate that is empty and not the only one. The one before it becomes active

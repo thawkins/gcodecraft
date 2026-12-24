@@ -11,6 +11,7 @@ use super::exact::Kept;
 use super::feature::Feature;
 use super::group::{Group, GroupOp, Surface};
 use super::marks::{Mark, MarkKind};
+use super::notes::{Anchor, Note};
 use super::paint::Paint;
 use super::parts::{Field, Part, Values, What, SORTS};
 use super::primitive::Primitive;
@@ -72,10 +73,47 @@ pub fn to_json(design: &Design) -> Value {
     if !design.sketches.is_empty() {
         v["sketches"] = design.sketches.iter().map(sketch_file::to_json).collect();
     }
+    if !design.notes.is_empty() {
+        v["notes"] = design.notes.iter().map(note_json).collect();
+    }
     if !design.marks.is_empty() {
         v["guides"] = design.marks.iter().map(mark_json).collect();
     }
     v
+}
+
+fn note_json(note: &Note) -> Value {
+    let mut v = json!({ "id": note.id.to_string(), "text": note.text });
+    match note.anchor {
+        Anchor::Place { plate, at } => {
+            v["plate"] = json!(plate.to_string());
+            v["at"] = vec3_json(at);
+        }
+        Anchor::Body { id, at } => {
+            v["body"] = json!(id.to_string());
+            v["at"] = vec3_json(at);
+        }
+    }
+    v
+}
+
+fn note_from(v: &Value) -> Result<Note, String> {
+    let at = vec3_from(v, "at", 0.0);
+    let anchor = match v.get("body") {
+        Some(_) => Anchor::Body {
+            id: text(v, "body")?.parse()?,
+            at,
+        },
+        None => Anchor::Place {
+            plate: text(v, "plate")?.parse()?,
+            at,
+        },
+    };
+    Ok(Note {
+        id: text(v, "id")?.parse()?,
+        anchor,
+        text: text(v, "text")?.into(),
+    })
 }
 
 fn mark_json(mark: &Mark) -> Value {
@@ -404,6 +442,9 @@ pub fn from_json(v: &Value) -> Result<Design, String> {
     design.marks = list(v, "guides")
         .map(mark_from)
         .collect::<Result<_, String>>()?;
+    design.notes = list(v, "notes")
+        .map(note_from)
+        .collect::<Result<_, String>>()?;
     design.sketches = list(v, "sketches")
         .map(sketch_file::from_json)
         .collect::<Result<_, String>>()?;
@@ -423,6 +464,7 @@ pub fn from_json(v: &Value) -> Result<Design, String> {
         body.each(0, &mut |b, _| last = last.max(b.id.0));
     }
     last = design.marks.iter().fold(last, |last, m| last.max(m.id.0));
+    last = design.notes.iter().fold(last, |last, n| last.max(n.id.0));
     last = design.bundles.iter().fold(last, |last, b| last.max(b.id.0));
     last = design
         .sketches

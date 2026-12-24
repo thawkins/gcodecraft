@@ -8,6 +8,7 @@ mod cutting;
 mod edges;
 mod marks;
 mod measuring;
+mod notes;
 mod painting;
 mod parts;
 mod pivot;
@@ -27,6 +28,7 @@ use crate::design::place;
 use crate::design::primitive::Primitive;
 use crate::design::scene::Scene;
 use crate::design::shape_icon::ShapeIcon;
+use crate::design::sheet::{self, Paper};
 use crate::design::snap::{Guide, Targets};
 use crate::design::tools::{self, Grip};
 use crate::design::view::{self, DesignView, Hit, ViewCache};
@@ -86,6 +88,10 @@ pub(super) struct DesignTab {
     export_joined: bool,
     /// Where the 3D view was last drawn.
     view_rect: egui::Rect,
+    /// Whether notes are drawn in the view.
+    show_notes: bool,
+    /// The paper of an exported drawing.
+    paper: Paper,
     tool: Tool,
     /// With the Align tool: the face to put against the next one, and the design's
     /// revision when it was clicked.
@@ -130,6 +136,8 @@ impl Default for DesignTab {
             export_selected: false,
             export_joined: true,
             view_rect: egui::Rect::ZERO,
+            show_notes: true,
+            paper: Paper::default(),
             tool: Tool::default(),
             first_face: None,
             mark_drag: None,
@@ -667,6 +675,7 @@ impl GcodeCraftApp {
             });
             card(ui, "Workplane", |ui| self.design.workplane_fields(ui));
             card(ui, "Guides", |ui| self.design.mark_list(ui, bed));
+            card(ui, "Notes", |ui| self.design.note_list(ui));
             card(ui, "Export", |ui| self.export_buttons(ui));
         });
     }
@@ -707,6 +716,26 @@ impl GcodeCraftApp {
                     }
                 }
                 ui.end_row();
+            }
+        });
+        ui.horizontal(|ui| {
+            let paper = &mut self.design.paper;
+            ui.label("Drawing on");
+            egui::ComboBox::from_id_salt("paper")
+                .width(70.0)
+                .selected_text(paper.label())
+                .show_ui(ui, |ui| {
+                    for choice in Paper::ALL {
+                        ui.selectable_value(paper, choice, choice.label());
+                    }
+                });
+            let hint = "Front, top and right views at true size, with hidden edges, sizes and \
+                        a table of the round holes. Large ones take several sheets";
+            for pdf in [true, false] {
+                let name = if pdf { "PDF" } else { "SVG" };
+                if ui.button(name).on_hover_text(hint).clicked() {
+                    self.export_drawing(pdf);
+                }
             }
         });
     }
@@ -757,6 +786,43 @@ impl GcodeCraftApp {
                 Ok(bytes) => dialogs::Picked::Export {
                     path,
                     bytes,
+                    notes: Vec::new(),
+                },
+                Err(why) => dialogs::Picked::Failed(format!("Could not export: {why}")),
+            })
+        });
+    }
+
+    /// Asks where to write a drawing of the design's solids, then writes it there: as a PDF
+    /// or an SVG file.
+    fn export_drawing(&mut self, pdf: bool) {
+        let Some(shapes) = self.shapes_to_export() else {
+            return;
+        };
+        let (paper, joined) = (self.design.paper, self.design.export_joined);
+        let title = shapes.first().map_or("design", |s| s.name()).to_string();
+        let (label, extension) = if pdf { ("PDF", "pdf") } else { ("SVG", "svg") };
+        self.ask_file(move || {
+            let path = rfd::FileDialog::new()
+                .add_filter(label, &[extension])
+                .set_file_name(format!("{title}.{extension}"))
+                .save_file()?;
+            let shapes = match joined {
+                true => io::join_overlapping(shapes, false),
+                false => Ok(shapes),
+            };
+            let sheets = shapes.and_then(|shapes| {
+                let meshes: Vec<&Mesh> = shapes.iter().map(|s| s.mesh()).collect();
+                sheet::drawing(&meshes, &title, paper)
+            });
+            Some(match sheets {
+                Ok(sheets) => dialogs::Picked::Export {
+                    path,
+                    bytes: if pdf {
+                        sheet::to_pdf(&sheets)
+                    } else {
+                        sheet::to_svg(&sheets).into_bytes()
+                    },
                     notes: Vec::new(),
                 },
                 Err(why) => dialogs::Picked::Failed(format!("Could not export: {why}")),
@@ -1122,6 +1188,7 @@ impl GcodeCraftApp {
         tab.draw_finding(&painter, cam, rect);
         tab.draw_cut_plane(&painter, cam, rect);
         tab.draw_marks(&painter, cam, rect);
+        tab.draw_notes(&painter, cam, rect);
         let first = tab.first_face().map(|(_, face)| face);
         for face in face.iter().map(|(_, face)| face).chain(first) {
             view::draw_face(&painter, cam, rect, &face.triangles, true);

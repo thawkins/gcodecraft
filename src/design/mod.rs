@@ -25,6 +25,7 @@ pub mod lineart;
 pub mod marks;
 pub mod measure;
 pub mod mold;
+pub mod notes;
 pub mod outline;
 pub mod paint;
 pub mod parts;
@@ -37,6 +38,7 @@ pub mod rib;
 pub mod scene;
 pub mod section;
 pub mod shape_icon;
+pub mod sheet;
 pub mod sketch;
 mod sketch_file;
 pub mod snap;
@@ -53,6 +55,7 @@ use crate::geometry::Vec3;
 use body::{Body, BodyKind};
 use bundle::Bundle;
 use marks::{Mark, MarkKind};
+use notes::Note;
 use sketch::Sketch;
 use std::collections::HashSet;
 use std::fmt;
@@ -98,6 +101,7 @@ id_type!(PlateId, "p", "Names one design plate.");
 id_type!(BodyId, "b", "Names one body.");
 id_type!(BundleId, "u", "Names one bundle.");
 id_type!(SketchId, "s", "Names one sketch.");
+id_type!(NoteId, "n", "Names one note.");
 id_type!(MarkId, "g", "Names one reference point or guide line.");
 
 /// A design plate: bodies belong to the plate they stand on.
@@ -169,6 +173,7 @@ pub struct Design {
     pub workplane: Option<Workplane>,
     /// Reference points and guide lines.
     pub marks: Vec<Mark>,
+    pub notes: Vec<Note>,
     pub sketches: Vec<Sketch>,
     /// The filaments chosen for colours; other colours are numbered as they come up.
     filaments: Vec<(paint::Colour, u8)>,
@@ -192,6 +197,7 @@ impl Default for Design {
             bundles: Vec::new(),
             workplane: None,
             marks: Vec::new(),
+            notes: Vec::new(),
             sketches: Vec::new(),
             filaments: Vec::new(),
             next_id: 2,
@@ -267,6 +273,7 @@ impl Design {
         self.plates.len() == 1
             && self.bodies.is_empty()
             && self.marks.is_empty()
+            && self.notes.is_empty()
             && self.sketches.is_empty()
             && self.workplane.is_none()
     }
@@ -295,10 +302,19 @@ impl Design {
         unique(bodies.iter().map(|(b, _)| b.id))?;
         let bundles = unique(self.bundles.iter().map(|b| b.id))?;
         unique(self.marks.iter().map(|m| m.id))?;
+        unique(self.notes.iter().map(|n| n.id))?;
         unique(self.sketches.iter().map(|s| s.id))?;
         require(&plates, self.active_plate, || "The design".into())?;
         for mark in &self.marks {
             require(&plates, mark.plate, || format!("Guide {}", mark.id))?;
+        }
+        let own: HashSet<BodyId> = self.bodies.iter().map(|b| b.id).collect();
+        for note in &self.notes {
+            let item = || format!("Note {}", note.id);
+            match note.anchor {
+                notes::Anchor::Place { plate, .. } => require(&plates, plate, item)?,
+                notes::Anchor::Body { id, .. } => require(&own, id, item)?,
+            }
         }
         for sketch in &self.sketches {
             require(&plates, sketch.plate, || format!("Sketch {}", sketch.id))?;
@@ -396,6 +412,7 @@ impl DesignDoc {
         let answer = change(&mut design);
         design.bodies.iter_mut().for_each(Body::clamp);
         design.tidy_bundles();
+        design.tidy_notes(&self.design);
         design.workplane.iter_mut().for_each(Workplane::clamp);
         design.marks.iter_mut().for_each(|m| m.kind.clamp());
         design.sketches.iter_mut().for_each(Sketch::clamp);

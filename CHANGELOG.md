@@ -58,8 +58,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   settings; "Slice plate" also slices. STL, OBJ, 3MF and STEP files opened or dropped on
   the Design page become shapes, and the design can be exported in the same formats. Its
   outline from above can be saved as SVG or DXF with true arcs and circles, and the view as
-  an SVG line drawing or a PNG picture. A mesh with few faces can be made exact, so that it
-  can be rounded and hollowed.
+  an SVG line drawing or a PNG picture. A drawing at true size, with
+  three views, hidden edges, sizes and a hole table, can be saved as PDF or SVG. A mesh with
+  few faces can be made exact, so that it can be rounded and hollowed. Notes can be pinned
+  to shapes and places.
   `--design` opens the program on it, and `--design-fixture box` or `bracket` with a
   demo in it, also for `--screenshot`; adding `--preview` slices the demo. The program still starts on Prepare.
 

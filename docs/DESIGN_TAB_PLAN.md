@@ -78,7 +78,7 @@ below.
 | M3 | Edge treatments and body ops | FR-7.1..7.9 | 18-25 days | 0.4.0 | Done 2026-12-24 |
 | M4 | Sketches and body creation | FR-2.3 (sketch), FR-8.1..8.7 | 17-23 days | 0.5.0 | Done 2026-12-24 |
 | M5 | Fitting parts and print checks | FR-3.4, FR-9.1..9.6, FR-10.1..10.4 | 22-29 days | 0.6.0 | Done 2026-12-24 |
-| M6 | Print preparation and export | FR-2.6, FR-7.10, FR-10.5..10.6, FR-11.2..11.7 | 14-19 days | 0.7.0 | In progress |
+| M6 | Print preparation and export | FR-2.6, FR-7.10, FR-10.5..10.6, FR-11.2..11.7 | 14-19 days | 0.7.0 | Done 2026-12-24 |
 | M7 | Polish and parity | FR-3.5, FR-5.9, FR-14.4, FR-15.1..15.4 | 11-15 days | 0.8.0 | Planned |
 
 The task estimates add up to 152 working days (129-176 across the range
@@ -195,13 +195,10 @@ A6).
 | M6.3 | **Colour export formats.** **Done 2026-12-24.** 3MF with names, colours and filament number; OBJ with colours; keep-overlapping option; one-click 3MF export of the active plate. | Tests: exported 3MF/OBJ contain names and colours; keep-overlapping writes whole bodies. | 2.5 |
 | M6.4 | **SVG, DXF and PNG export.** **Done 2026-12-24.** Top view as SVG/DXF with true arcs and circles; current view as SVG line art; current view as PNG. | Tests: exported square/round profile dimensions match; SVG/DXF parse back to the expected area; PNG size matches view. | 2 |
 | M6.5 | **STEP import/export and make exact.** **Done 2026-12-24.** Gated on M3.1: write solids as STEP and read STEP into bodies; make-exact rebuilds a mesh as a body; if the chosen kernel lacks it, the menu entries are disabled with a reason. | Tests: STEP round trip volume within tolerance (if available); disabled state otherwise. Decision recorded in spec section 7.2. | 3 |
-| M6.6 | **1:1 drawing export (PDF/SVG).** Front, top and right views in first-angle layout, bordered sheet, title block, hidden edges, overall dimensions, hole tables; page sizes A4/A3/Letter/Tabloid, multi-page for larger drawings. | Tests: view projection coordinates; drawing dimensions at 1:1; dimensions and hole tables present (SVG first; PDF included if the writer is added in this task). | 3 |
-| M6.7 | **Notes.** Text notes anchored to a point or body, shown in the view, saved with the design. | Tests: note position/round trip; toggling visibility. | 1 |
+| M6.6 | **1:1 drawing export (PDF/SVG).** **Done 2026-12-24.** Front, top and right views in first-angle layout, bordered sheet, title block, hidden edges, overall dimensions, hole tables; page sizes A4/A3/Letter/Tabloid, multi-page for larger drawings. | Tests: view projection coordinates; drawing dimensions at 1:1; dimensions and hole tables present (SVG first; PDF included if the writer is added in this task). | 3 |
+| M6.7 | **Notes.** **Done 2026-12-24.** Text notes anchored to a point or body, shown in the view, saved with the design. | Tests: note position/round trip; toggling visibility. | 1 |
 
-Note: the repository has no PDF writer today (no PDF code exists under `src/`).
-M6.6 starts by confirming that, then either adds a small vector PDF writer
-(paths and text on A4/A3/Letter/Tabloid pages) or ships SVG drawing export first
-and adds PDF as a follow-up task; the estimate assumes the SVG path first.
+Note: M6.6 added a small PDF writer (lines and text) in `src/design/sheet.rs`.
 
 ## M7: Polish and parity (0.8.0)
 

@@ -106,6 +106,14 @@ fn changes(before: &Design, after: &Design) -> String {
             };
             format!("{verb} a guide")
         }
+        None if before.notes != after.notes => {
+            let verb = match after.notes.len().cmp(&before.notes.len()) {
+                Ordering::Greater => "Added",
+                Ordering::Less => "Deleted",
+                Ordering::Equal => "Changed",
+            };
+            format!("{verb} a note")
+        }
         None if before.sketches != after.sketches => {
             let new = |s: &&Sketch| before.sketches.iter().all(|was| was != *s);
             let gone = |s: &&Sketch| after.sketches.iter().all(|now| now.id != s.id);
