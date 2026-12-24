@@ -69,10 +69,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   by step, and the panels too, for more room (F11) or to show the design (F5).
   `--design` opens the program on it, and `--design-fixture box` or `bracket` with a
   demo in it, also for `--screenshot`; adding `--preview` slices the demo. The program still starts on Prepare.
+- A manual for designing, slicing and printing parts, `docs/DESIGN_MANUAL.md`, with six
+  worked examples and screenshots.
 
 ### Fixed
 
 - Picking a tool on the Design tab no longer counts as an unsaved change.
+- The Edges tool now picks visible edges anywhere in the view, not only near its middle.
 - The README licence link now opens the project's `LICENSE` file.
 
 ## [0.0.1-alpha.6] - 2026-12-24
