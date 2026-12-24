@@ -315,6 +315,11 @@ impl DesignTab {
         clicked
     }
 
+    /// Whether every shape of the design as it is now has been worked out.
+    pub(super) fn is_ready(&self) -> bool {
+        self.scene.is_current(&self.doc)
+    }
+
     /// Whether shapes are still being worked out.
     pub(super) fn is_working(&self) -> bool {
         self.scene.progress().is_some() || self.grouping.is_some()
@@ -599,6 +604,13 @@ impl GcodeCraftApp {
         true
     }
 
+    /// Sends the design to Prepare and slices the plate.
+    pub(super) fn slice_design(&mut self) {
+        if self.send_design() {
+            self.start_slice();
+        }
+    }
+
     /// "Slice plate" and "Send to Prepare", where Prepare has its own buttons.
     fn design_buttons(&mut self, ui: &mut Ui) {
         ui.spacing_mut().item_spacing.y = 8.0;
@@ -612,9 +624,8 @@ impl GcodeCraftApp {
             if slice
                 .on_hover_text("Send the design to Prepare and slice the plate")
                 .clicked()
-                && self.send_design()
             {
-                self.start_slice();
+                self.slice_design();
             }
             let send = ui.add_sized(size, egui::Button::new(label("Send to Prepare")));
             if send
@@ -1049,6 +1060,21 @@ mod tests {
         assert!(from_centre.len() > 1000);
         let nearest = from_centre.iter().copied().fold(f32::MAX, f32::min);
         assert!((9.9..11.0).contains(&nearest), "{nearest}");
+    }
+
+    #[test]
+    fn test_the_demo_bracket_is_sliced_as_one_object() {
+        let mut app = GcodeCraftApp::for_tests();
+        let build = crate::design::fixture::named("bracket").expect("a demo");
+        app.design.open_fixture(build);
+        assert!(!app.design.is_ready(), "not worked out yet");
+        work_out(&mut app);
+        assert!(app.design.is_ready());
+        app.slice_design();
+        assert_eq!(app.objects.len(), 1, "{}", app.status);
+        assert_eq!(app.objects[0].name, "Bracket");
+        finish_slice(&mut app);
+        assert!(app.slice_is_current(), "{}", app.status);
     }
 
     #[test]

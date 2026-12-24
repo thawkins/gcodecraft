@@ -11,6 +11,21 @@ Status:
 * **Simpler**: a smaller version of the same idea.
 * **Not yet**: left out this round.
 
+## Designing models (src/design/, src/app/design_ui.rs)
+
+The Design tab is GcodeCraft's own. It is being built in steps, listed in
+[docs/DESIGN_TAB_PLAN.md](docs/DESIGN_TAB_PLAN.md).
+
+| Feature | GcodeCraft |
+|---|---|
+| Basic shapes | **Yes (new)**: box, cylinder, cone, sphere, tube, torus, wedge, prism and pyramid, added with one click |
+| Move, size and turn | **Yes (new)**: handles in the view (M, S, R), or exact numbers on the Properties card; also name, colour, hide, lock, duplicate and mirror |
+| Holes and groups | **Yes (new)**: a shape marked as a hole (H) is cut out of the solids it is grouped with (Ctrl+G). Intersect keeps only what the shapes share; Merge makes one fixed shape; Ungroup (Ctrl+Shift+G) gives the parts back |
+| Undo / redo | **Yes (new)**: the Design tab has its own steps, and the Edit menu names each one |
+| Import and export | **Yes (new)**: STL, OBJ and 3MF, the whole design or the selection. Exported 3MF files carry names and colours; colours are not read back in |
+| Send to Prepare, Slice plate | **Yes (new)**: puts each solid on the plate as an object. Sending again replaces it and keeps its own print settings |
+| Snapping, aligning, measuring, sketches, text, rounded edges | Not yet |
+
 ## Preparing models
 
 | Feature | GcodeCraft |
@@ -42,6 +57,7 @@ and Save project as… (Ctrl+Shift+S), plus Add model and Export G-code. A proje
 (`.gcodecraft`, JSON) holds:
 * every object on the plate: name, shape (stored in the file, so the original STL/3MF
   may move), position, rotation and scale
+* the design on the Design tab, if there is one
 * all process settings, the quality preset and the filament with its temperatures
 * the printer profile with all its edited values (plate size, nozzle, retraction, purge,
   Klipper)

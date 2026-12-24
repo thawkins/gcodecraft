@@ -265,6 +265,8 @@ pub struct GcodeCraftApp {
     advanced: bool,
     /// "Send print" was pressed before slicing: send once the slice is ready.
     send_after_slice: bool,
+    /// Send the demo design to Prepare and slice it once its shapes are finished.
+    slice_design_when_ready: bool,
     /// The project file this plate was opened from or saved to.
     project_path: Option<PathBuf>,
     /// The plate and settings as last saved or opened (to notice unsaved changes).
@@ -345,6 +347,7 @@ impl GcodeCraftApp {
         }
         if let Some(build) = start.design_fixture {
             app.design.open_fixture(build);
+            app.slice_design_when_ready = start.slice_on_start;
         }
         if start.device_page {
             app.mode = Mode::Printer;
@@ -420,6 +423,7 @@ impl GcodeCraftApp {
             process_tab: ProcessTab::Global,
             advanced: false,
             send_after_slice: false,
+            slice_design_when_ready: false,
             project_path: None,
             saved_fingerprint: String::new(),
             layer_events: Vec::new(),
@@ -2283,6 +2287,10 @@ impl eframe::App for GcodeCraftApp {
         let ctx = ui.ctx().clone();
         self.poll_slice(&ctx);
         self.poll_file_dialog();
+        if self.slice_design_when_ready && self.design.is_ready() {
+            self.slice_design_when_ready = false;
+            self.slice_design();
+        }
         // Last frame's change becomes an undo step once the edit is finished: no mouse
         // button held and no field being typed in.
         let idle = !ctx.input(|i| i.pointer.any_down()) && ctx.memory(|m| m.focused().is_none());
