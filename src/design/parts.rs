@@ -2,13 +2,17 @@
 //! part is one table entry: its measurements, sizes to pick from, and how it is built.
 
 mod boxes;
+mod decor;
 mod fasteners;
 mod gears;
+mod gridfinity;
 mod hinges;
+mod plates;
 mod pockets;
 mod pulleys;
 mod shaping;
 mod thread;
+mod writing;
 
 use super::body::{Body, BodyKind};
 use super::check_triangles;
@@ -28,6 +32,9 @@ pub enum What {
     Angle(f64, f64),
     /// The number of one of these names.
     Choice(&'static [&'static str]),
+    /// Something typed, kept as the values' text: a sort can have one of these. This is
+    /// what a new part has.
+    Text(&'static str),
 }
 
 /// One measurement of a part.
@@ -108,12 +115,24 @@ pub static SORTS: &[&Sort] = &[
     &boxes::LID,
     &hinges::HINGE,
     &hinges::CHAIN,
+    &gridfinity::BIN,
+    &gridfinity::BASEPLATE,
     &gears::SPUR,
     &gears::WORM,
     &gears::WHEEL,
     &pulleys::BELT,
     &pulleys::V_GROOVE,
     &pulleys::ROPE,
+    &plates::PATTERN_PLATE,
+    &plates::HOLE_GRID,
+    &plates::HOLE_RING,
+    &plates::FAN_GRILLE,
+    &plates::FAN_DUCT,
+    &writing::TEXT,
+    &writing::NAME_TAG,
+    &decor::SPRING,
+    &decor::VASE,
+    &decor::CUTTER,
 ];
 
 /// The measurements of one part, in the order of its sort's fields.
@@ -121,16 +140,35 @@ pub static SORTS: &[&Sort] = &[
 pub struct Values {
     sort: &'static Sort,
     numbers: Vec<f64>,
+    text: String,
 }
 
 impl Values {
     pub fn new(sort: &'static Sort) -> Self {
         let numbers = sort.fields.iter().map(|f| f.new).collect();
-        Self { sort, numbers }
+        let typed = |f: &Field| match f.what {
+            What::Text(new) => Some(new),
+            What::Length(..) | What::Count(..) | What::Angle(..) | What::Choice(_) => None,
+        };
+        let text = sort.fields.iter().find_map(typed).unwrap_or_default();
+        Self {
+            sort,
+            numbers,
+            text: text.into(),
+        }
     }
 
     pub fn sort(&self) -> &'static Sort {
         self.sort
+    }
+
+    /// What was typed, for a sort that has text.
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    pub fn set_text(&mut self, text: &str) {
+        self.text = text.into();
     }
 
     /// The fields with their numbers, to change.
@@ -180,6 +218,7 @@ impl Values {
             *value = match field.what {
                 What::Length(least, most) | What::Angle(least, most) => v.clamp(least, most),
                 What::Count(least, most) => v.round().clamp(least.into(), most.into()),
+                What::Text(_) => 0.0,
                 What::Choice(names) => v.round().clamp(0.0, names.len() as f64 - 1.0),
             };
         }

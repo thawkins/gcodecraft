@@ -1,6 +1,7 @@
 //! Simple solids that parts are put together from.
 
 use super::super::kernel::{filled, has_no_surface, Kernel, RustManifold};
+use super::super::section::Section;
 use super::super::sketch::Vec2;
 use crate::geometry::Vec3;
 use crate::model::{Mesh, Triangle};
@@ -56,6 +57,26 @@ pub(super) fn upright(outline: &[Vec2], low: f64, high: f64) -> Result<Solid, St
     stacked(&[(outline.to_vec(), low), (outline.to_vec(), high)])
 }
 
+/// An upright solid with this section.
+pub(super) fn raised(section: &Section, low: f64, high: f64) -> Solid {
+    Solid::raised(section, high - low).moved(0.0, 0.0, low)
+}
+
+/// The area between two circles.
+pub(super) fn ring(outer: f64, inner: f64) -> Section {
+    let round = |radius: f64| Section::filled(&[polygon(ROUND, radius, 0.0)]);
+    if inner <= 0.0 {
+        return round(outer);
+    }
+    round(outer).without(&round(inner))
+}
+
+/// An outline with even corners, the first one at this angle in radians.
+pub(super) fn polygon(sides: u32, radius: f64, from: f64) -> Vec<Vec2> {
+    let turn = |i: u32| from + TAU * f64::from(i) / f64::from(sides);
+    (0..sides).map(|i| Vec2::polar(radius, turn(i))).collect()
+}
+
 /// A solid along X whose outline is given in Y and Z.
 pub(super) fn along_x(outline: &[Vec2], from: f64, to: f64) -> Result<Solid, String> {
     Ok(upright(outline, from, to)?.rotated(90.0, 0.0, 90.0))
@@ -91,11 +112,8 @@ pub(super) fn block(low: [f64; 3], high: [f64; 3]) -> Result<Solid, String> {
 /// A solid turned around the Z axis: `side` runs upwards, each place a radius (not 0) and a
 /// height. With few `sides`, the radius is that of the corners.
 pub(super) fn turned(side: &[(f64, f64)], sides: u32) -> Result<Solid, String> {
-    let ring = |radius: f64| {
-        let turn = |i: u32| TAU * f64::from(i) / f64::from(sides);
-        (0..sides).map(|i| Vec2::polar(radius, turn(i))).collect()
-    };
-    let rings: Vec<(Vec<Vec2>, f64)> = side.iter().map(|(r, z)| (ring(*r), *z)).collect();
+    let ring = |(radius, z): &(f64, f64)| (polygon(sides, *radius, 0.0), *z);
+    let rings: Vec<(Vec<Vec2>, f64)> = side.iter().map(ring).collect();
     stacked(&rings)
 }
 

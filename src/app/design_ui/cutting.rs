@@ -4,6 +4,7 @@
 use super::properties::mm_field;
 use super::*;
 use crate::design::cut::{Keep, Stretch};
+use crate::design::mold::MoldSize;
 use crate::design::primitive::{MAX_SIZE_MM, MIN_SIZE_MM};
 use crate::geometry::Bounds;
 
@@ -44,6 +45,8 @@ pub(super) struct Cutting {
     stretch: f32,
     offset: f32,
     simplify: f32,
+    /// How thick the walls of a mold are.
+    mold: f32,
     /// Why the last button did nothing, until it is shown.
     why: Option<String>,
 }
@@ -57,6 +60,7 @@ impl Default for Cutting {
             stretch: 10.0,
             offset: 1.0,
             simplify: 0.1,
+            mold: 8.0,
             why: None,
         }
     }
@@ -111,7 +115,7 @@ impl DesignTab {
         let Some((_, bounds)) = self.to_cut() else {
             return;
         };
-        ui.collapsing("Cut, stretch, offset and simplify", |ui| {
+        ui.collapsing("Cut, stretch, offset, simplify, mold", |ui| {
             self.cutting.open = true;
             self.unfolded(ui, bounds.size());
         });
@@ -153,6 +157,7 @@ impl DesignTab {
             }
         });
         let (mut stretch, mut offset, mut simplify) = (false, false, false);
+        let mut mold = false;
         settings_grid(ui, "design_stretch", |ui| {
             let hint = format!("Pull the {beyond} away from the plane by this much");
             stretch = ui.button("Stretch").on_hover_text(hint).clicked();
@@ -166,6 +171,10 @@ impl DesignTab {
             simplify = ui.button("Simplify").on_hover_text(hint).clicked();
             super::edges::mm_value(ui, &mut now.simplify, 0.0);
             ui.end_row();
+            let hint = "Make the two halves of a mold around the shape, with walls this thick";
+            mold = ui.button("Mold").on_hover_text(hint).clicked();
+            super::edges::mm_value(ui, &mut now.mold, MIN_SIZE_MM);
+            ui.end_row();
         });
         if let Some(keep) = keep {
             self.split_selected(keep);
@@ -175,6 +184,9 @@ impl DesignTab {
         }
         if offset {
             self.rework_selected(GroupOp::Offset(self.cutting.offset));
+        }
+        if mold {
+            self.mold_selected();
         }
         if simplify {
             self.rework_selected(GroupOp::Simplify(self.cutting.simplify));
@@ -189,6 +201,22 @@ impl DesignTab {
         let id = body.id;
         self.settle();
         let made = self.try_change(|d| d.split(id, &plane, keep, &around, SIDES_GAP));
+        self.select_made(made);
+    }
+
+    /// Makes a mold around the selected body, as one undo step, and selects its halves.
+    fn mold_selected(&mut self) {
+        let Some((body, around)) = self.to_cut() else {
+            return;
+        };
+        let id = body.id;
+        let size = MoldSize {
+            wall: self.cutting.mold,
+            gap: 0.2,
+            pour: 6.0,
+        };
+        self.settle();
+        let made = self.try_change(|d| d.mold(id, &around, size));
         self.select_made(made);
     }
 

@@ -22,6 +22,7 @@ pub mod io;
 pub mod kernel;
 pub mod marks;
 pub mod measure;
+pub mod mold;
 pub mod outline;
 pub mod parts;
 pub mod pieces;

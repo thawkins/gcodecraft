@@ -174,6 +174,7 @@ fn body_json<'a>(body: &'a Body, meshes: &mut Vec<&'a Surface>) -> Value {
                 let value = match field.what {
                     What::Length(..) | What::Count(..) | What::Angle(..) => json!(value),
                     What::Choice(names) => json!(names.get(value as usize)),
+                    What::Text(_) => json!(part.values().text()),
                 };
                 (field.key.to_string(), value)
             };
@@ -427,6 +428,7 @@ fn part_from(v: &Value) -> Result<Part, String> {
     let sort = SORTS.iter().find(|s| s.id == id);
     let sort = sort.ok_or_else(|| format!("\"{id}\" is not a known part."))?;
     let mut values = Values::new(sort);
+    let mut typed = None;
     for (field, value) in values.fields_mut() {
         let saved = v.get("params").and_then(|p| p.get(field.key));
         let number = saved.and_then(|saved| match field.what {
@@ -435,8 +437,15 @@ fn part_from(v: &Value) -> Result<Part, String> {
                 let choice = names.iter().position(|n| Some(*n) == saved.as_str());
                 choice.map(|i| i as f64)
             }
+            What::Text(_) => {
+                typed = saved.as_str();
+                None
+            }
         });
         *value = number.unwrap_or(*value);
+    }
+    if let Some(text) = typed {
+        values.set_text(text);
     }
     let mirrored = v.get("mirrored").and_then(Value::as_bool);
     Part::of(values, mirrored.unwrap_or(false))
