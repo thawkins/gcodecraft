@@ -118,6 +118,7 @@ fn changes(before: &Design, after: &Design) -> String {
                 (None, None) => "Changed the sketches".into(),
             }
         }
+        None if before.filaments != after.filaments => "Chose a filament".into(),
         None if before.bundles != after.bundles => "Renamed a bundle".into(),
         None if before.bodies != after.bodies => "Changed the order".into(),
         None => "Changed the design".into(),
@@ -184,7 +185,9 @@ fn verb(was: &Body, now: &Body) -> &'static str {
         }
     } else if with(&|b| b.name = now.name.clone()) {
         "Renamed"
-    } else if with(&|b| b.colour = now.colour) {
+    } else if with(&|b| b.paint = now.paint.clone()) {
+        "Painted"
+    } else if with(&|b| (b.colour, b.paint) = (now.colour, now.paint.clone())) {
         "Coloured"
     } else if with(&|b| b.hole = now.hole) {
         if now.hole {

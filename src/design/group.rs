@@ -436,6 +436,7 @@ impl Design {
             rotation: Vec3::default(),
             pivot: Vec3::default(),
             features: Vec::new(),
+            paint: Vec::new(),
             visible: true,
             bundle: first
                 .bundle
@@ -631,6 +632,7 @@ impl Body {
         let pivot = [&mut self.pivot.x, &mut self.pivot.y, &mut self.pivot.z];
         *pivot[own] = -*pivot[own];
         self.features.iter_mut().for_each(|f| f.mirror(own));
+        self.paint.iter_mut().for_each(|p| p.mirror(own));
     }
 
     /// The surface where the body stands, before its features are worked in.

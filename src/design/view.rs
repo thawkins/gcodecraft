@@ -3,6 +3,7 @@
 use super::body::Body;
 use super::marks::MarkKind;
 use super::measure::Measurement;
+use super::paint::{self, Colour, Paint};
 use super::scene::{Evaluated, Scene};
 use super::sketch::Sketch;
 use super::snap::Guide;
@@ -153,9 +154,41 @@ struct PictureKey {
     hatch: Option<f32>,
 }
 
+/// A painted body's triangles by colour, and what they were sorted from.
+struct Painted {
+    shapes: u64,
+    colour: Colour,
+    paint: Vec<Paint>,
+    pieces: Vec<(Colour, Vec<Triangle>)>,
+}
+
+impl Painted {
+    fn of(body: &Body, shape: &Evaluated, scene: &Scene) -> Self {
+        let colours = paint::colours(&shape.mesh, body.colour, &scene.paint(body));
+        let mut pieces: Vec<(Colour, Vec<Triangle>)> = Vec::new();
+        for (triangle, colour) in shape.mesh.triangles.iter().zip(colours) {
+            match pieces.iter_mut().find(|(c, _)| *c == colour) {
+                Some((_, piece)) => piece.push(*triangle),
+                None => pieces.push((colour, vec![*triangle])),
+            }
+        }
+        Self {
+            shapes: scene.version(),
+            colour: body.colour,
+            paint: body.paint.clone(),
+            pieces,
+        }
+    }
+
+    fn is_current(&self, body: &Body, scene: &Scene) -> bool {
+        self.shapes == scene.version() && self.colour == body.colour && self.paint == body.paint
+    }
+}
+
 /// The last picture of the bodies, painted again only when something in it changed.
 #[derive(Default)]
 pub struct ViewCache {
+    painted: HashMap<BodyId, Painted>,
     key: Option<PictureKey>,
     texture: Option<egui::TextureHandle>,
 }
@@ -192,17 +225,35 @@ pub fn draw(
     };
     let size = key.size;
     if cache.changed(key) {
-        let solids: Vec<Solid> = view
-            .scene
-            .shown(design)
-            .map(|(body, shape)| Solid {
+        let is_painted = |b: &Body| !b.hole && !b.paint.is_empty() && view.opened.is_none();
+        cache
+            .painted
+            .retain(|id, _| design.body(*id).is_some_and(is_painted));
+        for (body, shape) in view.scene.shown(design).filter(|(b, _)| is_painted(b)) {
+            let there = cache.painted.get(&body.id);
+            if !there.is_some_and(|p| p.is_current(body, view.scene)) {
+                cache
+                    .painted
+                    .insert(body.id, Painted::of(body, shape, view.scene));
+            }
+        }
+        let mut solids: Vec<Solid> = Vec::new();
+        for (body, shape) in view.scene.shown(design) {
+            if let Some(painted) = cache.painted.get(&body.id) {
+                solids.extend(painted.pieces.iter().map(|([r, g, b], piece)| Solid {
+                    triangles: piece,
+                    color: Color32::from_rgb(*r, *g, *b),
+                }));
+                continue;
+            }
+            solids.push(Solid {
                 triangles: match view.opened.and_then(|o| o.solids.get(&body.id)) {
                     Some(left) => left,
                     None => &shape.mesh.triangles,
                 },
                 color: colour(body),
-            })
-            .collect();
+            });
+        }
         cache.texture = (!solids.is_empty()).then(|| {
             const STRIPE_POINTS: f32 = 4.0;
             let stripe = STRIPE_POINTS * size[0] as f32 / rect.width();

@@ -1667,7 +1667,8 @@ impl GcodeCraftApp {
             | gizmo::Tool::Align
             | gizmo::Tool::Measure
             | gizmo::Tool::Edges
-            | gizmo::Tool::Sketch => "",
+            | gizmo::Tool::Sketch
+            | gizmo::Tool::Paint => "",
         };
         if let Some(t) = tool_strip(ui, at, &gizmo::Tool::PREPARE, self.tool, hint) {
             self.tool = t;
@@ -2215,6 +2216,7 @@ impl GcodeCraftApp {
                 (egui::Key::T, gizmo::Tool::Measure),
                 (egui::Key::E, gizmo::Tool::Edges),
                 (egui::Key::K, gizmo::Tool::Sketch),
+                (egui::Key::P, gizmo::Tool::Paint),
             ]
             .into_iter()
             .find(|(k, _)| i.key_pressed(*k))

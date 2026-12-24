@@ -46,6 +46,7 @@ The Design tab is GcodeCraft's own. It is being built in steps, listed in
 | Clearance and support rib | **Yes (new)**: the smallest gap between selected shapes, or where they collide; right-click a face that hangs over to put a rib under it |
 | Volume, mass and filament | **Yes (new)**: for the selection and the whole design, as solid plastic |
 | Several design plates | **Yes (new)**: tabs above the Design view, arranging over as many plates as needed, and "Send all plates" |
+| Colour painting | **Yes (new)**: the Design tab's Paint tool colours faces and shapes; 3MF files carry the colours with filament numbers for other slicers. GcodeCraft's own slicer does not print painted faces yet |
 | Text | **Yes (new)**: solid text in a line or around a circle, and name tags, in two fonts. No Thai or Chinese letters yet |
 | Ready-made helpers | **Yes (new)**: Gridfinity bins and baseplates, hole patterns, pattern plates, fan grilles and ducts, springs, vases, cookie cutters, and a mold around a shape |
 

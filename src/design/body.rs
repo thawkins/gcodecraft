@@ -2,6 +2,7 @@
 
 use super::feature::Feature;
 use super::group::{Group, GroupOp, Surface};
+use super::paint::Paint;
 use super::parts::Part;
 use super::primitive::{within, Primitive, MAX_SIZE_MM};
 use super::solid::SketchSolid;
@@ -100,6 +101,8 @@ pub struct Body {
     pub pivot: Vec3,
     /// Red, green and blue.
     pub colour: [u8; 3],
+    /// Places with another colour. Later ones cover earlier ones.
+    pub paint: Vec<Paint>,
     /// Cuts its group's solids instead of adding to them.
     pub hole: bool,
     pub visible: bool,
@@ -123,6 +126,7 @@ impl Body {
             rotation: Vec3::default(),
             pivot: Vec3::default(),
             colour: NEW_BODY_COLOUR,
+            paint: Vec::new(),
             hole: false,
             visible: true,
             locked: false,
@@ -189,6 +193,7 @@ impl Body {
             BodyKind::Mesh(_) | BodyKind::Group(_) | BodyKind::Sketch(_) | BodyKind::Part(_) => {}
         }
         self.features.iter_mut().for_each(Feature::clamp);
+        self.clamp_paint();
         let place = |v: f32| within(v, -MAX_SIZE_MM, MAX_SIZE_MM, 0.0);
         let turn = |v: f32| if v.is_finite() { v % 360.0 } else { 0.0 };
         let (p, r, c) = (self.position, self.rotation, self.pivot);

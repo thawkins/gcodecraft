@@ -8,6 +8,7 @@ mod cutting;
 mod edges;
 mod marks;
 mod measuring;
+mod painting;
 mod parts;
 mod pivot;
 mod plates;
@@ -97,6 +98,7 @@ pub(super) struct DesignTab {
     checking: checking::Checking,
     sketching: sketching::Sketching,
     solids: solids::Solids,
+    painting: painting::Painting,
     /// Where the right-click menu was opened.
     clicked: Option<marks::Clicked>,
     /// The gap the Align tool leaves, in mm, and whether it brings the middles together.
@@ -135,6 +137,7 @@ impl Default for DesignTab {
             checking: Default::default(),
             sketching: Default::default(),
             solids: Default::default(),
+            painting: Default::default(),
             clicked: None,
             align_gap: 0.0,
             align_centred: true,
@@ -377,7 +380,7 @@ impl DesignTab {
 
     /// Whether the box around the selection is shown with this tool.
     fn shows_handles(&self) -> bool {
-        !matches!(self.tool, Tool::Edges | Tool::Sketch)
+        !matches!(self.tool, Tool::Edges | Tool::Sketch | Tool::Paint)
     }
 
     /// Whether a click with this tool is on a face rather than on a whole shape.
@@ -621,6 +624,9 @@ impl GcodeCraftApp {
             if self.design.tool == Tool::Edges {
                 card(ui, "Edges and faces", |ui| self.design.edges_card(ui));
             }
+            if self.design.tool == Tool::Paint {
+                card(ui, "Paint", |ui| self.design.paint_card(ui));
+            }
             if self.design.shows_sketches() {
                 let cam = &mut self.camera;
                 let mut wants_drawing = false;
@@ -665,12 +671,19 @@ impl GcodeCraftApp {
     fn export_buttons(&mut self, ui: &mut Ui) {
         let tab = &mut self.design;
         ui.checkbox(&mut tab.export_selected, "Only what is selected");
-        ui.checkbox(&mut tab.export_joined, "Join shapes that overlap");
+        ui.checkbox(&mut tab.export_joined, "Join shapes that overlap")
+            .on_hover_text(
+                "Shapes of one colour become one; of two colours, the later one in the list \
+                 is cut out of the other. Without this, each shape is written whole.",
+            );
         ui.horizontal(|ui| {
             for format in io::Format::ALL {
                 let hint = match format {
                     io::Format::Stl => "The shapes only",
-                    io::Format::Obj | io::Format::ThreeMf => "With names and colours",
+                    io::Format::Obj => "With names and colours",
+                    io::Format::ThreeMf => {
+                        "The whole plate in one file, with names, colours and filament numbers"
+                    }
                 };
                 if ui.button(format.label()).on_hover_text(hint).clicked() {
                     self.export_design(format);
@@ -688,15 +701,17 @@ impl GcodeCraftApp {
         tab.settle();
         tab.scene.update(&tab.doc);
         let only = tab.export_selected.then_some(&tab.selection);
-        let parts = match io::parts(&tab.doc, &tab.scene, only) {
-            Ok(parts) => parts,
+        let shapes = match io::shapes(&tab.doc, &tab.scene, only) {
+            Ok(shapes) => shapes,
             Err(why) => {
                 self.status = why;
                 return;
             }
         };
+        let design = tab.doc.design();
+        let filaments = design.filaments(design.active_plate);
         let joined = tab.export_joined;
-        let name = parts.first().map_or("design", |p| &p.name);
+        let name = shapes.first().map_or("design", |s| s.name());
         let name = format!("{name}.{}", format.extension());
         // Files have the plate's front left corner at zero, as slicers do.
         let origin = Vec3::new(self.printer.bed_x / 2.0, self.printer.bed_y / 2.0, 0.0);
@@ -705,19 +720,21 @@ impl GcodeCraftApp {
                 .add_filter(format.label(), &[format.extension()])
                 .set_file_name(name)
                 .save_file()?;
-            let parts = if joined {
-                io::join_overlapping(parts)
+            let shapes = if joined {
+                io::join_overlapping(shapes, format.has_colours())
             } else {
-                Ok(parts)
+                Ok(shapes)
             };
-            Some(match parts.and_then(|p| io::write(format, p, origin)) {
-                Ok(bytes) => dialogs::Picked::Export {
-                    path,
-                    bytes,
-                    notes: Vec::new(),
+            Some(
+                match shapes.and_then(|s| io::write(format, s, origin, &filaments)) {
+                    Ok(bytes) => dialogs::Picked::Export {
+                        path,
+                        bytes,
+                        notes: Vec::new(),
+                    },
+                    Err(why) => dialogs::Picked::Failed(format!("Could not export: {why}")),
                 },
-                Err(why) => dialogs::Picked::Failed(format!("Could not export: {why}")),
-            })
+            )
         });
     }
 
@@ -1053,6 +1070,9 @@ impl GcodeCraftApp {
         if tab.edges_in_view(&painter, cam, rect, free, response.clicked()) {
             ui.ctx().request_repaint();
         }
+        if let Some(why) = tab.paint_in_view(&painter, cam, rect, free, response.clicked()) {
+            self.status = why;
+        }
         let click = match (response.clicked(), response.double_clicked()) {
             (_, true) => sketching::Click::Double,
             (true, false) => sketching::Click::Single,
@@ -1124,6 +1144,7 @@ impl GcodeCraftApp {
                 "Click edges and faces of the selected shape to round, bevel or hollow it"
             }
             Tool::Sketch => "Draw lines and curves on the plate or the workplane",
+            Tool::Paint => "Click faces to give them a colour",
         };
         if let Some(tool) = tool_strip(ui, strip, &tools::TOOLS, self.design.tool, hint) {
             self.design.pick_tool(tool);
@@ -1686,11 +1707,12 @@ mod tests {
         let part = crate::formats::Part {
             name: "Lid".into(),
             colour: [0; 3],
+            faces: Vec::new(),
             mesh: Primitive::DEFAULTS[0].mesh(),
         };
         let file = TempProject::new("dropped");
         let path = file.0.with_extension("3mf");
-        let bytes = crate::formats::write_3mf(&[part.clone(), part]).expect("a file");
+        let bytes = crate::formats::write_3mf(&[part.clone(), part], &[]).expect("a file");
         std::fs::write(&path, bytes).expect("written");
         let mut app = GcodeCraftApp::for_tests();
         app.mode = Mode::Design;

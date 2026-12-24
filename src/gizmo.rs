@@ -28,6 +28,8 @@ pub enum Tool {
     Edges,
     /// Draw sketches in the Design view (no handles).
     Sketch,
+    /// Colour faces in the Design view (no handles).
+    Paint,
 }
 
 impl Tool {
@@ -45,6 +47,7 @@ impl Tool {
             Self::Measure => "Measure",
             Self::Edges => "Edges",
             Self::Sketch => "Sketch",
+            Self::Paint => "Paint",
         }
     }
 
@@ -59,6 +62,7 @@ impl Tool {
             Self::Measure => "T",
             Self::Edges => "E",
             Self::Sketch => "K",
+            Self::Paint => "P",
         }
     }
 }
@@ -214,9 +218,13 @@ pub fn handles(tool: Tool) -> Vec<Handle> {
         Tool::Move => vec![Handle::MoveX, Handle::MoveY],
         Tool::Scale => (0..8).map(Handle::ScaleCorner).collect(),
         Tool::Rotate => vec![Handle::RotateX, Handle::RotateY, Handle::RotateZ],
-        Tool::Face | Tool::Workplane | Tool::Align | Tool::Measure | Tool::Edges | Tool::Sketch => {
-            Vec::new()
-        }
+        Tool::Face
+        | Tool::Workplane
+        | Tool::Align
+        | Tool::Measure
+        | Tool::Edges
+        | Tool::Sketch
+        | Tool::Paint => Vec::new(),
     }
 }
 

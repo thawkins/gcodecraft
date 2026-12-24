@@ -43,7 +43,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   tags, springs, vases and cookie cutters. A mold in two halves can be made around a
   shape. A design can have several plates, shown one at a time by the tabs above the view;
   shapes can be moved between them and arranged, on more plates when one is full, and all
-  plates sent to Prepare together. A print check goes through the design layer by layer for
+  plates sent to Prepare together. With the Paint tool faces and whole shapes are given
+  colours, which 3MF files carry with filament numbers for multi-colour printing, and OBJ
+  files too; when joining shapes for export, different colours stay apart. A print check goes through the design layer by layer for
   thin walls, overhangs and parts that start in the air, and shows each place; gaps between
   shapes can be measured, a rib put under a face that hangs over, and volume, mass and
   filament length read off. The view can be turned to look from below. Shapes can be wrapped in a hull, grouped, with holes cut out, intersected,

@@ -6,6 +6,7 @@ use super::body::BodyKind;
 use super::group::Surface;
 use super::handoff;
 use super::kernel::{Kernel, RustManifold};
+use super::paint::{self, Colour, Paint};
 use super::pieces::{self, Piece, DRAWINGS};
 use super::scene::Scene;
 use super::underlay::Picture;
@@ -169,6 +170,14 @@ impl Format {
         }
     }
 
+    /// Whether a file of this kind says what colour things are.
+    pub fn has_colours(self) -> bool {
+        match self {
+            Self::Stl => false,
+            Self::Obj | Self::ThreeMf => true,
+        }
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Self::Stl => "STL",
@@ -178,29 +187,66 @@ impl Format {
     }
 }
 
-/// The visible solids as parts of a file, or only the selected ones. Gives the reason
-/// when there are none or one is not finished.
-pub fn parts(
+/// One solid to write to a file.
+#[derive(Clone, Debug)]
+pub struct Shape {
+    name: String,
+    colour: Colour,
+    /// Painted places, where they are on the plate.
+    paint: Vec<Paint>,
+    mesh: Mesh,
+}
+
+impl Shape {
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    fn into_part(self) -> Part {
+        let faces = match self.paint.is_empty() {
+            true => Vec::new(),
+            false => paint::colours(&self.mesh, self.colour, &self.paint),
+        };
+        Part {
+            name: self.name,
+            colour: self.colour,
+            faces,
+            mesh: self.mesh,
+        }
+    }
+}
+
+/// The visible solids of the active plate, or only the selected ones. Gives the reason when
+/// there are none or one is not finished.
+pub fn shapes(
     doc: &DesignDoc,
     scene: &Scene,
     only: Option<&Selection>,
-) -> Result<Vec<Part>, String> {
+) -> Result<Vec<Shape>, String> {
     let solids = handoff::solids(doc, scene, doc.design().active_plate, |b| {
         only.is_none_or(|s| s.contains(b.id))
     })?;
     Ok(solids
         .into_iter()
-        .map(|(body, done)| Part {
+        .map(|(body, done)| Shape {
             name: body.title().into(),
             colour: body.colour,
+            paint: scene.paint(body),
             mesh: done.mesh.clone(),
         })
         .collect())
 }
 
-/// Writes the parts as a file of this format. `origin` is added to every point; it takes
-/// the middle of the plate to where the file should have it.
-pub fn write(format: Format, mut parts: Vec<Part>, origin: Vec3) -> Result<Vec<u8>, String> {
+/// Writes the shapes as a file of this format. `origin` is added to every point; it takes
+/// the middle of the plate to where the file should have it. `filaments` has the number of
+/// each colour's filament.
+pub fn write(
+    format: Format,
+    shapes: Vec<Shape>,
+    origin: Vec3,
+    filaments: &[(Colour, u8)],
+) -> Result<Vec<u8>, String> {
+    let mut parts: Vec<Part> = shapes.into_iter().map(Shape::into_part).collect();
     let points = parts.iter_mut().flat_map(|p| &mut p.mesh.triangles);
     for v in points.flatten() {
         *v = *v + origin;
@@ -208,23 +254,25 @@ pub fn write(format: Format, mut parts: Vec<Part>, origin: Vec3) -> Result<Vec<u
     match format {
         Format::Stl => Ok(formats::write_stl(&parts)),
         Format::Obj => Ok(formats::write_obj(&parts)),
-        Format::ThreeMf => formats::write_3mf(&parts),
+        Format::ThreeMf => formats::write_3mf(&parts, filaments),
     }
 }
 
-/// Joins the parts that share space, directly or through others. Each result has the name
-/// and colour of its first part.
-pub fn join_overlapping(parts: Vec<Part>) -> Result<Vec<Part>, String> {
-    let mut joined: Vec<(Part, Bounds, RustManifold)> = Vec::new();
-    for part in parts {
-        let mut solid = RustManifold::from_mesh(&part.mesh)?;
-        let mut bounds = part.mesh.bounds();
+/// Joins the shapes that share space, directly or through others. Each result has the name
+/// and colour of its first shape. With `by_colour`, only those of the same colour are
+/// joined, and where two colours share space the later shape has it.
+pub fn join_overlapping(shapes: Vec<Shape>, by_colour: bool) -> Result<Vec<Shape>, String> {
+    let mut joined: Vec<(Shape, Bounds, RustManifold)> = Vec::new();
+    for mut shape in shapes {
+        let mut solid = RustManifold::from_mesh(&shape.mesh)?;
+        let mut bounds = shape.mesh.bounds();
         // Everything it touches becomes part of the first of them.
         let mut first: Option<usize> = None;
         let mut i = 0;
         while i < joined.len() {
-            let (_, other_bounds, other) = &joined[i];
-            let shares = boxes_meet(&bounds, other_bounds)
+            let (other_shape, other_bounds, other) = &joined[i];
+            let shares = (!by_colour || other_shape.colour == shape.colour)
+                && boxes_meet(&bounds, other_bounds)
                 && !solid.intersection(other).to_mesh().triangles.is_empty();
             if !shares {
                 i += 1;
@@ -233,8 +281,9 @@ pub fn join_overlapping(parts: Vec<Part>) -> Result<Vec<Part>, String> {
             solid = other.union(&solid);
             bounds.include(other_bounds.min);
             bounds.include(other_bounds.max);
-            if first.is_some() {
-                joined.remove(i);
+            if let Some(first) = first {
+                let (gone, ..) = joined.remove(i);
+                joined[first].0.paint.extend(gone.paint);
             } else {
                 first = Some(i);
                 i += 1;
@@ -242,14 +291,32 @@ pub fn join_overlapping(parts: Vec<Part>) -> Result<Vec<Part>, String> {
         }
         match first {
             Some(first) => {
-                joined[first].0.mesh = solid.to_mesh();
-                joined[first].1 = bounds;
-                joined[first].2 = solid;
+                let (there, its_bounds, its_solid) = &mut joined[first];
+                there.paint.append(&mut shape.paint);
+                there.mesh = solid.to_mesh();
+                (*its_bounds, *its_solid) = (bounds, solid);
             }
-            None => joined.push((part, bounds, solid)),
+            None => joined.push((shape, bounds, solid)),
         }
     }
-    Ok(joined.into_iter().map(|(part, ..)| part).collect())
+    let mut done = Vec::new();
+    for (i, (shape, bounds, solid)) in joined.iter().enumerate() {
+        let later = joined[i + 1..].iter();
+        let cutters = later.filter(|(_, other, _)| by_colour && boxes_meet(bounds, other));
+        let mut shape = shape.clone();
+        let mut left = None;
+        for (_, _, cutter) in cutters {
+            let whole = left.as_ref().unwrap_or(solid);
+            left = Some(whole.difference(cutter));
+        }
+        if let Some(left) = left {
+            shape.mesh = left.to_mesh();
+        }
+        if !shape.mesh.triangles.is_empty() {
+            done.push(shape);
+        }
+    }
+    Ok(done)
 }
 
 fn boxes_meet(a: &Bounds, b: &Bounds) -> bool {
@@ -342,10 +409,10 @@ mod tests {
         let folder = Folder::new("round-trip");
         let doc = sample();
         let origin = Vec3::new(110.0, 110.0, 0.0);
-        let sent = parts(&doc, &settled(&doc), None).expect("parts");
+        let sent = shapes(&doc, &settled(&doc), None).expect("parts");
         assert_eq!(sent.len(), 2);
         for format in Format::ALL {
-            let bytes = write(format, sent.clone(), origin).expect("written");
+            let bytes = write(format, sent.clone(), origin, &[]).expect("written");
             let path = folder.file(&format!("model.{}", format.extension()), &bytes);
             let (back, rest) = opened(path);
             assert!(
@@ -378,18 +445,18 @@ mod tests {
         let scene = settled(&doc);
         let mut selection = Selection::default();
         selection.set(Some(doc.design().bodies[1].id));
-        let some = parts(&doc, &scene, Some(&selection)).expect("parts");
+        let some = shapes(&doc, &scene, Some(&selection)).expect("parts");
         assert_eq!(some.len(), 1);
         assert_eq!(some[0].name, "Wedge");
         selection.set(Some(doc.design().bodies[2].id));
-        assert!(parts(&doc, &scene, Some(&selection)).is_err(), "a hole");
+        assert!(shapes(&doc, &scene, Some(&selection)).is_err(), "a hole");
     }
 
     #[test]
     fn test_colours_and_names_are_in_the_files() {
         let doc = sample();
-        let sent = parts(&doc, &settled(&doc), None).expect("parts");
-        let obj = write(Format::Obj, sent, Vec3::default()).expect("written");
+        let sent = shapes(&doc, &settled(&doc), None).expect("parts");
+        let obj = write(Format::Obj, sent, Vec3::default(), &[]).expect("written");
         let obj = String::from_utf8(obj).expect("text");
         assert!(obj.contains("\no Base_<1>_&_\"co\"\n") && obj.contains("\no Wedge\n"));
         let first = obj.lines().find(|l| l.starts_with("v ")).expect("a point");
@@ -407,13 +474,88 @@ mod tests {
             d.bodies[0].name = "First".into();
         })
         .expect("valid");
-        let sent = parts(&doc, &settled(&doc), None).expect("parts");
+        let sent = shapes(&doc, &settled(&doc), None).expect("parts");
         // The last box bridges the first two.
-        let joined = join_overlapping(sent).expect("joined");
+        let joined = join_overlapping(sent, false).expect("joined");
         let names: Vec<&str> = joined.iter().map(|p| p.name.as_str()).collect();
         assert_eq!(names, ["First", "Box"]);
         assert!((joined[0].mesh.bounds().size().x - 50.0).abs() < 1e-3);
         assert!(joined.iter().all(|p| is_watertight(&p.mesh)));
+    }
+
+    #[test]
+    fn test_shapes_of_two_colours_share_no_space() {
+        let mut doc = DesignDoc::default();
+        doc.edit(|d| {
+            for x in [0.0, 15.0, 30.0] {
+                let id = d.add_primitive(Primitive::DEFAULTS[0]);
+                d.body_mut(id).expect("just added").position.x = x;
+            }
+            d.bodies[1].colour = [255, 0, 0];
+            d.bodies[2].colour = [255, 0, 0];
+        })
+        .expect("valid");
+        let sent = shapes(&doc, &settled(&doc), None).expect("shapes");
+        let joined = join_overlapping(sent, true).expect("joined");
+        let wide = |i: usize| joined[i].mesh.bounds().size().x;
+        assert_eq!(joined.len(), 2);
+        // The first one gives way: 25 to 5 mm of the red ones, less its own 5.
+        assert!((wide(0) - 15.0).abs() < 1e-3 && (wide(1) - 35.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn test_painted_faces_have_their_filament_in_a_3mf_file() {
+        let mut doc = DesignDoc::default();
+        let red = [255, 0, 0];
+        doc.edit(|d| {
+            let id = d.add_primitive(Primitive::DEFAULTS[0]);
+            let body = d.body_mut(id).expect("just added");
+            let mesh = body.placed_mesh();
+            let up = Vec3::new(0.0, 0.0, 1.0);
+            let top = Paint {
+                at: up * 20.0,
+                normal: up,
+                flat: false,
+                colour: red,
+            };
+            body.paint(top, &mesh);
+            d.set_filament(red, 3);
+        })
+        .expect("valid");
+        let sent = shapes(&doc, &settled(&doc), None).expect("shapes");
+        let filaments = doc.design().filaments(doc.design().active_plate);
+        let write =
+            |format| write(format, sent.clone(), Vec3::default(), &filaments).expect("written");
+        let file = std::io::Cursor::new(write(Format::ThreeMf));
+        let mut zip = zip::ZipArchive::new(file).expect("a zip file");
+        let mut text = |name: &str| {
+            let mut text = String::new();
+            let mut file = zip.by_name(name).expect("in the file");
+            std::io::Read::read_to_string(&mut file, &mut text).expect("text");
+            text
+        };
+        let model = text("3D/3dmodel.model");
+        assert_eq!(model.matches("paint_color=\"0C\"").count(), 2, "{model}");
+        assert_eq!(model.matches("<triangle ").count(), 12);
+        for name in ["model_settings", "Slic3r_PE_model"] {
+            let config = text(&format!("Metadata/{name}.config"));
+            assert!(config.contains("key=\"extruder\" value=\"1\""), "{config}");
+        }
+        // PrusaSlicer finds an object without this empty.
+        let config = text("Metadata/Slic3r_PE_model.config");
+        assert!(
+            config.contains("<volume firstid=\"0\" lastid=\"11\">"),
+            "{config}"
+        );
+        let obj = String::from_utf8(write(Format::Obj)).expect("text");
+        let points = obj.lines().filter(|l| l.ends_with(" 1.000 0.000 0.000"));
+        assert_eq!(points.count(), 4);
+        // It reads back as one closed shape.
+        let folder = Folder::new("painted");
+        let imported = import(&[folder.file("a.3mf", &write(Format::ThreeMf))]);
+        assert!(imported.problems.is_empty() && imported.repaired.is_empty());
+        let imported = import(&[folder.file("a.obj", &write(Format::Obj))]);
+        assert!(imported.problems.is_empty(), "{:?}", imported.problems);
     }
 
     #[test]
@@ -422,6 +564,7 @@ mod tests {
         let cube = Part {
             name: String::new(),
             colour: [0; 3],
+            faces: Vec::new(),
             mesh: Primitive::DEFAULTS[0].mesh(),
         };
         let mut open = cube.clone();

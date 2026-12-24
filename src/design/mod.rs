@@ -24,6 +24,7 @@ pub mod marks;
 pub mod measure;
 pub mod mold;
 pub mod outline;
+pub mod paint;
 pub mod parts;
 pub mod pieces;
 pub mod place;
@@ -166,6 +167,8 @@ pub struct Design {
     /// Reference points and guide lines.
     pub marks: Vec<Mark>,
     pub sketches: Vec<Sketch>,
+    /// The filaments chosen for colours; other colours are numbered as they come up.
+    filaments: Vec<(paint::Colour, u8)>,
     /// The number for the next id. It only goes up, so a deleted item's id never comes
     /// back as something else.
     next_id: u32,
@@ -187,6 +190,7 @@ impl Default for Design {
             workplane: None,
             marks: Vec::new(),
             sketches: Vec::new(),
+            filaments: Vec::new(),
             next_id: 2,
         }
     }
