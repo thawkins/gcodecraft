@@ -1,7 +1,7 @@
 # Design tab: gcodekit6 Designer parity specification
 
 Status: approved, 2026-12-24. Baselines: GcodeCraft `0.0.1-alpha.6` plus the empty
-Design tab (commit `5cdaf97` on `claude/project-thread-wahfww`, not merged yet),
+Design tab (commit `5cdaf97`),
 and gcodekit6 `2.0.0-alpha.11` (commit `03307142`).
 
 This document extends [DESIGN_TAB_SPEC.md](DESIGN_TAB_SPEC.md) so that the Design tab
@@ -385,7 +385,7 @@ More than 2000 lines is refused with a message.
 
 | File | Responsibility | Uses `egui` |
 |---|---|---|
-| `src/design/outline.rs` | `Outline`, `Contour`: area, bounds, nesting, curve division, corner treatment, open-path offset | no |
+| `src/design/flat.rs` | `Outline`, `Contour`: area, bounds, nesting, curve division, corner treatment, open-path offset | no |
 | `src/design/shapes.rs` | `ProfileShape`, `ProfileBody`: outlines of basic shapes, sizes, limits | no |
 | `src/design/mechanical.rs` | Gear, sprocket, pulley and bracket outlines; the standards lists | no |
 | `src/design/text.rs` | Font lookup and glyph outlines | no |

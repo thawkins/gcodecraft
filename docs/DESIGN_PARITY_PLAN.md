@@ -12,7 +12,9 @@
 
 ## Global Constraints
 
-- Start from a branch that contains commit `5cdaf97` (the empty Design tab). Today it is only on `claude/project-thread-wahfww`.
+- Start from `main`, which has the parent plan's M0 to M2 since 2026-12-24.
+- `src/design/outline.rs` there draws silhouettes and `src/contour.rs` belongs to the slicer, so the 2D outlines of this plan are in `src/design/flat.rs`.
+- Code that only later tasks call carries `#[cfg_attr(not(test), expect(dead_code, reason = "..."))]` naming that task, which removes it.
 - Single binary crate, no `lib.rs`. Tests go in the inline `#[cfg(test)] mod tests` of each module, as in the parent plan (rule 4).
 - `slicer.rs`, `pipeline.rs`, `gcode.rs` and existing G-code assertions are not edited.
 - Only `draw.rs`, `tools.rs`, `view.rs` and `snap.rs` in `src/design/` may import `egui`.
@@ -50,13 +52,11 @@ bundles, and P15 covers M4.7; mark those parent tasks when each parity task land
 ### Task P1: Outlines, 2D operations and extrusion
 
 **Files:**
-- Create: `src/design/outline.rs`
-- Modify: `src/design/kernel.rs`, `src/design/mod.rs`, `src/main.rs` (the `design` module), `Cargo.toml` (move `manifold-rust` from dev-dependencies to dependencies)
-
-If the module is still compiled for tests alone (M0.4 not done), leave that as it is and leave `Cargo.toml` unchanged.
+- Create: `src/design/flat.rs`
+- Modify: `src/design/kernel.rs`, `src/design/mod.rs` (module line only)
 
 **Interfaces:**
-- Produces, in `outline.rs`:
+- Produces, in `flat.rs`:
   - `pub type P2 = [f64; 2];`
   - `pub struct Contour { pub points: Vec<P2>, pub closed: bool }`
   - `pub struct Outline { pub contours: Vec<Contour> }`
@@ -96,7 +96,7 @@ Kernel notes, checked against 0.19.10: extrude with `Manifold::from_impl(constru
 
 **Files:**
 - Create: `src/design/shapes.rs`
-- Modify: `src/design/outline.rs`, `src/design/mod.rs`
+- Modify: `src/design/flat.rs`, `src/design/mod.rs`
 
 **Interfaces:**
 - Consumes: P1.
@@ -106,7 +106,7 @@ Kernel notes, checked against 0.19.10: extrude with `Manifold::from_impl(constru
   - `pub struct ProfileBody { pub shape: ProfileShape, pub height: f64, pub line_width: f64, pub fillet: f64, pub chamfer: f64, pub offset: f64, pub keep_original: bool, pub lock_aspect: bool, pub mirrored: bool }` with `ProfileBody::new(shape, height)`
   - `ProfileShape::outline(&self) -> Result<Outline, String>` (only text can fail), `size(&self) -> P2`, `set_size(&mut self, size: P2)`, `sizable(&self) -> bool`, `aspect_fixed(&self) -> bool`, `clamp(&mut self)`
   - `ProfileBody::flat<F: Flat>(&self) -> Result<F, String>`, `solid<K: Kernel>(&self) -> Result<K, String>` (bottom at z = 0, centred on x and y)
-  - in `outline.rs`: `pub enum CornerCut { Round(f64), Flat(f64) }` and `pub fn cut_corners(o: &Outline, cut: CornerCut) -> Outline`
+  - in `flat.rs`: `pub enum CornerCut { Round(f64), Flat(f64) }` and `pub fn cut_corners(o: &Outline, cut: CornerCut) -> Outline`
 
 `cut_corners` treats each corner that turns 15 degrees or more. For a round, the tangent length is `radius * tan(turn / 2)`; for a flat, it is the distance itself. Both are limited to half of each neighbouring edge. The order in `flat` is: shape, mirror, fillet, chamfer, offset, then Keep original or stroke.
 
