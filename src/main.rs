@@ -15,6 +15,8 @@ mod bgcode;
 mod codec;
 mod contour;
 mod cut;
+#[cfg(test)]
+mod design;
 mod device_ui;
 mod formats;
 mod fsutil;
