@@ -42,6 +42,9 @@ The Design tab is GcodeCraft's own. It is being built in steps, listed in
 | Inserts and magnets | **Yes (new)**: holes for heat-set inserts and round magnets in the usual sizes |
 | Lids, hinges, cable chain | **Yes (new)**: a box and a lid that snaps, latches or takes a gasket; a hinge and a cable chain that are printed in one go |
 | Gears and pulleys | **Yes (new)**: gears, worms with their hollowed wheel, and pulleys for GT2 belts, V-belts and rope, with an optional bearing seat |
+| Print check | **Yes (new)**: finds thin walls, overhangs, parts that start in the air, tall parts with a small foot, parts off the plate and shapes that don't close; a click opens the view at that height with the place in red. Overhangs can be hatched, seen from below too |
+| Clearance and support rib | **Yes (new)**: the smallest gap between selected shapes, or where they collide; right-click a face that hangs over to put a rib under it |
+| Volume, mass and filament | **Yes (new)**: for the selection and the whole design, as solid plastic |
 | Text | Not yet |
 
 ## Preparing models

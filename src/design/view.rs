@@ -12,10 +12,11 @@ use super::{BodyId, DesignDoc, Selection};
 use crate::geometry::{Bounds, Vec3};
 use crate::gizmo;
 use crate::model::{PlacedObject, Triangle};
-use crate::raster::{self, Solid};
+use crate::raster::{self, Hatch, Solid};
 use crate::theme;
 use crate::view3d::{Camera, View};
 use eframe::egui::{self, vec2, Color32, Pos2, Rect, Shape, Stroke, TextureOptions, Vec2};
+use std::collections::HashMap;
 
 /// How far from the mouse, in points, a body can be and still be picked.
 const PICK_TOLERANCE: f32 = 4.0;
@@ -32,6 +33,17 @@ pub struct DesignView<'a> {
     pub selection: &'a Selection,
     /// The body under the mouse.
     pub hovered: Option<BodyId>,
+    /// Shows the solids cut open.
+    pub opened: Option<&'a Opened>,
+    /// Hatches faces that lean out from upright by more than this, in degrees.
+    pub hatch: Option<f32>,
+}
+
+/// The solids cut off at a height, to look inside.
+pub struct Opened {
+    pub at: f32,
+    /// What is left of each.
+    pub solids: HashMap<BodyId, Vec<Triangle>>,
 }
 
 /// What the mouse is on.
@@ -137,6 +149,8 @@ struct PictureKey {
     size: [usize; 2],
     revision: u64,
     shapes: u64,
+    opened: Option<f32>,
+    hatch: Option<f32>,
 }
 
 /// The last picture of the bodies, painted again only when something in it changed.
@@ -173,6 +187,8 @@ pub fn draw(
         size: picture_size(rect, painter.pixels_per_point()),
         revision: view.doc.revision(),
         shapes: view.scene.version(),
+        opened: view.opened.map(|o| o.at),
+        hatch: view.hatch,
     };
     let size = key.size;
     if cache.changed(key) {
@@ -180,12 +196,22 @@ pub fn draw(
             .scene
             .shown(design)
             .map(|(body, shape)| Solid {
-                triangles: &shape.mesh.triangles,
+                triangles: match view.opened.and_then(|o| o.solids.get(&body.id)) {
+                    Some(left) => left,
+                    None => &shape.mesh.triangles,
+                },
                 color: colour(body),
             })
             .collect();
         cache.texture = (!solids.is_empty()).then(|| {
-            let picture = raster::paint(cam, rect, size, &solids);
+            const STRIPE_POINTS: f32 = 4.0;
+            let stripe = STRIPE_POINTS * size[0] as f32 / rect.width();
+            let hatch = view.hatch.map(|angle| Hatch {
+                angle,
+                color: theme::DESIGN_PROBLEM,
+                stripe: stripe.round() as usize,
+            });
+            let picture = raster::paint(cam, rect, size, &solids, hatch);
             painter
                 .ctx()
                 .load_texture("design bodies", picture, TextureOptions::LINEAR)
@@ -324,8 +350,29 @@ pub fn draw_face(
     triangles: &[Triangle],
     picked: bool,
 ) {
+    fill_triangles(
+        painter,
+        cam,
+        rect,
+        triangles,
+        pick_color(picked).gamma_multiply(0.6),
+    );
+}
+
+/// Fills in a place that will not print well.
+pub fn draw_problem(painter: &egui::Painter, cam: &Camera, rect: Rect, triangles: &[Triangle]) {
+    let fill = theme::DESIGN_PROBLEM.gamma_multiply(0.85);
+    fill_triangles(painter, cam, rect, triangles, fill);
+}
+
+fn fill_triangles(
+    painter: &egui::Painter,
+    cam: &Camera,
+    rect: Rect,
+    triangles: &[Triangle],
+    fill: Color32,
+) {
     let view = View::new(cam, rect);
-    let fill = pick_color(picked).gamma_multiply(0.6);
     // One mesh, because polygons get softened edges, which stick out of thin triangles.
     let mut mesh = egui::Mesh::default();
     for t in triangles {
@@ -613,6 +660,8 @@ mod tests {
                 scene,
                 selection,
                 hovered: Some(id),
+                opened: None,
+                hatch: None,
             };
             frame(&ctx, cam, &view, &mut cache).is_some()
         };
@@ -621,7 +670,7 @@ mod tests {
         // Outlines are drawn on top, so picking a body out leaves the picture alone.
         selection.set(Some(id));
         assert!(!painted(&cam, &doc, &scene, &selection));
-        cam.orbit(vec2(10.0, 0.0));
+        cam.orbit(vec2(10.0, 0.0), 5.0);
         assert!(painted(&cam, &doc, &scene, &selection));
         doc.edit(|d| d.body_mut(id).expect("the body").colour = [1, 2, 3])
             .expect("valid");

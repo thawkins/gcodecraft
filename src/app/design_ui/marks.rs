@@ -105,6 +105,13 @@ impl DesignTab {
                 ui.close();
             }
         }
+        let under = face.as_ref().map(|(_, face)| face.clone());
+        if let Some(face) = under.filter(|f| f.normal.z < -0.05) {
+            if ui.button("Support rib under this face").clicked() {
+                self.add_rib(&face);
+                ui.close();
+            }
+        }
         if let Some(kind) = chosen {
             self.add_mark(kind);
         }

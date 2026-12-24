@@ -16,6 +16,12 @@ impl Mesh {
         Bounds::of(self.triangles.iter().flatten().copied())
     }
 
+    /// The surface of all triangles together, in square millimetres.
+    pub fn area(&self) -> f64 {
+        let area = |[a, b, c]: &Triangle| f64::from((*b - *a).cross(*c - *a).length()) / 2.0;
+        self.triangles.iter().map(area).sum()
+    }
+
     /// Moves the mesh so its footprint is centred on the origin and it rests on z = 0.
     pub fn recentred(mut self) -> Self {
         let b = self.bounds();

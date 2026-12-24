@@ -6,6 +6,7 @@
 //! until its own answer arrives the last good mesh of each body stays.
 
 use super::body::Body;
+use super::check::Subject;
 use super::kernel::{is_watertight, Kernel};
 use super::outline::Edges;
 use super::{check_triangles, BodyId, Design, DesignDoc};
@@ -24,11 +25,9 @@ pub struct Evaluated {
     /// For drawing its outline.
     pub edges: Edges,
     /// Cubic millimetres.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "for the measurements the plan has after M1")
-    )]
     pub volume: f64,
+    /// Square millimetres.
+    pub area: f64,
 }
 
 /// A body as its mesh was worked out from it. Two count as equal when they give the same
@@ -56,6 +55,7 @@ fn evaluate(_: BodyId, recipe: &Recipe) -> Answer {
         bounds: Bounds::of(mesh.triangles.iter().flatten().copied()),
         edges: Edges::of(&mesh),
         volume: solid.volume(),
+        area: mesh.area(),
         mesh,
     })
 }
@@ -216,6 +216,20 @@ impl Scene {
     /// The body's last good shape, if it has had one.
     pub fn body(&self, id: BodyId) -> Option<&Evaluated> {
         self.entries.get(&id)?.good.as_deref()
+    }
+
+    /// The solids that can be seen and that `wanted` says yes to, for checking elsewhere.
+    pub fn subjects(&self, design: &Design, wanted: impl Fn(&Body) -> bool) -> Vec<Subject> {
+        self.shown(design)
+            .filter(|(body, _)| !body.hole && wanted(body))
+            .filter_map(|(body, _)| {
+                Some(Subject {
+                    id: body.id,
+                    name: body.title().into(),
+                    shape: self.entries.get(&body.id)?.good.clone()?,
+                })
+            })
+            .collect()
     }
 
     /// Why the body's newest shape could not be worked out, if it could not.

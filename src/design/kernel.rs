@@ -3,6 +3,7 @@
 //! Everything else works through the `Kernel` trait, so the library doing the geometry
 //! can be replaced without touching the rest of the design code.
 
+use super::section::Section;
 use crate::geometry::Vec3;
 use crate::model::{Mesh, Triangle};
 use std::collections::HashMap;
@@ -23,6 +24,10 @@ pub trait Kernel: Sized {
     fn intersection(&self, other: &Self) -> Self;
     /// The same solid somewhere else.
     fn moved(&self, x: f64, y: f64, z: f64) -> Self;
+    /// The level cut through it at this height.
+    fn section(&self, z: f64) -> Section;
+    /// The smallest distance to the other solid, or `within` when that is less.
+    fn gap(&self, other: &Self, within: f64) -> f64;
     /// The same solid turned by these angles in degrees: about X, then Y, then Z.
     fn rotated(&self, x: f64, y: f64, z: f64) -> Self;
     /// The smallest solid without hollows that holds all these points.
@@ -140,6 +145,14 @@ impl Kernel for RustManifold {
 
     fn intersection(&self, other: &Self) -> Self {
         Self(self.0.intersection(&other.0))
+    }
+
+    fn section(&self, z: f64) -> Section {
+        Section(self.0.slice(z))
+    }
+
+    fn gap(&self, other: &Self, within: f64) -> f64 {
+        self.0.min_gap(&other.0, within)
     }
 
     fn moved(&self, x: f64, y: f64, z: f64) -> Self {

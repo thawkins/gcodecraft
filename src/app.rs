@@ -1844,7 +1844,7 @@ impl GcodeCraftApp {
         pointer: Option<egui::Pos2>,
     ) {
         match self.drag {
-            Drag::Orbit => self.camera.orbit(delta),
+            Drag::Orbit => self.camera.orbit(delta, 5.0),
             Drag::Pan => self.camera.pan(delta, rect),
             Drag::Move { index, grab } => {
                 let at = pointer.and_then(|at| self.camera.plate_point(at, rect));

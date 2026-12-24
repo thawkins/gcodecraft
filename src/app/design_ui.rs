@@ -3,6 +3,7 @@
 //!
 //! docs/DESIGN_TAB_PLAN.md lists what is still to come.
 
+mod checking;
 mod cutting;
 mod edges;
 mod marks;
@@ -16,6 +17,7 @@ mod tree;
 
 use super::*;
 use crate::design::body::{Body, BodyKind};
+use crate::design::check::Limits;
 use crate::design::fixture::Build;
 use crate::design::io;
 use crate::design::place;
@@ -91,6 +93,7 @@ pub(super) struct DesignTab {
     measuring: measuring::Measuring,
     edges: edges::Edges,
     cutting: cutting::Cutting,
+    checking: checking::Checking,
     sketching: sketching::Sketching,
     solids: solids::Solids,
     /// Where the right-click menu was opened.
@@ -128,6 +131,7 @@ impl Default for DesignTab {
             measuring: Default::default(),
             edges: Default::default(),
             cutting: Default::default(),
+            checking: Default::default(),
             sketching: Default::default(),
             solids: Default::default(),
             clicked: None,
@@ -637,6 +641,19 @@ impl GcodeCraftApp {
                     self.status = why;
                 }
             });
+            card(ui, "Print check", |ui| {
+                let printing = checking::Printing {
+                    limits: Limits {
+                        nozzle: self.printer.nozzle_diameter,
+                        support_angle: self.settings.support_angle,
+                        layer_height: self.settings.layer_height,
+                        room: Vec3::new(bed.0, bed.1, self.printer.max_z),
+                    },
+                    density: self.filament.density,
+                    diameter: self.filament.diameter,
+                };
+                self.design.check_card(ui, &mut self.camera, printing);
+            });
             card(ui, "Workplane", |ui| self.design.workplane_fields(ui));
             card(ui, "Guides", |ui| self.design.mark_list(ui, bed));
             card(ui, "Export", |ui| self.export_buttons(ui));
@@ -939,7 +956,8 @@ impl GcodeCraftApp {
                 tab.settle();
             }
         } else if response.dragged_by(egui::PointerButton::Primary) {
-            cam.orbit(response.drag_delta());
+            // Also from below, to see faces that hang over.
+            cam.orbit(response.drag_delta(), -89.0);
         } else if response.dragged() {
             cam.pan(response.drag_delta(), rect);
         }
@@ -981,12 +999,15 @@ impl GcodeCraftApp {
             doc: &tab.doc,
             scene: &tab.scene,
             selection: &tab.selection,
-            hovered,
+            hovered: hovered.or(tab.checking.body()),
+            opened: tab.checking.opened.as_ref(),
+            hatch: tab.checking.hatch.then_some(self.settings.support_angle),
         };
         view::draw(&painter, cam, rect, &shown, &mut tab.view_cache);
         if let Some(plane) = &tab.doc.design().workplane {
             view::draw_workplane(&painter, cam, rect, plane);
         }
+        tab.draw_finding(&painter, cam, rect);
         tab.draw_cut_plane(&painter, cam, rect);
         tab.draw_marks(&painter, cam, rect);
         let first = tab.first_face().map(|(_, face)| face);
