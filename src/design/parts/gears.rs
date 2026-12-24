@@ -483,10 +483,16 @@ mod tests {
         for (sort, sizes) in wheels {
             let mut values = Values::new(sort);
             sizes.iter().for_each(|(key, v)| values.set(key, *v));
-            let made = (1..=2500).rev().find_map(|bore| {
-                values.set("bore", f64::from(bore) / 10.0);
-                (sort.build)(&values).ok()
-            });
+            // Halves the range between a bore that fits and one that does not.
+            let (mut made, mut fits, mut refused) = (None, 0.0, 250.0);
+            for _ in 0..16 {
+                let bore = (fits + refused) / 2.0;
+                values.set("bore", bore);
+                match (sort.build)(&values) {
+                    Ok(mesh) => (made, fits) = (Some(mesh), bore),
+                    Err(_) => refused = bore,
+                }
+            }
             let wheel = Solid::from_mesh(&made.expect("a wheel")).expect("a closed solid");
             assert_eq!(
                 wheel.section(1.0).pieces().len(),
