@@ -197,6 +197,7 @@ Left floating tool strip, styled like Prepare's `tool_bar`
 | Hole | H | toggle the selection to hole (or solid) |
 | Group / Ungroup | G / Ctrl+Shift+G | boolean group (solid + holes), dissolve a group |
 | Measure | T | tape, framing square and protractor between picked points |
+| Edges | E | pick edges and faces of the selected body for fillet, chamfer and hollow |
 | Align | A | align bounds/centres on X/Y/Z, align faces (M2) |
 | Mirror | - | mirror the selection (copy or flip) |
 | Undo / Redo | Ctrl+Z / Ctrl+Y | named steps in the tooltip |

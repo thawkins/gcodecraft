@@ -1662,7 +1662,10 @@ impl GcodeCraftApp {
             gizmo::Tool::Scale => "Drag an orange corner to resize the selected model evenly",
             gizmo::Tool::Rotate => "Drag a red, green or blue ring to turn the selected model",
             gizmo::Tool::Face => "Click a flat face of a model to lay it on the plate",
-            gizmo::Tool::Workplane | gizmo::Tool::Align | gizmo::Tool::Measure => "",
+            gizmo::Tool::Workplane
+            | gizmo::Tool::Align
+            | gizmo::Tool::Measure
+            | gizmo::Tool::Edges => "",
         };
         if let Some(t) = tool_strip(ui, at, &gizmo::Tool::PREPARE, self.tool, hint) {
             self.tool = t;
@@ -2204,6 +2207,7 @@ impl GcodeCraftApp {
                 (egui::Key::W, gizmo::Tool::Workplane),
                 (egui::Key::A, gizmo::Tool::Align),
                 (egui::Key::T, gizmo::Tool::Measure),
+                (egui::Key::E, gizmo::Tool::Edges),
             ]
             .into_iter()
             .find(|(k, _)| i.key_pressed(*k))

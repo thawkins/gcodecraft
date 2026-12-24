@@ -8,7 +8,7 @@ use super::feature::Feature;
 use super::group::{Group, GroupOp};
 use super::primitive::{Primitive, ROUND_SIDES};
 use crate::geometry::Vec3;
-use crate::model::Mesh;
+use crate::model::{Mesh, Triangle};
 use cadrum::{DVec3, Edge, Face, Solid, Surface, SurfaceKind, Tessellation};
 use std::collections::{HashMap, HashSet};
 use std::f64::consts::TAU;
@@ -25,7 +25,76 @@ const NOT_EXACT: &str = "Only shapes made in the Design tab can be rounded or ho
 /// A body's shape with its features, with its middle at the origin. It can take a moment
 /// with many edges.
 pub fn mesh(body: &Body) -> Result<Mesh, String> {
-    triangles(&finished(body)?, longest(body.kind.size()))
+    triangles(&finished(body)?, longest(body.kind.size())).map(|(mesh, _)| mesh)
+}
+
+/// An edge of a body's exact shape, or a face of it.
+#[derive(Clone, Debug)]
+pub struct Part<Look> {
+    /// The point that names it in a feature.
+    pub name: Vec3,
+    /// Where it is on the plate.
+    pub look: Look,
+}
+
+/// What can be picked on a body: its edges as lines and its faces as triangles.
+#[derive(Clone, Debug, Default)]
+pub struct Parts {
+    pub edges: Vec<Part<Vec<Vec3>>>,
+    pub faces: Vec<Part<Vec<Triangle>>>,
+}
+
+/// The edges and faces of a body where it stands. Like `mesh`, it can take a moment.
+pub fn parts(body: &Body) -> Result<Parts, String> {
+    let size = body.kind.size();
+    let name = |p: Vec3| Vec3::new(p.x / size.x, p.y / size.y, p.z / size.z) * 2.0;
+    let place = |p: Vec3| p.turned(body.rotation) + body.position;
+    let mut parts = Parts::default();
+    for solid in finished(body)? {
+        for edge in sharp(&solid) {
+            let line = edge.approximation_segments(fineness(longest(size)));
+            let line: Vec<Vec3> = line.into_iter().map(single).collect();
+            let Some(middle) = halfway(&line) else {
+                continue;
+            };
+            parts.edges.push(Part {
+                name: name(middle),
+                look: line.iter().copied().map(place).collect(),
+            });
+        }
+        let (mesh, faces) = triangles(std::slice::from_ref(&solid), longest(size))?;
+        for face in solid.iter_face().map(Face::id) {
+            let of = mesh.triangles.iter().zip(&faces);
+            let of: Vec<Triangle> = of.filter(|(_, f)| **f == face).map(|(t, _)| *t).collect();
+            let area = |[a, b, c]: &Triangle| (*b - *a).cross(*c - *a).length();
+            let Some([a, b, c]) = of.iter().max_by(|a, b| area(a).total_cmp(&area(b))) else {
+                continue;
+            };
+            parts.faces.push(Part {
+                name: name((*a + *b + *c) * (1.0 / 3.0)),
+                look: of.iter().map(|t| t.map(place)).collect(),
+            });
+        }
+    }
+    Ok(parts)
+}
+
+/// The point halfway along a line. Its ends would not do as names: other edges have them too.
+fn halfway(line: &[Vec3]) -> Option<Vec3> {
+    let length = |ends: &[Vec3]| (ends[1] - ends[0]).length();
+    let mut left = line.windows(2).map(length).sum::<f32>() / 2.0;
+    for ends in line.windows(2) {
+        let long = length(ends);
+        if left <= long && long > 0.0 {
+            return Some(ends[0] + (ends[1] - ends[0]) * (left / long));
+        }
+        left -= long;
+    }
+    line.last().copied()
+}
+
+fn single(v: DVec3) -> Vec3 {
+    Vec3::new(v.x as f32, v.y as f32, v.z as f32)
 }
 
 fn point(v: Vec3) -> DVec3 {
@@ -270,8 +339,15 @@ fn with_feature(solids: &[Solid], feature: &Feature, size: Vec3) -> Result<Vec<S
             Feature::Shell { .. } => hollow(made),
             Feature::Fillet { .. } | Feature::Chamfer { .. } => true,
         };
-        let made = made.ok().filter(|m| m.volume() > 0.0 && good(m));
-        made.ok_or(why)
+        let fits = |made: Result<Solid, _>| made.ok().filter(|m| m.volume() > 0.0 && good(m));
+        fits(made).ok_or_else(|| {
+            let shell = matches!(feature, Feature::Shell { .. }) && !picked.is_empty();
+            if shell && fits(s.shell(-mm, [])).is_some() {
+                let why = "This face can't be left open, as when it runs on into a round edge.";
+                return format!("{why} Hollow the shape first and round it after.");
+            }
+            why
+        })
     };
     solids.iter().zip(&picked).map(work).collect()
 }
@@ -308,25 +384,27 @@ fn closest(
     (far <= limit).then_some((list, item))
 }
 
-/// The surface as triangles, about as fine as the basic shapes' own.
-fn triangles(solids: &[Solid], longest: f64) -> Result<Mesh, String> {
-    let fine = Tessellation {
+/// How closely triangles and lines follow a shape: about as the basic shapes' own do.
+fn fineness(longest: f64) -> Tessellation {
+    Tessellation {
         deflection_linear: (longest * 2e-4).max(0.01),
         deflection_angular: TAU / f64::from(ROUND_SIDES),
         relative_linear: false,
-    };
-    let made = Solid::mesh(solids, fine).map_err(went_wrong)?;
-    let at = |i: &usize| {
-        let v = made.vertices[*i];
-        Vec3::new(v.x as f32, v.y as f32, v.z as f32)
-    };
+    }
+}
+
+/// The surface as triangles, and the number of the face that each is on.
+fn triangles(solids: &[Solid], longest: f64) -> Result<(Mesh, Vec<u64>), String> {
+    let made = Solid::mesh(solids, fineness(longest)).map_err(went_wrong)?;
+    let at = |i: &usize| single(made.vertices[*i]);
     let corners = made.indices.as_chunks::<3>().0;
-    let triangles = corners.iter().map(|[a, b, c]| [at(a), at(b), at(c)]);
-    Ok(Mesh {
-        triangles: triangles
-            .filter(|[a, b, c]| a != b && b != c && a != c)
-            .collect(),
-    })
+    let (triangles, faces) = corners
+        .iter()
+        .map(|[a, b, c]| [at(a), at(b), at(c)])
+        .zip(made.face_ids.iter().copied())
+        .filter(|([a, b, c], _)| a != b && b != c && a != c)
+        .unzip();
+    Ok((Mesh { triangles }, faces))
 }
 
 #[cfg(test)]
@@ -336,6 +414,7 @@ mod tests {
     use super::super::kernel::Kernel;
     use super::super::{Design, DesignDoc};
     use super::*;
+    use crate::geometry::Bounds;
     use std::f64::consts::PI;
 
     fn body(shape: Primitive) -> Body {
@@ -469,6 +548,35 @@ mod tests {
     }
 
     #[test]
+    fn test_an_inside_corner_is_filled() {
+        let mut step = cube();
+        step.position = at(20.0, 0.0, 0.0);
+        step.resize(at(20.0, 20.0, 10.0));
+        step.position.z = 5.0;
+        let made = combine(GroupOp::Join, &[cube(), step.clone()]).expect("a shape");
+        let mut design = Design {
+            bodies: vec![cube(), step],
+            ..Default::default()
+        };
+        design.bodies[1].id = "b9".parse().expect("an id");
+        let ids: Vec<_> = design.bodies.iter().map(|b| b.id).collect();
+        let id = design.group(&ids, made).expect("a group");
+        let mut b = design.body(id).expect("the group").clone();
+        assert_volume(&b, 12000.0);
+        let edges = vec![at(0.0, 0.0, 0.0)];
+        b.features = vec![Feature::Fillet { radius: 4.0, edges }];
+        assert_volume(&b, 12000.0 + 20.0 * 16.0 * (1.0 - PI / 4.0));
+        let Feature::Fillet { edges, .. } = b.features.remove(0) else {
+            panic!("a fillet");
+        };
+        b.features = vec![Feature::Chamfer {
+            distance: 4.0,
+            edges,
+        }];
+        assert_volume(&b, 12000.0 + 20.0 * 8.0);
+    }
+
+    #[test]
     fn test_the_rim_of_a_hole_in_a_group() {
         let mut drill = round(4.0);
         drill.hole = true;
@@ -523,6 +631,46 @@ mod tests {
         let edges = vec![at(1.0, 1.0, 0.0), at(-1.0, 1.0, 0.0)];
         b.features = vec![Feature::Fillet { radius: 2.0, edges }];
         assert_volume(b, 3.0 * 8000.0 - 2.0 * 4.0 * (1.0 - PI / 4.0) * 20.0);
+    }
+
+    #[test]
+    fn test_the_parts_of_a_body_name_themselves() {
+        let mut b = round(10.0);
+        b.position = at(50.0, 0.0, 10.0);
+        let found = parts(&b).expect("parts");
+        // The line where the round side meets itself is not an edge.
+        assert_eq!((found.edges.len(), found.faces.len()), (2, 3));
+        for edge in &found.edges {
+            let whole = Bounds::of(edge.look.iter().copied());
+            assert!((whole.size() - at(20.0, 20.0, 0.0)).length() < 0.1);
+            assert!((whole.center().x - 50.0).abs() < 0.1);
+            // Rounding it by its name works, also when the body is sized.
+            let mut b = b.clone();
+            let edges = vec![edge.name];
+            b.features = vec![Feature::Fillet { radius: 1.0, edges }];
+            b.resize(at(33.0, 33.0, 7.0));
+            assert!(volume(&b) < PI * 16.5 * 16.5 * 7.0 - 15.0);
+        }
+        let mut b = cube();
+        b.features = vec![Feature::Fillet {
+            radius: 3.0,
+            edges: upright_edges(),
+        }];
+        let rounded = parts(&b).expect("parts");
+        assert_eq!(rounded.faces.len(), 10);
+        let ends = rounded.faces.iter().filter(|f| f.name.z.abs() > 0.99);
+        for face in ends.clone() {
+            let mut b = b.clone();
+            let open = vec![face.name];
+            b.features.push(Feature::Shell { wall: 1.0, open });
+            assert!(b.solid().is_ok(), "{:?}", face.name);
+        }
+        assert_eq!(ends.count(), 2);
+        // A side runs on into the round edges, so it cannot be left open.
+        let side = rounded.faces.iter().find(|f| f.name.x < -0.99);
+        let open = vec![side.expect("a side").name];
+        b.features.push(Feature::Shell { wall: 1.0, open });
+        assert!(parts(&b).is_err_and(|why| why.contains("round it after")));
     }
 
     #[test]

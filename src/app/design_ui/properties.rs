@@ -214,7 +214,11 @@ impl DesignTab {
                 ui.add_enabled_ui(!locked, |ui| {
                     body_fields(ui, &mut new, &mut self.measured_from, bed);
                     array_fields(ui, &mut new);
+                    super::edges::feature_fields(ui, &mut new);
                 });
+                if let Some(why) = self.scene.error(id) {
+                    ui.colored_label(theme::WARNING, why);
+                }
                 if self.doc.design().body(id) != Some(&new) {
                     self.change(|d| {
                         if let Some(body) = d.body_mut(id) {

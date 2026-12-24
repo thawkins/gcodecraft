@@ -81,6 +81,21 @@ pub fn draw(painter: &egui::Painter, rect: Rect, tool: Tool, color: Color32) {
             );
             arrow_head(painter, tip, d, head, color);
         }
+        Tool::Edges => {
+            // A box corner whose upper edge is rounded, with that edge drawn heavily.
+            let at = |x: f32, y: f32| c + Vec2::new(x, y) * s;
+            let round: Vec<Pos2> = (0..=12)
+                .map(|i| {
+                    let a = std::f32::consts::FRAC_PI_2 * i as f32 / 12.0;
+                    at(0.02 + 0.3 * a.sin(), -0.02 - 0.3 * a.cos())
+                })
+                .collect();
+            painter.line_segment([at(-0.34, -0.32), round[0]], stroke);
+            painter.line_segment([round[12], at(0.32, 0.34)], stroke);
+            painter.line_segment([at(-0.34, -0.32), at(-0.34, 0.34)], stroke);
+            painter.line_segment([at(-0.34, 0.34), at(0.32, 0.34)], stroke);
+            painter.add(Shape::line(round, Stroke::new(stroke.width * 2.0, color)));
+        }
         Tool::Measure => {
             // A ruler from corner to corner, with marks along one side.
             let (along, across) = (Vec2::new(0.72, -0.7) * s, Vec2::new(0.7, 0.72) * s);

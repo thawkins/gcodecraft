@@ -14,7 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   test suite. Release downloads now carry its licence in a `licenses` folder.
 - Added OpenCASCADE, the geometry library for rounding, bevelling and hollowing shapes in
   the Design tab, after comparing three. It is under the LGPL-2.1, whose text and a notice
-  come with the downloads. The tab has no buttons for these yet.
+  come with the downloads.
 - A Design tab before Prepare, for building models from basic shapes. It is unfinished:
   nine shapes can be added with one click, and moved, sized, turned and copied with the
   mouse or by typing exact numbers in the Properties card, which also has the name,
@@ -25,7 +25,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and guide lines can be added to line shapes up with, and distances and angles
   measured. Several shapes can be moved, turned and sized together, a shape can be
   repeated in a line, grid or circle that stays adjustable, and the point a shape turns
-  about can be set. Shapes can be grouped, with holes cut out, intersected, merged and
+  about can be set. With the Edges tool, edges can be rounded or bevelled and shapes
+  hollowed, open at the faces picked; the sizes stay adjustable. Shapes can be grouped, with holes cut out, intersected, merged and
   mirrored, or kept together as a bundle without being joined. The Objects card shows
   them as a tree, with buttons to hide and lock, and its rows can be dragged. Every step can be undone, and the Edit menu says
   what it was. The design is saved in the project, and New, Open and closing ask about

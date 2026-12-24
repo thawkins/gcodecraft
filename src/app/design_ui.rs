@@ -3,6 +3,7 @@
 //!
 //! docs/DESIGN_TAB_PLAN.md lists what is still to come.
 
+mod edges;
 mod marks;
 mod measuring;
 mod pivot;
@@ -84,6 +85,7 @@ pub(super) struct DesignTab {
     /// The rows being dragged in the Objects card.
     row_drag: Option<Vec<BodyId>>,
     measuring: measuring::Measuring,
+    edges: edges::Edges,
     /// Where the right-click menu was opened.
     clicked: Option<marks::Clicked>,
     /// The gap the Align tool leaves, in mm, and whether it brings the middles together.
@@ -117,6 +119,7 @@ impl Default for DesignTab {
             pivot_drag: false,
             row_drag: None,
             measuring: Default::default(),
+            edges: Default::default(),
             clicked: None,
             align_gap: 0.0,
             align_centred: true,
@@ -588,6 +591,9 @@ impl GcodeCraftApp {
             if self.design.tool == Tool::Measure {
                 card(ui, "Measure", |ui| self.design.measure_card(ui));
             }
+            if self.design.tool == Tool::Edges {
+                card(ui, "Edges and faces", |ui| self.design.edges_card(ui));
+            }
             card(ui, "Properties", |ui| self.design.properties(ui, bed));
             card(ui, "Shapes", |ui| {
                 if let Some(shape) = self.design.shape_buttons(ui) {
@@ -906,16 +912,19 @@ impl GcodeCraftApp {
         tab.draw_marks(&painter, cam, rect);
         let first = tab.first_face().map(|(_, face)| face);
         for face in face.iter().map(|(_, face)| face).chain(first) {
-            view::draw_face(&painter, cam, rect, face);
+            view::draw_face(&painter, cam, rect, &face.triangles, true);
         }
         if let Some(drag) = &tab.drag {
             view::draw_guides(&painter, cam, rect, &drag.guides);
         }
         let measured = tab.measure_in_view(&painter, cam, rect, free, response.clicked(), keys);
+        if tab.edges_in_view(&painter, cam, rect, free, response.clicked()) {
+            ui.ctx().request_repaint();
+        }
         if handle.is_some() || tab.drag.is_some() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
         }
-        if let Some(held) = tab.handled() {
+        if let Some(held) = tab.handled().filter(|_| tab.tool != Tool::Edges) {
             let active = tab.drag.as_ref().and_then(|d| match d.drag.grip {
                 Grip::Handle(handle, _) => Some(handle),
                 Grip::Body { .. } => None,
@@ -968,6 +977,9 @@ impl GcodeCraftApp {
             Tool::Workplane => "Click a face to work on it, or the plate to go back to that",
             Tool::Align => "Click a face, then the face of another shape to put it against",
             Tool::Measure => "Click points to measure the distance or angle between them",
+            Tool::Edges => {
+                "Click edges and faces of the selected shape to round, bevel or hollow it"
+            }
         };
         if let Some(tool) = tool_strip(ui, strip, &tools::TOOLS, self.design.tool, hint) {
             self.design.pick_tool(tool);

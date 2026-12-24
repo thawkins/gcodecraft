@@ -1,6 +1,7 @@
 //! Names for undo steps, told from how the design differs before and after one.
 
 use super::body::{Body, BodyKind};
+use super::feature::Feature;
 use super::group::GroupOp;
 use super::Design;
 use std::cmp::Ordering;
@@ -102,6 +103,16 @@ fn verb(was: &Body, now: &Body) -> &'static str {
         .is_some_and(|(a, b)| a.count() != b.count())
     {
         "Changed"
+    } else if with(&|b| b.features = now.features.clone()) {
+        match now.features.len().cmp(&was.features.len()) {
+            Ordering::Greater => match now.features.last() {
+                Some(Feature::Fillet { .. }) => "Rounded",
+                Some(Feature::Chamfer { .. }) => "Bevelled",
+                Some(Feature::Shell { .. }) | None => "Hollowed",
+            },
+            Ordering::Less => "Removed a feature of",
+            Ordering::Equal => "Changed a feature of",
+        }
     } else if with(&|b| (b.kind, b.position) = (now.kind.clone(), now.position)) {
         "Sized"
     } else if with(&|b| b.bundle = now.bundle) {
