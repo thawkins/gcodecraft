@@ -53,6 +53,33 @@ impl Contour {
         self.points.iter().copied().zip(next.copied())
     }
 
+    /// Whether the outline crosses or touches itself: two edges that are not
+    /// neighbours share a point.
+    pub(crate) fn touches_itself(&self) -> bool {
+        let mut points = self.points.clone();
+        // A repeated neighbour is not a place where the outline meets itself.
+        points.dedup();
+        if points.len() > 1 && points.first() == points.last() {
+            points.pop();
+        }
+        let count = points.len();
+        let mut edges: Vec<(usize, P2, P2)> = (0..count)
+            .map(|i| (i, points[i], points[(i + 1) % count]))
+            .collect();
+        // Sorted from the left, an edge only needs the ones starting before it ends.
+        let left = |e: &(usize, P2, P2)| e.1[0].min(e.2[0]);
+        edges.sort_by(|a, b| left(a).total_cmp(&left(b)));
+        edges.iter().enumerate().any(|(k, &(i, a, b))| {
+            edges[k + 1..]
+                .iter()
+                .take_while(|e| left(e) <= a[0].max(b[0]))
+                .any(|&(j, c, d)| {
+                    let apart = i.abs_diff(j);
+                    apart != 1 && apart != count - 1 && segments_meet(a, b, c, d)
+                })
+        })
+    }
+
     /// Whether the point is inside, counted by the edges a ray to the right crosses.
     fn contains(&self, [x, y]: P2) -> bool {
         self.edges()
@@ -63,6 +90,21 @@ impl Contour {
             % 2
             == 1
     }
+}
+
+/// Whether the segments a-b and c-d share a point.
+fn segments_meet(a: P2, b: P2, c: P2, d: P2) -> bool {
+    // Which side of the line p-q the point r is on; zero is on it.
+    let side = |p: P2, q: P2, r: P2| (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
+    let within =
+        |p: P2, q: P2, r: P2| (0..2).all(|k| r[k] >= p[k].min(q[k]) && r[k] <= p[k].max(q[k]));
+    let (s1, s2) = (side(a, b, c), side(a, b, d));
+    let (s3, s4) = (side(c, d, a), side(c, d, b));
+    (s1 * s2 < 0.0 && s3 * s4 < 0.0)
+        || (s1 == 0.0 && within(a, b, c))
+        || (s2 == 0.0 && within(a, b, d))
+        || (s3 == 0.0 && within(c, d, a))
+        || (s4 == 0.0 && within(c, d, b))
 }
 
 /// A 2D shape: outlines and the holes in them.
@@ -119,25 +161,14 @@ impl Outline {
 
     /// Winds the closed contours by how deeply they are nested: outlines
     /// counter-clockwise, holes clockwise, islands in holes counter-clockwise again.
+    /// A contour that crosses itself has no one winding; `Flat::from_outline`
+    /// splits it into parts that do.
     pub fn even_odd(mut self) -> Self {
         let turned: Vec<bool> = self
             .contours
             .iter()
             .enumerate()
-            .map(|(i, contour)| {
-                // The middle of an edge, since contours often share corners.
-                let Some((a, b)) = contour.edges().next() else {
-                    return false;
-                };
-                let probe = [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0];
-                let depth = self
-                    .contours
-                    .iter()
-                    .enumerate()
-                    .filter(|&(j, other)| i != j && other.closed && other.contains(probe))
-                    .count();
-                contour.closed && (contour.area() < 0.0) != (depth % 2 == 1)
-            })
+            .map(|(i, contour)| contour.closed && (contour.area() < 0.0) != self.is_hole(i))
             .collect();
         for (contour, turn) in self.contours.iter_mut().zip(turned) {
             if turn {
@@ -145,6 +176,21 @@ impl Outline {
             }
         }
         self
+    }
+
+    /// Whether the contour at `index` lies inside an odd number of the others.
+    pub(crate) fn is_hole(&self, index: usize) -> bool {
+        // The middle of an edge, since contours often share corners.
+        let Some((a, b)) = self.contours[index].edges().next() else {
+            return false;
+        };
+        let probe = [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0];
+        let around = self
+            .contours
+            .iter()
+            .enumerate()
+            .filter(|&(j, other)| j != index && other.closed && other.contains(probe));
+        around.count() % 2 == 1
     }
 }
 
@@ -255,6 +301,29 @@ pub(crate) mod tests {
         assert_eq!(centre, [8.0, 11.0]);
         assert_eq!(moved.bounds(), Some(([-8.0, -11.0], [8.0, 11.0])));
         assert_eq!(outline(Vec::new()).bounds(), None);
+    }
+
+    #[test]
+    fn test_touching_itself_is_noticed() {
+        let shape = |points: &[P2]| Contour {
+            points: points.to_vec(),
+            closed: true,
+        };
+        assert!(shape(&[[0.0, 0.0], [10.0, 10.0], [10.0, 0.0], [0.0, 10.0]]).touches_itself());
+        // A corner resting on another edge.
+        let resting = [
+            [0.0, 0.0],
+            [10.0, 0.0],
+            [10.0, 10.0],
+            [5.0, 0.0],
+            [0.0, 10.0],
+        ];
+        assert!(shape(&resting).touches_itself());
+        assert!(!rect(0.0, 0.0, 4.0, 4.0).touches_itself());
+        assert!(!circle(0.0, 0.0, 10.0).touches_itself());
+        // Repeating a neighbour, or the start at the end, is not touching.
+        let repeated = [[0.0, 0.0], [4.0, 0.0], [4.0, 0.0], [0.0, 4.0], [0.0, 0.0]];
+        assert!(!shape(&repeated).touches_itself());
     }
 
     #[test]

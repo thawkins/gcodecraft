@@ -17,7 +17,8 @@ use std::collections::HashMap;
     expect(dead_code, reason = "Task P2 puts these shapes to use")
 )]
 pub trait Flat: Sized {
-    /// Takes the closed contours, wound as `Outline::even_odd` leaves them.
+    /// Takes the closed contours, wound as `Outline::even_odd` leaves them. A
+    /// contour that crosses or touches itself is filled even-odd, so no part is lost.
     fn from_outline(outline: &Outline) -> Self;
     /// The shape's contours.
     fn to_outline(&self) -> Outline;
@@ -134,6 +135,14 @@ fn finite(p: &P2) -> bool {
     p[0].is_finite() && p[1].is_finite()
 }
 
+fn polygon(contour: &Contour) -> Vec<Vec2> {
+    contour
+        .points
+        .iter()
+        .map(|p| Vec2::new(p[0], p[1]))
+        .collect()
+}
+
 /// A flat shape in `manifold-rust`.
 #[cfg_attr(
     not(test),
@@ -143,12 +152,31 @@ pub struct RustFlat(CrossSection);
 
 impl Flat for RustFlat {
     fn from_outline(outline: &Outline) -> Self {
-        let polygons = outline
-            .contours
-            .iter()
-            .filter(|c| c.closed && c.points.len() >= 3 && c.points.iter().all(finite))
-            .map(|c| c.points.iter().map(|p| Vec2::new(p[0], p[1])).collect())
-            .collect();
+        let usable = Outline {
+            contours: outline
+                .contours
+                .iter()
+                .filter(|c| c.closed && c.points.len() >= 3 && c.points.iter().all(finite))
+                .cloned()
+                .collect(),
+        };
+        let mut polygons = Vec::new();
+        for (index, contour) in usable.contours.iter().enumerate() {
+            if !contour.touches_itself() {
+                polygons.push(polygon(contour));
+                continue;
+            }
+            // 0 is the even-odd fill rule, which winds the parts it returns; inside
+            // a hole they all turn the other way.
+            let parts = CrossSection::from_polygon_with_fill_rule(polygon(contour), 0);
+            let hole = usable.is_hole(index);
+            polygons.extend(parts.to_polygons().into_iter().map(|mut part| {
+                if hole {
+                    part.reverse();
+                }
+                part
+            }));
+        }
         Self(CrossSection::new(polygons))
     }
 
@@ -536,14 +564,80 @@ mod tests {
         assert_near(&block.difference(&pocket), 1000.0 - 18.0 * PI);
     }
 
+    fn closed(points: &[P2]) -> Contour {
+        Contour {
+            points: points.to_vec(),
+            closed: true,
+        }
+    }
+
+    const BOWTIE: [P2; 4] = [[0.0, 0.0], [10.0, 10.0], [10.0, 0.0], [0.0, 10.0]];
+
     #[test]
     fn test_crossing_polyline_is_solid_or_refused() {
-        let bowtie = flat(vec![Contour {
-            points: vec![[0.0, 0.0], [10.0, 10.0], [10.0, 0.0], [0.0, 10.0]],
-            closed: true,
-        }]);
-        if let Ok(solid) = RustManifold::extrude(&bowtie, 5.0) {
-            assert_watertight(&solid.to_mesh());
+        let bowtie = flat(vec![closed(&BOWTIE)]);
+        assert_close(bowtie.to_outline().area(), 50.0);
+        assert_near(&extruded(&bowtie, 5.0), 250.0);
+    }
+
+    #[test]
+    fn test_figure_of_eight_hole_cuts_both_halves() {
+        let hole = BOWTIE.map(|[x, y]| [x + 10.0, y + 10.0]);
+        let plate = flat(vec![rect(0.0, 0.0, 30.0, 30.0), closed(&hole)]);
+        assert_close(plate.to_outline().area(), 850.0);
+        assert_near(&extruded(&plate, 5.0), 4250.0);
+    }
+
+    /// The same bowtie with its crossing given as a point, visited twice.
+    #[test]
+    fn test_bowtie_through_a_repeated_point_keeps_both_halves() {
+        let bowtie = flat(vec![closed(&[
+            [0.0, 0.0],
+            [5.0, 5.0],
+            [10.0, 10.0],
+            [10.0, 0.0],
+            [5.0, 5.0],
+            [0.0, 10.0],
+        ])]);
+        assert_near(&extruded(&bowtie, 5.0), 250.0);
+    }
+
+    /// Two edges of this one lie on the same line and overlap, so two filled parts
+    /// share an edge; the area is the sum of its five parts.
+    #[test]
+    fn test_doubled_back_contour_keeps_parts_that_share_an_edge() {
+        let contour = closed(&[
+            [8.0, 8.0],
+            [3.0, 2.0],
+            [9.0, 3.0],
+            [6.0, 9.0],
+            [8.0, 5.0],
+            [8.0, 1.0],
+            [4.0, 7.0],
+        ]);
+        let shape = flat(vec![contour]);
+        assert_close(shape.to_outline().area(), 11.8685);
+        assert_near(&extruded(&shape, 2.0), 23.7370);
+    }
+
+    /// Far beyond any plate: an error or nothing is fine, a panic or a hang is not.
+    #[test]
+    fn test_huge_coordinates_do_not_panic() {
+        for size in [1e12, 1e300] {
+            let huge = flat(vec![rect(-size, -size, 2.0 * size, 2.0 * size)]);
+            let small = flat(vec![rect(0.0, 0.0, 10.0, 10.0)]);
+            for shape in [&huge, &small] {
+                for height in [5.0, size] {
+                    if let Ok(solid) = RustManifold::extrude(shape, height) {
+                        solid.to_mesh();
+                    }
+                }
+                shape.offset(1.0).to_outline();
+            }
+            small.offset(size).to_outline();
+            small.offset(-size).to_outline();
+            RustFlat::stroke(&[[0.0, 0.0], [size, size]], 2.0).to_outline();
+            RustFlat::stroke(&[[0.0, 0.0], [10.0, 0.0]], size).to_outline();
         }
     }
 
