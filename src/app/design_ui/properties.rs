@@ -29,16 +29,10 @@ pub(super) enum MeasuredFrom {
     Edges,
 }
 
-/// A length field in mm: dragging it changes the value live, typing on Enter.
+/// A row with a length: dragging it changes the value live, typing on Enter.
 pub(super) fn mm_field(ui: &mut Ui, label: &str, value: &mut f32, min: f32) -> bool {
-    let field = egui::DragValue::new(value)
-        .speed(0.5)
-        .max_decimals(2)
-        .range(min..=MAX_SIZE_MM)
-        .update_while_editing(false)
-        .suffix(" mm");
     ui.label(label);
-    let changed = ui.add(field).changed();
+    let changed = length_value(ui, value, 0.5, 2, min..=MAX_SIZE_MM).changed();
     ui.end_row();
     changed
 }
@@ -76,7 +70,9 @@ fn body_fields(ui: &mut Ui, body: &mut Body, from: &mut MeasuredFrom, bed: (f32,
         resized |= mm_field(ui, "Size Z", &mut size.z, MIN_SIZE_MM);
         let others = match &mut body.kind {
             BodyKind::Primitive(shape) => shape.other_measures(),
-            BodyKind::Mesh(_) | BodyKind::Group(_) => Vec::new(),
+            BodyKind::Mesh(_) | BodyKind::Group(_) | BodyKind::Sketch(_) | BodyKind::Part(_) => {
+                Vec::new()
+            }
         };
         for (label, measure) in others {
             match measure {
@@ -187,7 +183,7 @@ fn array_fields(ui: &mut Ui, body: &mut Body) {
     }
 }
 
-fn colour_button(ui: &mut Ui, [r, g, b]: [u8; 3], selected: bool) -> egui::Response {
+pub(super) fn colour_button(ui: &mut Ui, [r, g, b]: [u8; 3], selected: bool) -> egui::Response {
     let ring = if selected {
         egui::Stroke::new(2.0, Color32::WHITE)
     } else {
@@ -211,10 +207,21 @@ impl DesignTab {
                     return;
                 };
                 let (id, mut new, locked) = (*id, body.clone(), body.locked);
+                let mut refused = None;
                 ui.add_enabled_ui(!locked, |ui| {
                     body_fields(ui, &mut new, &mut self.measured_from, bed);
                     array_fields(ui, &mut new);
+                    super::cutting::amount_field(ui, &mut new);
+                    super::solids::making_fields(ui, &mut new);
+                    refused = super::parts::part_fields(ui, &mut new);
+                    super::edges::feature_fields(ui, &mut new);
                 });
+                if let Some(why) = refused {
+                    self.refuse(why);
+                }
+                if let Some(why) = self.scene.error(id) {
+                    ui.colored_label(theme::WARNING, why);
+                }
                 if self.doc.design().body(id) != Some(&new) {
                     self.change(|d| {
                         if let Some(body) = d.body_mut(id) {
@@ -222,6 +229,8 @@ impl DesignTab {
                         }
                     });
                 }
+                self.sketch_buttons(ui);
+                self.plate_field(ui);
             }
             ids => {
                 dim(ui, &format!("{} objects are selected.", ids.len()));
@@ -231,6 +240,7 @@ impl DesignTab {
         self.pivot_fields(ui, bed);
         ui.add_space(6.0);
         self.selection_buttons(ui);
+        self.cut_fields(ui);
     }
 
     /// The Workplane card: the planes to put it on, and how far it is lifted off.
@@ -326,6 +336,18 @@ impl DesignTab {
             if button(ui, several, "Intersect", hint) {
                 self.group_selected(GroupOp::Intersect);
             }
+            let hint = "Wrap the shapes in the smallest one that has no hollows";
+            if button(ui, several, "Hull", hint) {
+                self.group_selected(GroupOp::Hull);
+            }
+            let hint = "Join two shapes, one above the other, by a piece from face to face";
+            if button(ui, self.selection.ids().len() == 2, "Adapter", hint) {
+                self.group_selected(GroupOp::Adapter);
+            }
+            let hint = "Cut the shapes selected later right through the first one";
+            if button(ui, several, "Punch", hint) {
+                self.punch_selected();
+            }
             let hint = "Keep the shapes together without joining them; a double click picks one";
             let bundles = self.doc.design().whole_bundles(self.selection.ids());
             if button(
@@ -343,6 +365,12 @@ impl DesignTab {
             let hint = "Keep the group's shape as one object and drop its parts";
             if button(ui, any, "Merge", hint) {
                 self.merge_selected();
+            }
+            let hint = "Turn a mesh or a ready-made part with few faces into a shape that can be \
+                        rounded and hollowed. Its sizes stay as they are, and round places become \
+                        flat pieces";
+            if button(ui, self.inexact().is_some(), "Make exact", hint) {
+                self.make_exact();
             }
         });
     }
@@ -575,8 +603,26 @@ impl DesignTab {
         self.settle();
     }
 
+    /// The one selected body, if it could be made exact.
+    fn inexact(&self) -> Option<BodyId> {
+        let [id] = *self.selection.ids() else {
+            return None;
+        };
+        let body = self.doc.design().body(id)?;
+        body.kind.is_inexact().then_some(id)
+    }
+
+    pub(super) fn make_exact(&mut self) {
+        self.settle();
+        let Some(id) = self.inexact() else { return };
+        if let Some(Err(why)) = self.change(|d| d.make_exact(id)) {
+            self.refuse(why);
+        }
+        self.settle();
+    }
+
     /// Makes the selected groups plain solids.
-    fn merge_selected(&mut self) {
+    pub(super) fn merge_selected(&mut self) {
         self.settle();
         let ids = self.selected_groups();
         self.change(|d| ids.into_iter().for_each(|id| d.bake(id)));
@@ -585,7 +631,7 @@ impl DesignTab {
 
     /// Mirrors the selected bodies about their common middle, or adds a mirrored copy
     /// against their right, back or top side and selects that.
-    fn mirror_selected(&mut self, axis: usize) {
+    pub(super) fn mirror_selected(&mut self, axis: usize) {
         self.settle();
         let (ids, copy) = (self.selection.ids().to_vec(), self.mirror_copy);
         let mirrored = self.change(|d| {
@@ -637,6 +683,9 @@ impl DesignTab {
 
     /// Deletes the selected bodies that are not locked.
     pub(in crate::app) fn delete_selected(&mut self) {
+        if self.tool == Tool::Sketch {
+            return self.delete_curves();
+        }
         self.settle();
         let selection = self.selection.clone();
         self.change(|d| d.bodies.retain(|b| b.locked || !selection.contains(b.id)));

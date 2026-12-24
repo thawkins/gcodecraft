@@ -16,8 +16,14 @@ printer or slicer maker.
 **Designing models**
 - The Design tab builds models from nine basic shapes, moved, sized and turned with
   on-screen handles or exact numbers.
-- Group shapes, with holes cut out of solids; intersect, merge and mirror them.
-- Import STL, OBJ and 3MF files as shapes, and export the design in the same formats.
+- Group shapes, with holes cut out of solids; intersect, merge and mirror them. Round,
+  bevel and hollow them, split them, or draw sketches and pull them up into solids.
+- Ready-made parts with adjustable sizes: threads, screws, gears, hinges, boxes with lids,
+  Gridfinity bins, text and more.
+- A print check for thin walls and overhangs, face colours, several plates, and lengths in
+  mm or inches. Ctrl+K finds any command by name.
+- Import STL, OBJ, 3MF and STEP files as shapes, and export the design in the same formats,
+  its outline as SVG or DXF, the view as SVG or PNG, and a 1:1 drawing as PDF or SVG.
 - One click sends the design to Prepare or slices it. The design is saved in the project.
 
 **Preparing models**
@@ -84,6 +90,9 @@ supported and what is not yet.
 
 This folder holds the Rust project. It builds with the stable Rust toolchain, pinned in
 `rust-toolchain.toml` (rustup installs it on first use); run these from here.
+
+It also needs a C++ compiler. The first build downloads OpenCASCADE (22 MB), the library
+that rounds and hollows shapes; set `OCCT_ROOT` to use a copy you have already.
 
 ```bash
 cargo run --release

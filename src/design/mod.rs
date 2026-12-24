@@ -4,9 +4,16 @@
 //! A `DesignDoc` can only be changed through `DesignDoc::edit`, which tidies the numbers,
 //! checks the result and refuses the whole edit when it breaks a rule.
 
+pub mod adapter;
 pub mod array;
 pub mod body;
 pub mod bundle;
+pub mod check;
+pub mod cut;
+pub mod drawing;
+mod dxf;
+pub mod exact;
+pub mod feature;
 pub mod file;
 pub mod fixture;
 pub mod flat;
@@ -14,16 +21,37 @@ pub mod group;
 pub mod handoff;
 pub mod io;
 pub mod kernel;
+pub mod library;
+pub mod lineart;
 pub mod marks;
 pub mod measure;
+pub mod mold;
+pub mod notes;
 pub mod outline;
+pub mod paint;
+pub mod parts;
+pub mod picture_file;
+pub mod pieces;
 pub mod place;
+pub mod plates;
 pub mod primitive;
+pub mod rib;
 pub mod scene;
+pub mod section;
+pub mod settings;
 pub mod shape_icon;
+pub mod sheet;
+pub mod shortcut;
+pub mod sketch;
+mod sketch_file;
 pub mod snap;
+pub mod solid;
+pub mod solver;
 pub mod steps;
+mod svg;
 pub mod tools;
+pub mod underlay;
+pub mod units;
 pub mod view;
 pub mod workplane;
 
@@ -31,10 +59,12 @@ use crate::geometry::Vec3;
 use body::{Body, BodyKind};
 use bundle::Bundle;
 use marks::{Mark, MarkKind};
+use notes::Note;
+use sketch::Sketch;
 use std::collections::HashSet;
 use std::fmt;
 use std::sync::atomic::{AtomicU64, Ordering};
-use workplane::Workplane;
+use workplane::{BasePlane, Workplane};
 
 /// The most bodies a design may hold, counting those in groups.
 pub const MAX_BODIES: usize = 2000;
@@ -74,6 +104,8 @@ macro_rules! id_type {
 id_type!(PlateId, "p", "Names one design plate.");
 id_type!(BodyId, "b", "Names one body.");
 id_type!(BundleId, "u", "Names one bundle.");
+id_type!(SketchId, "s", "Names one sketch.");
+id_type!(NoteId, "n", "Names one note.");
 id_type!(MarkId, "g", "Names one reference point or guide line.");
 
 /// A design plate: bodies belong to the plate they stand on.
@@ -96,6 +128,8 @@ pub enum DesignError {
     GroupsTooDeep(BodyId),
     /// A shape came out with this many triangles, more than `MAX_TRIANGLES`.
     TooManyTriangles(usize),
+    /// An earlier state is being looked at, which is not to be changed.
+    LookingBack,
 }
 
 impl fmt::Display for DesignError {
@@ -113,6 +147,9 @@ impl fmt::Display for DesignError {
                 f,
                 "Group {id} is nested too deeply; the most allowed is {MAX_GROUP_DEPTH} groups."
             ),
+            Self::LookingBack => {
+                write!(f, "This is an earlier state. Go on from here to change it.")
+            }
             Self::TooManyTriangles(count) => write!(
                 f,
                 "The shape has {count} triangles; the most allowed is {MAX_TRIANGLES}."
@@ -145,6 +182,10 @@ pub struct Design {
     pub workplane: Option<Workplane>,
     /// Reference points and guide lines.
     pub marks: Vec<Mark>,
+    pub notes: Vec<Note>,
+    pub sketches: Vec<Sketch>,
+    /// The filaments chosen for colours; other colours are numbered as they come up.
+    filaments: Vec<(paint::Colour, u8)>,
     /// The number for the next id. It only goes up, so a deleted item's id never comes
     /// back as something else.
     next_id: u32,
@@ -165,6 +206,9 @@ impl Default for Design {
             bundles: Vec::new(),
             workplane: None,
             marks: Vec::new(),
+            notes: Vec::new(),
+            sketches: Vec::new(),
+            filaments: Vec::new(),
             next_id: 2,
         }
     }
@@ -203,6 +247,26 @@ impl Design {
         id
     }
 
+    /// An empty sketch on the workplane, or on the plate when there is none. It is not in the
+    /// design until it is put there.
+    pub fn blank_sketch(&self) -> Sketch {
+        let plane = self.workplane.unwrap_or(BasePlane::Plate.into());
+        let mut sketch = Sketch::new(SketchId(self.next_id), self.active_plate, plane);
+        sketch.name = format!("Sketch {}", self.sketches.len() + 1);
+        sketch
+    }
+
+    /// Puts a sketch in the design, in place of how it was before.
+    pub fn put_sketch(&mut self, sketch: Sketch) {
+        match self.sketches.iter_mut().find(|s| s.id == sketch.id) {
+            Some(was) => *was = sketch,
+            None => {
+                self.next_id = self.next_id.max(sketch.id.0.saturating_add(1));
+                self.sketches.push(sketch);
+            }
+        }
+    }
+
     /// Adds a reference point or guide line on the active plate.
     pub fn add_mark(&mut self, kind: MarkKind) {
         let id = MarkId(self.take_id());
@@ -215,7 +279,12 @@ impl Design {
 
     /// Whether there is nothing in it to save.
     pub fn is_empty(&self) -> bool {
-        self.bodies.is_empty() && self.marks.is_empty() && self.workplane.is_none()
+        self.plates.len() == 1
+            && self.bodies.is_empty()
+            && self.marks.is_empty()
+            && self.notes.is_empty()
+            && self.sketches.is_empty()
+            && self.workplane.is_none()
     }
 
     /// The body with this id, unless it is in a group.
@@ -242,9 +311,22 @@ impl Design {
         unique(bodies.iter().map(|(b, _)| b.id))?;
         let bundles = unique(self.bundles.iter().map(|b| b.id))?;
         unique(self.marks.iter().map(|m| m.id))?;
+        unique(self.notes.iter().map(|n| n.id))?;
+        unique(self.sketches.iter().map(|s| s.id))?;
         require(&plates, self.active_plate, || "The design".into())?;
         for mark in &self.marks {
             require(&plates, mark.plate, || format!("Guide {}", mark.id))?;
+        }
+        let own: HashSet<BodyId> = self.bodies.iter().map(|b| b.id).collect();
+        for note in &self.notes {
+            let item = || format!("Note {}", note.id);
+            match note.anchor {
+                notes::Anchor::Place { plate, .. } => require(&plates, plate, item)?,
+                notes::Anchor::Body { id, .. } => require(&own, id, item)?,
+            }
+        }
+        for sketch in &self.sketches {
+            require(&plates, sketch.plate, || format!("Sketch {}", sketch.id))?;
         }
         for (b, depth) in bodies {
             require(&plates, b.plate, || format!("Body {}", b.id))?;
@@ -339,8 +421,10 @@ impl DesignDoc {
         let answer = change(&mut design);
         design.bodies.iter_mut().for_each(Body::clamp);
         design.tidy_bundles();
+        design.tidy_notes(&self.design);
         design.workplane.iter_mut().for_each(Workplane::clamp);
         design.marks.iter_mut().for_each(|m| m.kind.clamp());
+        design.sketches.iter_mut().for_each(Sketch::clamp);
         design.validate()?;
         self.design = design;
         self.revision = next_revision();
@@ -377,9 +461,10 @@ impl Selection {
         }
     }
 
-    /// Drops bodies that are no longer in the design.
+    /// Drops bodies that are no longer in the design, or not on the active plate.
     pub fn keep_existing(&mut self, design: &Design) {
-        self.0.retain(|id| design.body(*id).is_some());
+        let here = |b: &Body| b.plate == design.active_plate;
+        self.0.retain(|id| design.body(*id).is_some_and(here));
     }
 }
 

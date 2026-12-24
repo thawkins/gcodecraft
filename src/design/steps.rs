@@ -1,7 +1,9 @@
 //! Names for undo steps, told from how the design differs before and after one.
 
 use super::body::{Body, BodyKind};
+use super::feature::Feature;
 use super::group::GroupOp;
+use super::sketch::Sketch;
 use super::Design;
 use std::cmp::Ordering;
 
@@ -22,11 +24,25 @@ pub fn describe(before: &Design, after: &Design) -> String {
     };
     match (added.as_slice(), removed.as_slice()) {
         ([], []) => changes(before, after),
+        (sides @ [side, ..], [part]) if holds(side, part) && is_cut(side, before) => {
+            let verb = if sides.len() > 1 { "Split" } else { "Cut" };
+            format!("{verb} {}", part.title())
+        }
         ([group], parts) if parts.iter().any(|p| holds(group, p)) => {
             let verb = match &group.kind {
                 BodyKind::Group(g) if g.op == GroupOp::Intersect => "Intersected",
                 BodyKind::Group(g) if matches!(g.op, GroupOp::Array(_)) => "Repeated",
-                BodyKind::Primitive(_) | BodyKind::Mesh(_) | BodyKind::Group(_) => "Grouped",
+                BodyKind::Group(_) if is_cut(group, before) => "Punched",
+                BodyKind::Group(g) if g.op == GroupOp::Hull => "Wrapped",
+                BodyKind::Group(g) if g.op == GroupOp::Adapter => "Connected",
+                BodyKind::Group(g) if matches!(g.op, GroupOp::Simplify(_)) => "Simplified",
+                BodyKind::Group(g) if matches!(g.op, GroupOp::Offset(_)) => "Offset",
+                BodyKind::Group(g) if matches!(g.op, GroupOp::Stretch(_)) => "Stretched",
+                BodyKind::Primitive(_)
+                | BodyKind::Mesh(_)
+                | BodyKind::Sketch(_)
+                | BodyKind::Part(_)
+                | BodyKind::Group(_) => "Grouped",
             };
             format!("{verb} {}", all(parts))
         }
@@ -36,6 +52,19 @@ pub fn describe(before: &Design, after: &Design) -> String {
         (new, []) => format!("Added {}", all(new)),
         ([], gone) => format!("Deleted {}", all(gone)),
         (_, _) => "Changed the design".into(),
+    }
+}
+
+/// Whether a new group was cut: it has a hole that was not in the design before.
+fn is_cut(group: &Body, before: &Design) -> bool {
+    match &group.kind {
+        BodyKind::Group(g) => {
+            let new = |m: &Body| m.hole && before.body(m.id).is_none();
+            g.op == GroupOp::Join && g.members().iter().any(new)
+        }
+        BodyKind::Primitive(_) | BodyKind::Mesh(_) | BodyKind::Sketch(_) | BodyKind::Part(_) => {
+            false
+        }
     }
 }
 
@@ -59,6 +88,14 @@ fn changes(before: &Design, after: &Design) -> String {
         verbs.push(verb(was, now));
     }
     match verbs.split_first() {
+        None if before.plates != after.plates => {
+            let verb = match after.plates.len().cmp(&before.plates.len()) {
+                Ordering::Greater => "Added",
+                Ordering::Less => "Removed",
+                Ordering::Equal => "Renamed",
+            };
+            format!("{verb} a plate")
+        }
         None if before.workplane != after.workplane => "Moved the workplane".into(),
         None if before.marks != after.marks => {
             let (was, now) = (before.marks.len(), after.marks.len());
@@ -69,6 +106,27 @@ fn changes(before: &Design, after: &Design) -> String {
             };
             format!("{verb} a guide")
         }
+        None if before.notes != after.notes => {
+            let verb = match after.notes.len().cmp(&before.notes.len()) {
+                Ordering::Greater => "Added",
+                Ordering::Less => "Deleted",
+                Ordering::Equal => "Changed",
+            };
+            format!("{verb} a note")
+        }
+        None if before.sketches != after.sketches => {
+            let new = |s: &&Sketch| before.sketches.iter().all(|was| was != *s);
+            let gone = |s: &&Sketch| after.sketches.iter().all(|now| now.id != s.id);
+            let changed = after.sketches.iter().find(new);
+            match (before.sketches.iter().find(gone), changed) {
+                (Some(gone), _) if gone.solid.is_some() => format!("Put away {}", gone.name),
+                (None, Some(now)) if now.solid.is_some() => format!("Opened {}", now.name),
+                (Some(gone), _) => format!("Deleted {}", gone.name),
+                (None, Some(now)) => format!("Drew in {}", now.name),
+                (None, None) => "Changed the sketches".into(),
+            }
+        }
+        None if before.filaments != after.filaments => "Chose a filament".into(),
         None if before.bundles != after.bundles => "Renamed a bundle".into(),
         None if before.bodies != after.bodies => "Changed the order".into(),
         None => "Changed the design".into(),
@@ -88,10 +146,23 @@ fn verb(was: &Body, now: &Body) -> &'static str {
         change(&mut body);
         body == *now
     };
+    let sketch = |b: &Body| match &b.kind {
+        BodyKind::Sketch(solid) => Some(solid.sketch().clone()),
+        BodyKind::Primitive(_) | BodyKind::Mesh(_) | BodyKind::Group(_) | BodyKind::Part(_) => None,
+    };
+    let redrawn = sketch(was) != sketch(now);
+    let to_plate = |b: &mut Body| {
+        b.position = now.position;
+        b.each_mut(&mut |part| part.plate = now.plate);
+    };
     if merged {
         "Merged"
+    } else if redrawn {
+        "Reshaped"
     } else if with(&|b| b.position = now.position) {
         "Moved"
+    } else if with(&to_plate) {
+        "Moved to another plate:"
     } else if with(&|b| (b.rotation, b.position) = (now.rotation, now.position)) {
         "Turned"
     } else if with(&|b| b.pivot = now.pivot) {
@@ -102,6 +173,17 @@ fn verb(was: &Body, now: &Body) -> &'static str {
         .is_some_and(|(a, b)| a.count() != b.count())
     {
         "Changed"
+    } else if with(&|b| b.features = now.features.clone()) {
+        match now.features.len().cmp(&was.features.len()) {
+            Ordering::Greater => match now.features.last() {
+                Some(Feature::Fillet { .. }) => "Rounded",
+                Some(Feature::Chamfer { .. }) => "Bevelled",
+                Some(Feature::Delete { .. }) => "Deleted a face of",
+                Some(Feature::Shell { .. }) | None => "Hollowed",
+            },
+            Ordering::Less => "Removed a feature of",
+            Ordering::Equal => "Changed a feature of",
+        }
     } else if with(&|b| (b.kind, b.position) = (now.kind.clone(), now.position)) {
         "Sized"
     } else if with(&|b| b.bundle = now.bundle) {
@@ -111,7 +193,9 @@ fn verb(was: &Body, now: &Body) -> &'static str {
         }
     } else if with(&|b| b.name = now.name.clone()) {
         "Renamed"
-    } else if with(&|b| b.colour = now.colour) {
+    } else if with(&|b| b.paint = now.paint.clone()) {
+        "Painted"
+    } else if with(&|b| (b.colour, b.paint) = (now.colour, now.paint.clone())) {
         "Coloured"
     } else if with(&|b| b.hole = now.hole) {
         if now.hole {

@@ -10,10 +10,18 @@
 
 **Spec:** [DESIGN_PARITY_SPEC.md](DESIGN_PARITY_SPEC.md) (FR-16 to FR-21, PA1 to PA7), on top of [DESIGN_TAB_SPEC.md](DESIGN_TAB_SPEC.md).
 
+## Refit to main, 2026-12-24
+
+`main` finished M3 to M7 while P1 was built. The owner's rule is to favour what comes from main, so:
+
+- P1's own outline and flat-shape code (`flat.rs`, `trait Flat`, `Kernel::extrude`, the `clipper2-rust` dependency) was dropped in the merge. Main's `Section`, `Kernel::raised` and `Kernel::shadow` do that work. It stays in the history at `42869f8`.
+- P2 is rewritten below on main's table of parts.
+- **P3 to P16 are not refitted yet. Compare each with main before it starts.** Main already has at least: gears and GT2 pulleys, text, several sorts of holes and plates (`src/design/parts/`), sketches with extrude, SVG and DXF import, bundles, arrays, alignment, several plates, and command search. Names in P3 to P16 such as `Outline`, `ProfileShape` and `ProfileBody` do not exist.
+
 ## Global Constraints
 
-- Start from `main`, which has the parent plan's M0 to M2 since 2026-12-24.
-- `src/design/outline.rs` there draws silhouettes and `src/contour.rs` belongs to the slicer, so the 2D outlines of this plan are in `src/design/flat.rs`.
+- Start from `main`, which has the parent plan's M0 to M7 since 2026-12-24. Where this plan and main overlap, main's code is used.
+- In main, `src/design/section.rs` holds flat areas, `flat.rs` finds arcs for SVG and DXF export, and `outline.rs` draws silhouettes.
 - Code that only later tasks call carries `#[cfg_attr(not(test), expect(dead_code, reason = "..."))]` naming that task, which removes it.
 - Single binary crate, no `lib.rs`. Tests go in the inline `#[cfg(test)] mod tests` of each module, as in the parent plan (rule 4).
 - `slicer.rs`, `pipeline.rs`, `gcode.rs` and existing G-code assertions are not edited.
@@ -49,7 +57,7 @@ bundles, and P15 covers M4.7; mark those parent tasks when each parity task land
 
 ---
 
-### Task P1: Outlines, 2D operations and extrusion
+### Task P1: Outlines, 2D operations and extrusion (done, then replaced by main)
 
 **Files:**
 - Create: `src/design/flat.rs`
@@ -92,25 +100,47 @@ Kernel notes, checked against 0.19.10: extrude with `Manifold::from_impl(constru
 
 ---
 
-### Task P2: Basic shapes and outline effects
+### Task P2: Flat shapes as parts
+
+Refitted on 2026-12-24 to what `main` has. A flat shape is a `Sort` in main's table of parts, so its
+button, property fields, presets, undo, project file, groups, holes and handoff come from code that
+is there already. Paths are left out: main's sketches with extrude are the paths of this plan.
 
 **Files:**
-- Create: `src/design/shapes.rs`
-- Modify: `src/design/flat.rs`, `src/design/mod.rs`
+- Create: `src/design/parts/profiles.rs`
+- Modify: `src/design/parts.rs` (module, `SORTS`, `Part::with_size`), `src/design/parts/shaping.rs` only if a helper there needs a finer curve, `FEATURES.md`, `CHANGELOG.md`
 
 **Interfaces:**
-- Consumes: P1.
+- Consumes from main: `Section` (`filled`, `outlines`, `without`, `all_of`, `grown`, `area`), `Vec2`, `Sort`, `Field`, `What`, `Values`, `mm`, `count`, and `raised`, `corners`, `polygon` in `shaping.rs`. No new geometry type, trait or dependency.
 - Produces:
-  - `pub enum RightAngle { FrontLeft, FrontRight, BackLeft, BackRight }`
-  - `pub enum ProfileShape { Rectangle { x: f64, y: f64, corner_radius: f64, slot: bool }, Circle { diameter: f64 }, Ellipse { x: f64, y: f64 }, Line { length: f64 }, Triangle { x: f64, y: f64, corner: RightAngle }, Polygon { diameter: f64, sides: u32 }, Path { outline: Outline } }` (P3 and P4 add variants)
-  - `pub struct ProfileBody { pub shape: ProfileShape, pub height: f64, pub line_width: f64, pub fillet: f64, pub chamfer: f64, pub offset: f64, pub keep_original: bool, pub lock_aspect: bool, pub mirrored: bool }` with `ProfileBody::new(shape, height)`
-  - `ProfileShape::outline(&self) -> Result<Outline, String>` (only text can fail), `size(&self) -> P2`, `set_size(&mut self, size: P2)`, `sizable(&self) -> bool`, `aspect_fixed(&self) -> bool`, `clamp(&mut self)`
-  - `ProfileBody::flat<F: Flat>(&self) -> Result<F, String>`, `solid<K: Kernel>(&self) -> Result<K, String>` (bottom at z = 0, centred on x and y)
-  - in `flat.rs`: `pub enum CornerCut { Round(f64), Flat(f64) }` and `pub fn cut_corners(o: &Outline, cut: CornerCut) -> Outline`
+  - six statics of the family `"Flat shapes"`, which stand first in `SORTS`: `RECTANGLE` (id `flat-rectangle`), `CIRCLE` (`flat-circle`), `ELLIPSE` (`flat-ellipse`), `LINE` (`flat-line`), `TRIANGLE` (`flat-triangle`), `POLYGON` (`flat-polygon`), all with `hole: false` and `tall: Some("height")`
+  - `pub(super) enum CornerCut { Round(f64), Flat(f64) }` and `pub(super) fn cut_corners(outline: &[Vec2], cut: CornerCut) -> Vec<Vec2>`
+  - `pub(super) fn finished(outline: Vec<Vec2>, v: &Values) -> Result<Section, String>`: fillet, chamfer, offset, then Keep original (P3 uses it)
 
-`cut_corners` treats each corner that turns 15 degrees or more. For a round, the tangent length is `radius * tan(turn / 2)`; for a flat, it is the distance itself. Both are limited to half of each neighbouring edge. The order in `flat` is: shape, mirror, fillet, chamfer, offset, then Keep original or stroke.
+| Shape | Its own fields (key, label, new value) |
+|---|---|
+| Rectangle | `x` "Size X" 40, `y` "Size Y" 20, `radius` "Corner radius" 0, `slot` "Slot" No/Yes: No |
+| Circle | `diameter` "Diameter" 20 |
+| Ellipse | `x` "Size X" 40, `y` "Size Y" 20 |
+| Line | `length` "Length" 40, `line` "Line width" 2 |
+| Triangle | `x` "Size X" 40, `y` "Size Y" 20, `corner` "Right angle" Front left/Front right/Back left/Back right: Front left |
+| Polygon | `diameter` "Diameter" 20 (corner to corner), `sides` "Sides" 3 to 256: 6 |
 
-- [ ] **Step 1: Write the failing tests**
+Every shape then has `height` "Height" 10, `offset` "Offset" 0 (may be below 0) and `keep` "Keep original" No/Yes: No.
+Rectangle, triangle and polygon also have `fillet` "Corner fillet" 0 and `chamfer` "Corner chamfer" 0, before the offset.
+Sizes, line width and height are at least 0.01 mm.
+
+Rules:
+
+- Curves are divided so that no chord is more than 0.01 mm from the curve.
+- Corner radius is limited to half the smaller side; Slot uses exactly that half.
+- `cut_corners` treats each corner that turns 15 degrees or more. For a round, the tangent length is `radius * tan(turn / 2)`; for a flat, it is the distance itself. Both are limited to half of each neighbouring edge.
+- Keep original with an offset other than 0 leaves the band between the two outlines; with offset 0 it changes nothing.
+- A line has round ends. Its offset moves it sideways, positive to the left (towards +Y); with Keep original both lines are there.
+- When nothing is left, the reason contains "no area".
+- Sizing a flat shape in the view changes its own numbers: X and Y for rectangle, ellipse and triangle; for circle and polygon the diameter follows the side that changed most, in proportion; for a line, X changes the length. The other parts keep the behaviour they have.
+
+- [ ] **Step 1: Write the failing tests** (in `profiles.rs`; `area` is volume divided by height)
 
 | Test | Asserts |
 |---|---|
@@ -118,20 +148,23 @@ Kernel notes, checked against 0.19.10: extrude with `Manifold::from_impl(constru
 | `test_slot_uses_half_the_smaller_side` | 50 x 20, slot, radius 5: area = 30 x 20 + 100 pi within 0.1 % |
 | `test_corner_radius_is_limited` | 20 x 10, radius 50, not slot: same area as radius 5 |
 | `test_chamfer_cuts_four_corners` | 20 x 10, chamfer 2: area = 192 |
-| `test_fillet_matches_corner_radius` | path 20 x 10, fillet 2: area as in the first test |
-| `test_circle_ignores_chamfer` | diameter 20, chamfer 2: area unchanged |
+| `test_fillet_matches_corner_radius` | 20 x 10, fillet 2: area as in the first test |
+| `test_curves_stay_within_a_hundredth` | circle of 200 mm: every edge's middle is at least 99.99 from the centre; the same for the outside of a 1 mm square grown by 100 |
 | `test_keep_original_makes_a_wall` | 20 x 10, offset 1, keep: area = 60 + pi within 0.1 %; offset -1, keep: area = 200 - 18 x 8 |
 | `test_keep_original_without_offset_changes_nothing` | area 200 |
-| `test_open_path_offset_and_keep` | 10 mm line, width 1, offset 3, keep: two contours |
+| `test_line_offset_and_keep` | 10 mm line, width 1: area = 10 + pi / 4 within 0.1 %; offset 3 moves its middle to y = 3; with keep: two pieces |
 | `test_too_large_offset_gives_a_reason` | 20 x 10, offset -6: `Err` text contains "no area" |
-| `test_set_size_changes_parameters` | circle set to 30 x 30: diameter 30; ellipse to 30 x 12: x 30, y 12; path scaled to 40 x 20: bounds 40 x 20 |
-| `test_triangle_right_angle_corner` | each `RightAngle` puts the right angle at that corner; mirrored swaps left and right |
-| `test_clamp` | sides 2 becomes 3, 9999 becomes 256; size 0 becomes 0.01; NaN becomes the default |
+| `test_sizing_changes_the_numbers` | through `Body::resize`: rectangle to 30 x 12 x 5; circle to 30 x 30: diameter 30; polygon keeps its sides; line to twice its X keeps its width |
+| `test_triangle_right_angle_corner` | each choice puts the right angle at that corner |
+| `test_flat_numbers_are_kept_in_range` | sides 2 becomes 3, 9999 becomes 256; size 0 becomes 0.01; NaN becomes the new value |
 
-- [ ] **Step 2:** Run `cargo nextest run -E 'test(design::)'`. Expected: fails to compile.
+`test_every_part_is_closed_in_every_size_and_comes_back_from_the_file` in `parts.rs` covers saving and closed solids once the sorts are in `SORTS`.
+
+- [ ] **Step 2:** Run `cargo nextest run -E 'test(design::parts)'`. Expected: fails to compile.
 - [ ] **Step 3:** Implement.
-- [ ] **Step 4:** Run again. Expected: PASS.
-- [ ] **Step 5:** Commit: `feat: add the basic design shapes and corner effects`.
+- [ ] **Step 4:** Run `cargo nextest run -E 'test(design)'`. Expected: PASS.
+- [ ] **Step 5:** Look at `gcodecraft --design --screenshot`; add a line on the shapes to `FEATURES.md` and `CHANGELOG.md`.
+- [ ] **Step 6:** Commit: `feat: add flat shapes with corner, offset and wall settings to the Design tab`.
 
 ---
 

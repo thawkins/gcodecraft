@@ -4,6 +4,7 @@
 use super::properties::mm_field;
 use super::*;
 use crate::design::marks::{nearest_corner, nearest_edge, Mark, MarkKind};
+use crate::design::notes::Anchor;
 use crate::design::primitive::MAX_SIZE_MM;
 use crate::design::MarkId;
 
@@ -105,6 +106,28 @@ impl DesignTab {
                 ui.close();
             }
         }
+        let noted = ui.button("Add a note here").clicked().then(|| {
+            let design = self.doc.design();
+            let on = face.as_ref().and_then(|(hit, _)| design.body(hit.body));
+            match on {
+                Some(body) => Anchor::on(body, *at),
+                None => Anchor::Place {
+                    plate: design.active_plate,
+                    at: *at,
+                },
+            }
+        });
+        let under = face.as_ref().map(|(_, face)| face.clone());
+        if let Some(face) = under.filter(|f| f.normal.z < -0.05) {
+            if ui.button("Support rib under this face").clicked() {
+                self.add_rib(&face);
+                ui.close();
+            }
+        }
+        if let Some(anchor) = noted {
+            self.add_note(anchor);
+            ui.close();
+        }
         if let Some(kind) = chosen {
             self.add_mark(kind);
         }
@@ -131,6 +154,7 @@ impl DesignTab {
         };
         self.settle();
         let targets = Targets::around(self.doc.design(), &self.scene, &[], Some(mark.id));
+        let targets = targets.on_grid(self.grid);
         self.mark_drag = Some(MarkDrag {
             mark,
             from: at,

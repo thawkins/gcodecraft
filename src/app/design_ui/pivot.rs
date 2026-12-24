@@ -126,6 +126,7 @@ mod tests {
                 .body(tab.selection.ids()[0])
                 .expect("a shape")
                 .bounds,
+            false,
         );
         assert!((frame.pivot - corner).length() < 1e-3);
         tab.undo();

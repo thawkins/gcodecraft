@@ -5,11 +5,13 @@
 //! ready, so the window never waits for geometry. A newer edit abandons the running job;
 //! until its own answer arrives the last good mesh of each body stays.
 
-use super::body::{Body, BodyKind};
+use super::body::Body;
+use super::check::Subject;
 use super::kernel::{is_watertight, Kernel};
 use super::outline::Edges;
+use super::paint::Paint;
 use super::{check_triangles, BodyId, Design, DesignDoc};
-use crate::geometry::{Bounds, Vec3};
+use crate::geometry::Bounds;
 use crate::model::Mesh;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -24,28 +26,19 @@ pub struct Evaluated {
     /// For drawing its outline.
     pub edges: Edges,
     /// Cubic millimetres.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "for the measurements the plan has after M1")
-    )]
     pub volume: f64,
+    /// Square millimetres.
+    pub area: f64,
 }
 
-/// The parts of a body its mesh depends on; its name or colour can change freely.
-#[derive(Clone, Debug, PartialEq)]
-struct Recipe {
-    kind: BodyKind,
-    position: Vec3,
-    rotation: Vec3,
-}
+/// A body as its mesh was worked out from it. Two count as equal when they give the same
+/// mesh; a name or colour can change freely.
+#[derive(Clone, Debug)]
+struct Recipe(Body);
 
-impl Recipe {
-    fn of(body: &Body) -> Self {
-        Self {
-            kind: body.kind.clone(),
-            position: body.position,
-            rotation: body.rotation,
-        }
+impl PartialEq for Recipe {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.same_shape(&other.0)
     }
 }
 
@@ -53,11 +46,7 @@ type Answer = Result<Evaluated, String>;
 
 /// Works out one body.
 fn evaluate(_: BodyId, recipe: &Recipe) -> Answer {
-    let mut mesh = recipe.kind.mesh();
-    for v in mesh.triangles.iter_mut().flatten() {
-        *v = v.turned(recipe.rotation) + recipe.position;
-    }
-    let solid = recipe.kind.solid(&mesh)?;
+    let solid = recipe.0.solid()?;
     let mesh = solid.to_mesh();
     check_triangles(mesh.triangles.len()).map_err(|e| e.to_string())?;
     if !is_watertight(&mesh) {
@@ -67,6 +56,7 @@ fn evaluate(_: BodyId, recipe: &Recipe) -> Answer {
         bounds: Bounds::of(mesh.triangles.iter().flatten().copied()),
         edges: Edges::of(&mesh),
         volume: solid.volume(),
+        area: mesh.area(),
         mesh,
     })
 }
@@ -163,7 +153,7 @@ impl Scene {
         let changed: HashMap<BodyId, Recipe> = design
             .bodies
             .iter()
-            .map(|b| (b.id, Recipe::of(b)))
+            .map(|b| (b.id, Recipe(b.clone())))
             .filter(|(id, recipe)| self.entries.get(id).is_none_or(|e| e.recipe != *recipe))
             .collect();
         // The running job is already doing exactly this (a colour changed, say).
@@ -229,6 +219,26 @@ impl Scene {
         self.entries.get(&id)?.good.as_deref()
     }
 
+    /// The solids that can be seen and that `wanted` says yes to, for checking elsewhere.
+    pub fn subjects(&self, design: &Design, wanted: impl Fn(&Body) -> bool) -> Vec<Subject> {
+        self.shown(design)
+            .filter(|(body, _)| !body.hole && wanted(body))
+            .filter_map(|(body, _)| {
+                Some(Subject {
+                    id: body.id,
+                    name: body.title().into(),
+                    shape: self.entries.get(&body.id)?.good.clone()?,
+                })
+            })
+            .collect()
+    }
+
+    /// The body's painted places, where they are on its last good shape.
+    pub fn paint(&self, body: &Body) -> Vec<Paint> {
+        let made_from = self.entries.get(&body.id).map_or(body, |e| &e.recipe.0);
+        made_from.place_paint(&body.paint)
+    }
+
     /// Why the body's newest shape could not be worked out, if it could not.
     pub fn error(&self, id: BodyId) -> Option<&str> {
         self.entries.get(&id)?.error.as_deref()
@@ -269,8 +279,10 @@ impl Scene {
 
 #[cfg(test)]
 mod tests {
+    use super::super::body::BodyKind;
     use super::super::primitive::Primitive;
     use super::*;
+    use crate::geometry::Vec3;
     use std::f64::consts::PI;
 
     fn settle(scene: &mut Scene, doc: &DesignDoc) {

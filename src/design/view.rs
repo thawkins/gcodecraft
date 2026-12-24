@@ -3,17 +3,22 @@
 use super::body::Body;
 use super::marks::MarkKind;
 use super::measure::Measurement;
+use super::paint::{self, Colour, Paint};
 use super::scene::{Evaluated, Scene};
+use super::sketch::Sketch;
 use super::snap::Guide;
-use super::workplane::{Face, Workplane};
+use super::underlay::Underlay;
+use super::units::Units;
+use super::workplane::Workplane;
 use super::{BodyId, DesignDoc, Selection};
 use crate::geometry::{Bounds, Vec3};
 use crate::gizmo;
-use crate::model::PlacedObject;
-use crate::raster::{self, Solid};
+use crate::model::{PlacedObject, Triangle};
+use crate::raster::{self, Hatch, Solid};
 use crate::theme;
-use crate::view3d::{Camera, View};
+use crate::view3d::{Camera, PlateGrid, View};
 use eframe::egui::{self, vec2, Color32, Pos2, Rect, Shape, Stroke, TextureOptions, Vec2};
+use std::collections::HashMap;
 
 /// How far from the mouse, in points, a body can be and still be picked.
 const PICK_TOLERANCE: f32 = 4.0;
@@ -30,6 +35,17 @@ pub struct DesignView<'a> {
     pub selection: &'a Selection,
     /// The body under the mouse.
     pub hovered: Option<BodyId>,
+    /// Shows the solids cut open.
+    pub opened: Option<&'a Opened>,
+    /// Hatches faces that lean out from upright by more than this, in degrees.
+    pub hatch: Option<f32>,
+}
+
+/// The solids cut off at a height, to look inside.
+pub struct Opened {
+    pub at: f32,
+    /// What is left of each.
+    pub solids: HashMap<BodyId, Vec<Triangle>>,
 }
 
 /// What the mouse is on.
@@ -127,6 +143,42 @@ pub fn draw_axes(painter: &egui::Painter, cam: &Camera, rect: Rect, bed_x: f32, 
     }
 }
 
+/// Numbers at the stronger lines of the plate's grid, counted from its front left corner.
+pub fn draw_plate_numbers(
+    painter: &egui::Painter,
+    cam: &Camera,
+    rect: Rect,
+    bed: (f32, f32),
+    grid: &PlateGrid,
+    units: Units,
+) {
+    const BESIDE_MM: f32 = 5.0;
+    let (hx, hy) = (bed.0 / 2.0, bed.1 / 2.0);
+    let view = View::new(cam, rect);
+    let write = |at: Vec3, from_corner: f32| {
+        if let Some((at, _)) = view.project(at) {
+            painter.text(
+                at,
+                egui::Align2::CENTER_CENTER,
+                units.number(f64::from(from_corner), 0),
+                egui::FontId::proportional(10.0),
+                theme::TEXT_DIM,
+            );
+        }
+    };
+    let strong = |half: f32| {
+        let lines = grid.lines(half).filter(|(_, strong)| *strong);
+        // The corner itself has the axis arrows.
+        lines.skip(1).map(|(at, _)| at)
+    };
+    for x in strong(hx) {
+        write(Vec3::new(x, -hy - BESIDE_MM, 0.0), x + hx);
+    }
+    for y in strong(hy) {
+        write(Vec3::new(-hx - BESIDE_MM, y, 0.0), y + hy);
+    }
+}
+
 /// What a picture of the bodies depends on.
 #[derive(Clone, Debug, PartialEq)]
 struct PictureKey {
@@ -135,11 +187,37 @@ struct PictureKey {
     size: [usize; 2],
     revision: u64,
     shapes: u64,
+    opened: Option<f32>,
+    hatch: Option<f32>,
+}
+
+/// A painted body's triangles by colour, and what they were sorted from.
+struct Painted {
+    shapes: u64,
+    colour: Colour,
+    paint: Vec<Paint>,
+    pieces: Vec<(Colour, Vec<Triangle>)>,
+}
+
+impl Painted {
+    fn of(body: &Body, shape: &Evaluated, scene: &Scene) -> Self {
+        Self {
+            shapes: scene.version(),
+            colour: body.colour,
+            paint: body.paint.clone(),
+            pieces: paint::pieces(&shape.mesh, body.colour, &scene.paint(body)),
+        }
+    }
+
+    fn is_current(&self, body: &Body, scene: &Scene) -> bool {
+        self.shapes == scene.version() && self.colour == body.colour && self.paint == body.paint
+    }
 }
 
 /// The last picture of the bodies, painted again only when something in it changed.
 #[derive(Default)]
 pub struct ViewCache {
+    painted: HashMap<BodyId, Painted>,
     key: Option<PictureKey>,
     texture: Option<egui::TextureHandle>,
 }
@@ -171,19 +249,49 @@ pub fn draw(
         size: picture_size(rect, painter.pixels_per_point()),
         revision: view.doc.revision(),
         shapes: view.scene.version(),
+        opened: view.opened.map(|o| o.at),
+        hatch: view.hatch,
     };
     let size = key.size;
     if cache.changed(key) {
-        let solids: Vec<Solid> = view
-            .scene
-            .shown(design)
-            .map(|(body, shape)| Solid {
-                triangles: &shape.mesh.triangles,
+        let is_painted = |b: &Body| !b.hole && !b.paint.is_empty() && view.opened.is_none();
+        cache
+            .painted
+            .retain(|id, _| design.body(*id).is_some_and(is_painted));
+        for (body, shape) in view.scene.shown(design).filter(|(b, _)| is_painted(b)) {
+            let there = cache.painted.get(&body.id);
+            if !there.is_some_and(|p| p.is_current(body, view.scene)) {
+                cache
+                    .painted
+                    .insert(body.id, Painted::of(body, shape, view.scene));
+            }
+        }
+        let mut solids: Vec<Solid> = Vec::new();
+        for (body, shape) in view.scene.shown(design) {
+            if let Some(painted) = cache.painted.get(&body.id) {
+                solids.extend(painted.pieces.iter().map(|([r, g, b], piece)| Solid {
+                    triangles: piece,
+                    color: Color32::from_rgb(*r, *g, *b),
+                }));
+                continue;
+            }
+            solids.push(Solid {
+                triangles: match view.opened.and_then(|o| o.solids.get(&body.id)) {
+                    Some(left) => left,
+                    None => &shape.mesh.triangles,
+                },
                 color: colour(body),
-            })
-            .collect();
+            });
+        }
         cache.texture = (!solids.is_empty()).then(|| {
-            let picture = raster::paint(cam, rect, size, &solids);
+            const STRIPE_POINTS: f32 = 4.0;
+            let stripe = STRIPE_POINTS * size[0] as f32 / rect.width();
+            let hatch = view.hatch.map(|angle| Hatch {
+                angle,
+                color: theme::DESIGN_PROBLEM,
+                stripe: stripe.round() as usize,
+            });
+            let picture = raster::paint(cam, rect, size, &solids, hatch);
             painter
                 .ctx()
                 .load_texture("design bodies", picture, TextureOptions::LINEAR)
@@ -273,6 +381,20 @@ pub fn draw_measurement(
     }
 }
 
+/// Draws a note's text on a card above the place it is pinned to.
+pub fn draw_pinned(painter: &egui::Painter, at: Pos2, text: &str) {
+    const ABOVE: f32 = 26.0;
+    const WIDEST: f32 = 180.0;
+    let font = egui::FontId::proportional(13.0);
+    let text = painter.layout(text.into(), font, theme::DESIGN_NOTE_TEXT, WIDEST);
+    let foot = at - vec2(0.0, ABOVE);
+    let place = Rect::from_min_size(foot - vec2(0.0, text.size().y), text.size()).expand(5.0);
+    painter.line_segment([at, foot], Stroke::new(1.5, theme::DESIGN_NOTE));
+    painter.circle_filled(at, 3.0, theme::DESIGN_NOTE);
+    painter.rect_filled(place, 3.0, theme::DESIGN_NOTE);
+    painter.galley(place.min + vec2(5.0, 5.0), text, theme::DESIGN_NOTE_TEXT);
+}
+
 /// Draws the workplane as a sheet of 10 mm squares, with an arrow the way it faces.
 pub fn draw_workplane(painter: &egui::Painter, cam: &Camera, rect: Rect, plane: &Workplane) {
     const SQUARES: i32 = 5;
@@ -305,13 +427,49 @@ pub fn draw_workplane(painter: &egui::Painter, cam: &Camera, rect: Rect, plane: 
     }
 }
 
-/// Fills in a face under the mouse.
-pub fn draw_face(painter: &egui::Painter, cam: &Camera, rect: Rect, face: &Face) {
+/// The colour of what is picked, or of what a click would pick.
+fn pick_color(picked: bool) -> Color32 {
+    if picked {
+        theme::DESIGN_WORKPLANE
+    } else {
+        Color32::WHITE
+    }
+}
+
+/// Fills in a face that is picked, or that a click would pick.
+pub fn draw_face(
+    painter: &egui::Painter,
+    cam: &Camera,
+    rect: Rect,
+    triangles: &[Triangle],
+    picked: bool,
+) {
+    fill_triangles(
+        painter,
+        cam,
+        rect,
+        triangles,
+        pick_color(picked).gamma_multiply(0.6),
+    );
+}
+
+/// Fills in a place that will not print well.
+pub fn draw_problem(painter: &egui::Painter, cam: &Camera, rect: Rect, triangles: &[Triangle]) {
+    let fill = theme::DESIGN_PROBLEM.gamma_multiply(0.85);
+    fill_triangles(painter, cam, rect, triangles, fill);
+}
+
+fn fill_triangles(
+    painter: &egui::Painter,
+    cam: &Camera,
+    rect: Rect,
+    triangles: &[Triangle],
+    fill: Color32,
+) {
     let view = View::new(cam, rect);
-    let fill = theme::DESIGN_WORKPLANE.gamma_multiply(0.6);
     // One mesh, because polygons get softened edges, which stick out of thin triangles.
     let mut mesh = egui::Mesh::default();
-    for t in &face.triangles {
+    for t in triangles {
         if let [Some(a), Some(b), Some(c)] = t.map(|p| view.project(p)) {
             let first = mesh.vertices.len() as u32;
             for (at, _) in [a, b, c] {
@@ -321,6 +479,126 @@ pub fn draw_face(painter: &egui::Painter, cam: &Camera, rect: Rect, face: &Face)
         }
     }
     painter.add(Shape::mesh(mesh));
+}
+
+/// Draws an edge that is picked, or that a click would pick.
+pub fn draw_edge(painter: &egui::Painter, cam: &Camera, rect: Rect, edge: &[Vec3], picked: bool) {
+    let color = pick_color(picked);
+    let view = View::new(cam, rect);
+    draw_line(painter, &view, edge, false, Stroke::new(4.0, color));
+}
+
+/// How much of a sketch to show.
+#[derive(Clone, Copy, Debug)]
+pub enum SketchLook<'a> {
+    /// Its lines only, faintly.
+    Closed,
+    /// Its lines and points, and which of its curves are picked.
+    Open { picked: &'a [usize] },
+}
+
+/// Draws the picture under a sketch.
+pub fn draw_underlay(
+    painter: &egui::Painter,
+    cam: &Camera,
+    rect: Rect,
+    sketch: &Sketch,
+    underlay: &Underlay,
+    texture: egui::TextureId,
+) {
+    /// Each way in this many pieces: within one, the picture is not drawn in perspective.
+    const PIECES: u32 = 24;
+    let view = View::new(cam, rect);
+    let mut mesh = egui::Mesh::with_texture(texture);
+    let color = Color32::WHITE.gamma_multiply(underlay.opacity);
+    let part = |i: u32| i as f32 / PIECES as f32;
+    for (j, i) in (0..=PIECES).flat_map(|j| (0..=PIECES).map(move |i| (j, i))) {
+        let (across, down) = (part(i), part(j));
+        let at = sketch.placed(underlay.placed(across.into(), down.into()));
+        let Some((pos, _)) = view.project(at) else {
+            // Partly behind the camera: too near to be of use.
+            return;
+        };
+        let uv = Pos2::new(across, down);
+        mesh.vertices.push(egui::epaint::Vertex { pos, uv, color });
+        if i < PIECES && j < PIECES {
+            let first = j * (PIECES + 1) + i;
+            let below = first + PIECES + 1;
+            mesh.add_triangle(first, first + 1, below);
+            mesh.add_triangle(first + 1, below, below + 1);
+        }
+    }
+    painter.add(Shape::mesh(mesh));
+}
+
+/// Draws a sketch on its sheet; guides are dashed.
+pub fn draw_sketch(
+    painter: &egui::Painter,
+    cam: &Camera,
+    rect: Rect,
+    sketch: &Sketch,
+    look: SketchLook,
+) {
+    /// How far off the true curve it is drawn, in mm.
+    const WITHIN: f64 = 0.02;
+    let view = View::new(cam, rect);
+    for (i, curve) in sketch.curves.iter().enumerate() {
+        let (width, color) = match look {
+            SketchLook::Closed => (1.5, theme::TEXT_DIM),
+            SketchLook::Open { picked } if picked.contains(&i) => (3.5, pick_color(true)),
+            SketchLook::Open { .. } => (2.0, pick_color(false)),
+        };
+        let line = sketch.flattened(i, WITHIN);
+        let line: Vec<Vec3> = line.into_iter().map(|p| sketch.placed(p)).collect();
+        draw_line(
+            painter,
+            &view,
+            &line,
+            curve.guide,
+            Stroke::new(width, color),
+        );
+    }
+    if let SketchLook::Open { .. } = look {
+        for p in &sketch.points {
+            if let Some((at, _)) = view.project(sketch.placed(*p)) {
+                painter.circle(at, 3.0, theme::BG, Stroke::new(1.5, Color32::WHITE));
+            }
+        }
+        for (at, note) in sketch.notes() {
+            if let Some((at, _)) = view.project(sketch.placed(at)) {
+                draw_note(painter, at + vec2(6.0, 4.0), &note);
+            }
+        }
+    }
+}
+
+/// Writes something at a place on the screen.
+pub fn draw_note(painter: &egui::Painter, at: Pos2, note: &str) {
+    let font = egui::FontId::proportional(14.0);
+    let text = painter.layout_no_wrap(note.into(), font, Color32::WHITE);
+    let place = Rect::from_min_size(at, text.size());
+    painter.rect_filled(place.expand(4.0), 3.0, theme::BG);
+    painter.galley(place.min, text, Color32::WHITE);
+}
+
+/// Draws a line in space, dashed or not.
+fn draw_line(painter: &egui::Painter, view: &View, line: &[Vec3], dashed: bool, stroke: Stroke) {
+    // Points behind the camera split the line.
+    let on_screen: Vec<Option<Pos2>> = line
+        .iter()
+        .map(|p| view.project(*p).map(|(at, _)| at))
+        .collect();
+    for part in on_screen.split(Option::is_none) {
+        let part: Vec<Pos2> = part.iter().copied().flatten().collect();
+        if part.len() < 2 {
+            continue;
+        }
+        if dashed {
+            painter.extend(Shape::dashed_line(&part, stroke, DASH.0, DASH.1));
+        } else {
+            painter.line(part, stroke);
+        }
+    }
 }
 
 /// Draws dashed lines through what a dragged body snapped to.
@@ -375,22 +653,7 @@ fn draw_outline(
 ) {
     let view = View::new(cam, rect);
     for line in shape.edges.around(view.eye) {
-        // Points behind the camera split the line.
-        let on_screen: Vec<Option<Pos2>> = line
-            .iter()
-            .map(|p| view.project(*p).map(|(at, _)| at))
-            .collect();
-        for part in on_screen.split(Option::is_none) {
-            let part: Vec<Pos2> = part.iter().copied().flatten().collect();
-            if part.len() < 2 {
-                continue;
-            }
-            if dashed {
-                painter.extend(Shape::dashed_line(&part, stroke, DASH.0, DASH.1));
-            } else {
-                painter.line(part, stroke);
-            }
-        }
+        draw_line(painter, &view, &line, dashed, stroke);
     }
 }
 
@@ -491,6 +754,8 @@ mod tests {
                 scene,
                 selection,
                 hovered: Some(id),
+                opened: None,
+                hatch: None,
             };
             frame(&ctx, cam, &view, &mut cache).is_some()
         };
@@ -499,7 +764,7 @@ mod tests {
         // Outlines are drawn on top, so picking a body out leaves the picture alone.
         selection.set(Some(id));
         assert!(!painted(&cam, &doc, &scene, &selection));
-        cam.orbit(vec2(10.0, 0.0));
+        cam.orbit(vec2(10.0, 0.0), 5.0);
         assert!(painted(&cam, &doc, &scene, &selection));
         doc.edit(|d| d.body_mut(id).expect("the body").colour = [1, 2, 3])
             .expect("valid");

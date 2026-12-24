@@ -1,5 +1,6 @@
 //! Built-in demo designs, opened with `--design-fixture NAME` to check the Design view.
 
+use super::feature::Feature;
 use super::group::{combine, GroupOp};
 use super::primitive::Primitive;
 use super::{BodyId, Design};
@@ -9,7 +10,7 @@ use crate::geometry::Vec3;
 pub type Build = fn(&mut Design);
 
 /// Every fixture and its name.
-const FIXTURES: [(&str, Build); 2] = [("box", one_box), ("bracket", bracket)];
+const FIXTURES: [(&str, Build); 3] = [("box", one_box), ("bracket", bracket), ("tray", tray)];
 
 /// The fixture with this name, or a message listing the names there are.
 pub fn named(name: &str) -> Result<Build, String> {
@@ -26,6 +27,22 @@ fn one_box(design: &mut Design) {
         y: 40.0,
         z: 20.0,
     });
+}
+
+/// A box with its upright edges rounded, hollowed from the top.
+fn tray(design: &mut Design) {
+    one_box(design);
+    let corners = [(1.0, 1.0), (1.0, -1.0), (-1.0, 1.0), (-1.0, -1.0)];
+    design.bodies[0].features = vec![
+        Feature::Fillet {
+            radius: 8.0,
+            edges: corners.map(|(x, y)| Vec3::new(x, y, 0.0)).to_vec(),
+        },
+        Feature::Shell {
+            wall: 2.0,
+            open: vec![Vec3::new(0.0, 0.0, 1.0)],
+        },
+    ];
 }
 
 /// An angle bracket: two plates joined, with three screw holes cut out.

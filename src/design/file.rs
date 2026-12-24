@@ -6,9 +6,16 @@
 use super::array::Pattern;
 use super::body::{Body, BodyKind};
 use super::bundle::Bundle;
+use super::cut::Stretch;
+use super::exact::Kept;
+use super::feature::Feature;
 use super::group::{Group, GroupOp, Surface};
 use super::marks::{Mark, MarkKind};
+use super::notes::{Anchor, Note};
+use super::paint::Paint;
+use super::parts::{Field, Part, Values, What, SORTS};
 use super::primitive::Primitive;
+use super::sketch_file;
 use super::workplane::Workplane;
 use super::{Design, Plate};
 use crate::codec::{base64, base64_decode};
@@ -41,12 +48,15 @@ pub fn to_json(design: &Design) -> Value {
         "meshes": meshes
             .iter()
             .enumerate()
-            .map(|(i, s)| json!({
-                "id": mesh_id(i),
-                "mesh": base64(&mesh_bytes(&s.mesh().triangles)),
-            }))
+            .map(|(i, s)| surface_json(i, s))
             .collect::<Vec<Value>>(),
     });
+    if !design.filaments.is_empty() {
+        let filaments = design.filaments.iter();
+        v["filaments"] = filaments
+            .map(|(colour, n)| json!({ "colour": colour_text(*colour), "number": n }))
+            .collect();
+    }
     if let Some(plane) = &design.workplane {
         v["workplane"] = json!({
             "base": vec3_json(plane.base),
@@ -60,10 +70,50 @@ pub fn to_json(design: &Design) -> Value {
             .map(|b| json!({ "id": b.id.to_string(), "name": b.name }))
             .collect();
     }
+    if !design.sketches.is_empty() {
+        v["sketches"] = design.sketches.iter().map(sketch_file::to_json).collect();
+    }
+    if !design.notes.is_empty() {
+        v["notes"] = design.notes.iter().map(note_json).collect();
+    }
     if !design.marks.is_empty() {
         v["guides"] = design.marks.iter().map(mark_json).collect();
     }
     v
+}
+
+fn note_json(note: &Note) -> Value {
+    let mut v = json!({ "id": note.id.to_string(), "text": note.text });
+    match note.anchor {
+        Anchor::Place { plate, at } => {
+            v["plate"] = json!(plate.to_string());
+            v["at"] = vec3_json(at);
+        }
+        Anchor::Body { id, at } => {
+            v["body"] = json!(id.to_string());
+            v["at"] = vec3_json(at);
+        }
+    }
+    v
+}
+
+fn note_from(v: &Value) -> Result<Note, String> {
+    let at = vec3_from(v, "at", 0.0);
+    let anchor = match v.get("body") {
+        Some(_) => Anchor::Body {
+            id: text(v, "body")?.parse()?,
+            at,
+        },
+        None => Anchor::Place {
+            plate: text(v, "plate")?.parse()?,
+            at,
+        },
+    };
+    Ok(Note {
+        id: text(v, "id")?.parse()?,
+        anchor,
+        text: text(v, "text")?.into(),
+    })
 }
 
 fn mark_json(mark: &Mark) -> Value {
@@ -107,7 +157,7 @@ fn mark_from(v: &Value) -> Result<Mark, String> {
 }
 
 /// A number, or 0 when it is missing.
-fn number(v: &Value, key: &str) -> f32 {
+pub(super) fn number(v: &Value, key: &str) -> f32 {
     v.get(key).and_then(Value::as_f64).unwrap_or(0.0) as f32
 }
 
@@ -119,22 +169,55 @@ fn vec3_json(v: Vec3) -> Value {
     json!([v.x, v.y, v.z])
 }
 
+fn colour_text([r, g, b]: [u8; 3]) -> String {
+    format!("#{r:02x}{g:02x}{b:02x}")
+}
+
+/// One mesh, with its exact shape if it has one.
+fn surface_json(index: usize, surface: &Surface) -> Value {
+    let mut v = json!({
+        "id": mesh_id(index),
+        "mesh": base64(&mesh_bytes(&surface.mesh().triangles)),
+    });
+    if let Some(exact) = surface.exact() {
+        v["exact"] = json!({
+            "brep": base64(&exact.data),
+            "scale": exact.scale,
+            "mirrored": exact.mirrored,
+        });
+    }
+    v
+}
+
 /// One body; the meshes it needs are added to `meshes`.
 fn body_json<'a>(body: &'a Body, meshes: &mut Vec<&'a Surface>) -> Value {
-    let [r, g, b] = body.colour;
     let mut v = json!({
         "id": body.id.to_string(),
         "name": body.name,
         "plate": body.plate.to_string(),
         "position": vec3_json(body.position),
         "rotation": vec3_json(body.rotation),
-        "colour": format!("#{r:02x}{g:02x}{b:02x}"),
+        "colour": colour_text(body.colour),
         "hole": body.hole,
         "visible": body.visible,
         "locked": body.locked,
     });
     if body.pivot != Vec3::default() {
         v["pivot"] = vec3_json(body.pivot);
+    }
+    if !body.features.is_empty() {
+        v["features"] = body.features.iter().map(feature_json).collect();
+    }
+    if !body.paint.is_empty() {
+        let paint = body.paint.iter().map(|p| {
+            json!({
+                "at": vec3_json(p.at),
+                "normal": vec3_json(p.normal),
+                "flat": p.flat,
+                "colour": colour_text(p.colour),
+            })
+        });
+        v["paint"] = paint.collect();
     }
     if let Some(bundle) = body.bundle {
         v["bundle"] = json!(bundle.to_string());
@@ -154,6 +237,27 @@ fn body_json<'a>(body: &'a Body, meshes: &mut Vec<&'a Surface>) -> Value {
             v["kind"] = json!("mesh");
             v["mesh"] = json!(mesh_id(index));
         }
+        BodyKind::Sketch(solid) => {
+            v["kind"] = json!("sketch");
+            v["solid"] = sketch_file::solid_to_json(solid);
+        }
+        BodyKind::Part(part) => {
+            let fields = part.values().fields();
+            let value = |(field, value): (&Field, f64)| {
+                let value = match field.what {
+                    What::Length(..) | What::Count(..) | What::Angle(..) => json!(value),
+                    What::Choice(names) => json!(names.get(value as usize)),
+                    What::Text(_) => json!(part.values().text()),
+                };
+                (field.key.to_string(), value)
+            };
+            v["kind"] = json!("part");
+            v["part"] = json!(part.values().sort().id);
+            v["params"] = Value::Object(fields.map(value).collect());
+            if part.is_mirrored() {
+                v["mirrored"] = json!(true);
+            }
+        }
         BodyKind::Group(group) => {
             let members = group.members().iter();
             v["kind"] = json!("group");
@@ -161,15 +265,57 @@ fn body_json<'a>(body: &'a Body, meshes: &mut Vec<&'a Surface>) -> Value {
                 GroupOp::Join => "join",
                 GroupOp::Intersect => "intersect",
                 GroupOp::Array(_) => "array",
+                GroupOp::Hull => "hull",
+                GroupOp::Adapter => "adapter",
+                GroupOp::Simplify(_) => "simplify",
+                GroupOp::Offset(_) => "offset",
+                GroupOp::Stretch(_) => "stretch",
             });
-            if let GroupOp::Array(pattern) = group.op {
-                v["pattern"] = pattern_json(pattern);
+            match group.op {
+                GroupOp::Array(pattern) => v["pattern"] = pattern_json(pattern),
+                GroupOp::Offset(by) | GroupOp::Simplify(by) => v["by"] = json!(by),
+                GroupOp::Stretch(stretch) => {
+                    v["by"] = json!(stretch.by);
+                    v["through"] = vec3_json(stretch.through);
+                    v["along"] = vec3_json(stretch.along);
+                }
+                GroupOp::Join | GroupOp::Intersect | GroupOp::Hull | GroupOp::Adapter => {}
             }
             v["scale"] = vec3_json(group.scale());
             v["members"] = members.map(|m| body_json(m, meshes)).collect();
         }
     }
     v
+}
+
+fn feature_json(feature: &Feature) -> Value {
+    let (size, picks) = feature.parts();
+    json!({
+        "kind": feature.label().to_lowercase(),
+        "size": size,
+        "at": picks.iter().copied().map(vec3_json).collect::<Vec<Value>>(),
+    })
+}
+
+fn feature_from(v: &Value) -> Result<Feature, String> {
+    let size = number(v, "size");
+    let picks = list(v, "at").map(|p| vec3_or(p, 0.0)).collect();
+    Ok(match text(v, "kind")? {
+        "fillet" => Feature::Fillet {
+            radius: size,
+            edges: picks,
+        },
+        "chamfer" => Feature::Chamfer {
+            distance: size,
+            edges: picks,
+        },
+        "hollow" => Feature::Shell {
+            wall: size,
+            open: picks,
+        },
+        "delete" => Feature::Delete { faces: picks },
+        other => return Err(format!("\"{other}\" is not a known kind of feature.")),
+    })
 }
 
 fn pattern_json(pattern: Pattern) -> Value {
@@ -296,29 +442,57 @@ pub fn from_json(v: &Value) -> Result<Design, String> {
     design.marks = list(v, "guides")
         .map(mark_from)
         .collect::<Result<_, String>>()?;
+    design.notes = list(v, "notes")
+        .map(note_from)
+        .collect::<Result<_, String>>()?;
+    design.sketches = list(v, "sketches")
+        .map(sketch_file::from_json)
+        .collect::<Result<_, String>>()?;
+    for f in list(v, "filaments") {
+        let colour = f
+            .get("colour")
+            .and_then(Value::as_str)
+            .and_then(colour_from);
+        let number = f.get("number").and_then(Value::as_u64);
+        if let (Some(colour), Some(number)) = (colour, number) {
+            design.set_filament(colour, u8::try_from(number).unwrap_or(u8::MAX));
+        }
+    }
     design.validate().map_err(|e| e.to_string())?;
     let mut last = design.plates.iter().map(|p| p.id.0).max().unwrap_or(0);
     for body in &design.bodies {
         body.each(0, &mut |b, _| last = last.max(b.id.0));
     }
     last = design.marks.iter().fold(last, |last, m| last.max(m.id.0));
+    last = design.notes.iter().fold(last, |last, n| last.max(n.id.0));
     last = design.bundles.iter().fold(last, |last, b| last.max(b.id.0));
+    last = design
+        .sketches
+        .iter()
+        .fold(last, |last, s| last.max(s.id.0));
     design.next_id = last.saturating_add(1);
     Ok(design)
 }
 
-fn list<'a>(v: &'a Value, key: &str) -> impl Iterator<Item = &'a Value> {
+pub(super) fn list<'a>(v: &'a Value, key: &str) -> impl Iterator<Item = &'a Value> {
     v.get(key).and_then(Value::as_array).into_iter().flatten()
 }
 
-fn text<'a>(v: &'a Value, key: &str) -> Result<&'a str, String> {
+pub(super) fn text<'a>(v: &'a Value, key: &str) -> Result<&'a str, String> {
     let found = v.get(key).and_then(Value::as_str);
     found.ok_or_else(|| format!("Something in it has no \"{key}\"."))
 }
 
-fn vec3_from(v: &Value, key: &str, default: f32) -> Vec3 {
+pub(super) fn vec3_from(v: &Value, key: &str, default: f32) -> Vec3 {
+    v.get(key)
+        .map_or(Vec3::new(default, default, default), |a| {
+            vec3_or(a, default)
+        })
+}
+
+fn vec3_or(v: &Value, default: f32) -> Vec3 {
     let at = |i: usize| {
-        let n = v.get(key).and_then(|a| a.get(i)).and_then(Value::as_f64);
+        let n = v.get(i).and_then(Value::as_f64);
         n.map_or(default, |n| n as f32)
     };
     Vec3::new(at(0), at(1), at(2))
@@ -333,7 +507,48 @@ fn colour_from(text: &str) -> Option<[u8; 3]> {
 fn surface_from(m: &Value) -> Result<Surface, String> {
     let bytes = base64_decode(text(m, "mesh")?);
     let triangles = bytes.and_then(|b| mesh_from_bytes(&b)).unwrap_or_default();
-    Surface::checked(Mesh { triangles }).map(|(surface, _)| surface)
+    let (surface, _) = Surface::checked(Mesh { triangles })?;
+    let exact = m.get("exact").and_then(|e| {
+        let scale = e.get("scale").and_then(Value::as_f64);
+        let mirrored = |axis| e.pointer(axis).and_then(Value::as_bool).unwrap_or(false);
+        Some(Kept {
+            data: base64_decode(e.get("brep")?.as_str()?)?.into(),
+            scale: scale.filter(|s| s.is_finite() && *s > 0.0)?,
+            mirrored: ["/mirrored/0", "/mirrored/1"].map(mirrored),
+        })
+    });
+    Ok(match exact {
+        Some(exact) => surface.with_exact(exact),
+        None => surface,
+    })
+}
+
+fn part_from(v: &Value) -> Result<Part, String> {
+    let id = text(v, "part")?;
+    let sort = SORTS.iter().find(|s| s.id == id);
+    let sort = sort.ok_or_else(|| format!("\"{id}\" is not a known part."))?;
+    let mut values = Values::new(sort);
+    let mut typed = None;
+    for (field, value) in values.fields_mut() {
+        let saved = v.get("params").and_then(|p| p.get(field.key));
+        let number = saved.and_then(|saved| match field.what {
+            What::Length(..) | What::Count(..) | What::Angle(..) => saved.as_f64(),
+            What::Choice(names) => {
+                let choice = names.iter().position(|n| Some(*n) == saved.as_str());
+                choice.map(|i| i as f64)
+            }
+            What::Text(_) => {
+                typed = saved.as_str();
+                None
+            }
+        });
+        *value = number.unwrap_or(*value);
+    }
+    if let Some(text) = typed {
+        values.set_text(text);
+    }
+    let mirrored = v.get("mirrored").and_then(Value::as_bool);
+    Part::of(values, mirrored.unwrap_or(false))
 }
 
 fn body_from(v: &Value, meshes: &[(&str, Surface)]) -> Result<Body, String> {
@@ -346,11 +561,25 @@ fn body_from(v: &Value, meshes: &[(&str, Surface)]) -> Result<Body, String> {
             let (_, surface) = found.ok_or_else(|| format!("The mesh {id} is missing."))?;
             BodyKind::Mesh(surface.clone())
         }
+        "part" => BodyKind::Part(part_from(v)?),
+        "sketch" => BodyKind::Sketch(sketch_file::solid_from(&v["solid"])?),
         "group" => {
             let op = match text(v, "op")? {
                 "join" => GroupOp::Join,
                 "intersect" => GroupOp::Intersect,
                 "array" => GroupOp::Array(pattern_from(&v["pattern"])?),
+                "hull" => GroupOp::Hull,
+                "adapter" => GroupOp::Adapter,
+                "simplify" => GroupOp::Simplify(number(v, "by").max(0.0)),
+                "offset" => GroupOp::Offset(number(v, "by")),
+                "stretch" => {
+                    let stretch = Stretch {
+                        through: vec3_from(v, "through", 0.0),
+                        along: vec3_from(v, "along", 0.0),
+                        by: number(v, "by"),
+                    };
+                    GroupOp::Stretch(stretch.clamped())
+                }
                 other => return Err(format!("\"{other}\" is not a known kind of group.")),
             };
             let members = list(v, "members")
@@ -371,12 +600,25 @@ fn body_from(v: &Value, meshes: &[(&str, Surface)]) -> Result<Body, String> {
             .into(),
         plate: text(v, "plate")?.parse()?,
         kind,
+        features: list(v, "features")
+            .map(feature_from)
+            .collect::<Result<_, String>>()?,
         position: vec3_from(v, "position", 0.0),
         rotation: vec3_from(v, "rotation", 0.0),
         pivot: vec3_from(v, "pivot", 0.0),
         colour: colour
             .and_then(colour_from)
             .unwrap_or(super::body::NEW_BODY_COLOUR),
+        paint: list(v, "paint")
+            .filter_map(|p| {
+                Some(Paint {
+                    at: vec3_from(p, "at", 0.0),
+                    normal: vec3_from(p, "normal", 0.0),
+                    flat: p.get("flat").and_then(Value::as_bool).unwrap_or(false),
+                    colour: colour_from(p.get("colour")?.as_str()?)?,
+                })
+            })
+            .collect(),
         hole: flag("hole", false),
         visible: flag("visible", true),
         locked: flag("locked", false),
@@ -564,6 +806,28 @@ mod tests {
         assert_eq!(back.bodies[1].pivot, Vec3::new(1.0, 0.0, -1.0));
         let far = |d: &Design| d.bodies[2].bounds().max;
         assert!((far(&back) - far(&design)).length() < 1e-3);
+    }
+
+    #[test]
+    fn test_features_come_back() {
+        let mut design = Design::default();
+        design.add_primitive(Primitive::DEFAULTS[0]);
+        let (edges, open) = (vec![Vec3::new(1.0, -1.0, 0.0)], vec![]);
+        design.bodies[0].features = vec![
+            Feature::Fillet {
+                radius: 2.5,
+                edges: edges.clone(),
+            },
+            Feature::Chamfer {
+                distance: 1.0,
+                edges,
+            },
+            Feature::Shell { wall: 0.8, open },
+        ];
+        assert_eq!(from_json(&to_json(&design)), Ok(design.clone()));
+        let mut v = to_json(&design);
+        v["bodies"][0]["features"][0]["kind"] = json!("wobble");
+        assert!(from_json(&v).is_err_and(|e| e.contains("wobble")));
     }
 
     #[test]

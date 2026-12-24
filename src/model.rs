@@ -16,6 +16,12 @@ impl Mesh {
         Bounds::of(self.triangles.iter().flatten().copied())
     }
 
+    /// The surface of all triangles together, in square millimetres.
+    pub fn area(&self) -> f64 {
+        let area = |[a, b, c]: &Triangle| f64::from((*b - *a).cross(*c - *a).length()) / 2.0;
+        self.triangles.iter().map(area).sum()
+    }
+
     /// Moves the mesh so its footprint is centred on the origin and it rests on z = 0.
     pub fn recentred(mut self) -> Self {
         let b = self.bounds();
@@ -45,6 +51,7 @@ impl Mesh {
                 crate::formats::parse_obj(&String::from_utf8_lossy(&data))
             }
             "3mf" => crate::formats::load_3mf(path),
+            "step" | "stp" => Err("STEP files are opened on the Design page.".into()),
             _ => Self::load_stl(path),
         }?;
         if !mesh.is_finite() {
@@ -596,6 +603,14 @@ pub fn rotation_inside(outer: Vec3, inner: Vec3) -> Vec3 {
         &rotation_matrix(outer),
         &rotation_matrix(inner),
     )))
+}
+
+/// The angles of a turn by `inner` followed by a turn by `outer` the other way round, so
+/// that `rotation_inside(outer, ...)` of it is `inner` again.
+pub fn rotation_undone(outer: Vec3, inner: Vec3) -> Vec3 {
+    let m = rotation_matrix(outer);
+    let back = std::array::from_fn(|i| std::array::from_fn(|j| m[j][i]));
+    tidy(angles_of(&mat_mul(&back, &rotation_matrix(inner))))
 }
 
 /// The angles after turning further, the shortest way, so that what pointed along `from`

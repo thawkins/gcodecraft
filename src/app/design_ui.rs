@@ -3,31 +3,52 @@
 //!
 //! docs/DESIGN_TAB_PLAN.md lists what is still to come.
 
+#[cfg(test)]
+mod acceptance;
+mod checking;
+mod commands;
+mod cutting;
+mod edges;
+mod looking;
 mod marks;
 mod measuring;
+mod notes;
+mod own_shapes;
+mod painting;
+mod parts;
 mod pivot;
+mod plates;
 mod properties;
+mod sketching;
+mod solids;
 mod tree;
+mod viewing;
 
 use super::*;
 use crate::design::body::{Body, BodyKind};
+use crate::design::check::Limits;
 use crate::design::fixture::Build;
 use crate::design::io;
+use crate::design::picture_file::{self, FlatFormat, Seen};
 use crate::design::place;
 use crate::design::primitive::Primitive;
 use crate::design::scene::Scene;
+use crate::design::settings::{Aid, Detail};
 use crate::design::shape_icon::ShapeIcon;
-use crate::design::snap::{Guide, Targets};
+use crate::design::sheet::{self, Paper};
+use crate::design::snap::{self, Guide, Targets};
 use crate::design::tools::{self, Grip};
 use crate::design::view::{self, DesignView, Hit, ViewCache};
 use crate::design::workplane::{BasePlane, Face, Workplane};
 use crate::design::{
-    file, handoff, steps, BodyId, BundleId, Design, DesignDoc, DesignError, Selection,
+    file, handoff, steps, BodyId, BundleId, Design, DesignDoc, DesignError, PlateId, Selection,
 };
 use crate::geometry::Bounds;
 use crate::gizmo::{Frame, Handle, Tool};
 use crate::history::History;
 use properties::{Grouping, MeasuredFrom};
+use viewing::length_value;
+pub(super) use viewing::Screen;
 
 const HINT: &str = "Click a shape to select it · drag it or its handles to move (M), scale (S) or rotate (R) · Alt-drag to copy · drag empty space to turn the view · right-drag to pan · scroll to zoom";
 
@@ -74,6 +95,23 @@ pub(super) struct DesignTab {
     export_selected: bool,
     /// Whether to join shapes that overlap when exporting.
     export_joined: bool,
+    /// What shapes snap to, with the units of lengths.
+    grid: snap::Grid,
+    /// Whether shapes move and turn along their own axes.
+    own_axes: bool,
+    /// How much the view shows besides the shapes.
+    detail: Detail,
+    screen: Screen,
+    /// The command search, while it is open.
+    finder: Option<commands::Finder>,
+    /// The latest state, while an earlier one is shown.
+    looking: Option<looking::Looking>,
+    /// Where the 3D view was last drawn.
+    view_rect: egui::Rect,
+    /// Whether notes are drawn in the view.
+    show_notes: bool,
+    /// The paper of an exported drawing.
+    paper: Paper,
     tool: Tool,
     /// With the Align tool: the face to put against the next one, and the design's
     /// revision when it was clicked.
@@ -84,6 +122,12 @@ pub(super) struct DesignTab {
     /// The rows being dragged in the Objects card.
     row_drag: Option<Vec<BodyId>>,
     measuring: measuring::Measuring,
+    edges: edges::Edges,
+    cutting: cutting::Cutting,
+    checking: checking::Checking,
+    sketching: sketching::Sketching,
+    solids: solids::Solids,
+    painting: painting::Painting,
     /// Where the right-click menu was opened.
     clicked: Option<marks::Clicked>,
     /// The gap the Align tool leaves, in mm, and whether it brings the middles together.
@@ -111,12 +155,27 @@ impl Default for DesignTab {
             grouping: None,
             export_selected: false,
             export_joined: true,
+            grid: Default::default(),
+            own_axes: false,
+            detail: Detail::default(),
+            screen: Screen::default(),
+            finder: None,
+            looking: None,
+            view_rect: egui::Rect::ZERO,
+            show_notes: true,
+            paper: Paper::default(),
             tool: Tool::default(),
             first_face: None,
             mark_drag: None,
             pivot_drag: false,
             row_drag: None,
             measuring: Default::default(),
+            edges: Default::default(),
+            cutting: Default::default(),
+            checking: Default::default(),
+            sketching: Default::default(),
+            solids: Default::default(),
+            painting: Default::default(),
             clicked: None,
             align_gap: 0.0,
             align_centred: true,
@@ -161,18 +220,18 @@ impl DesignTab {
         if let Some((raw, _)) = &self.unread {
             return Some(raw.clone());
         }
-        let design = self.doc.design();
+        let design = self.latest().design();
         (!design.is_empty()).then(|| file::to_json(design))
     }
 
     /// Notes that the design is in the project file as it is now.
     pub(super) fn mark_saved(&mut self) {
-        self.saved = self.doc.revision();
+        self.saved = self.latest().revision();
     }
 
     /// Whether the design changed since the project was last saved or opened.
     pub(super) fn is_changed(&self) -> bool {
-        self.doc.revision() != self.saved
+        self.latest().revision() != self.saved
     }
 
     /// Fills the empty design with a demo and selects its bodies.
@@ -197,6 +256,9 @@ impl DesignTab {
 
     /// Changes the design. Changes in a row are one undo step until `settle` is called.
     fn try_change<T>(&mut self, change: impl FnOnce(&mut Design) -> T) -> Result<T, DesignError> {
+        if self.is_looking_back() {
+            return Err(DesignError::LookingBack);
+        }
         let before = self.doc.clone();
         let answer = self.doc.edit(change)?;
         self.before.get_or_insert(before);
@@ -218,16 +280,20 @@ impl DesignTab {
     }
 
     pub(super) fn can_undo(&self) -> bool {
-        self.drag.is_none()
+        self.looking.is_none()
+            && self.drag.is_none()
             && self.mark_drag.is_none()
             && !self.pivot_drag
+            && !self.sketching.is_dragging()
             && (self.before.is_some() || self.history.can_undo())
     }
 
     pub(super) fn can_redo(&self) -> bool {
-        self.drag.is_none()
+        self.looking.is_none()
+            && self.drag.is_none()
             && self.mark_drag.is_none()
             && !self.pivot_drag
+            && !self.sketching.is_dragging()
             && self.history.can_redo()
     }
 
@@ -246,9 +312,18 @@ impl DesignTab {
     /// Changes to this tool, if the Design view has it.
     pub(super) fn pick_tool(&mut self, tool: Tool) {
         if tools::TOOLS.contains(&tool) {
+            self.settle();
+            // Only when there are any, or the design would count as changed.
+            let mut tidy = self.doc.design().clone();
+            tidy.put_sketches_away();
+            if tidy.sketches.len() != self.doc.design().sketches.len() {
+                self.change(Design::put_sketches_away);
+            }
+            self.settle();
             self.tool = tool;
             self.first_face = None;
             self.measuring.start_over();
+            self.sketching.let_go();
         }
     }
 
@@ -287,7 +362,7 @@ impl DesignTab {
     /// The handle under the mouse, and the box it is on.
     fn handle_at(&self, cam: &Camera, rect: egui::Rect, at: egui::Pos2) -> Option<(Handle, Frame)> {
         let held = self.handled()?;
-        let frame = tools::frame(self.tool, &held.body, &held.bounds);
+        let frame = tools::frame(self.tool, &held.body, &held.bounds, self.own_axes);
         let handles = tools::handles(self.tool, !held.several.is_empty());
         Some((gizmo::pick(cam, rect, &frame, &handles, at)?, frame))
     }
@@ -304,7 +379,10 @@ impl DesignTab {
             }
             let plane = self.doc.design().workplane;
             let up = plane.map_or(Vec3::new(0.0, 0.0, 1.0), |p| p.normal());
-            Grip::Body { at: hit.point, up }
+            match (self.doc.design().body(hit.body), &ids[..]) {
+                (Some(body), [_]) if self.own_axes => Grip::on_own_axes(hit.point, body),
+                _ => Grip::on_plane(hit.point, up),
+            }
         } else {
             return;
         };
@@ -337,7 +415,7 @@ impl DesignTab {
             grip,
             from: at,
             bounds: held.bounds,
-            targets: Targets::around(self.doc.design(), &self.scene, &ids, None),
+            targets: Targets::around(self.doc.design(), &self.scene, &ids, None).on_grid(self.grid),
         };
         self.drag = Some(BodyDrag {
             drag,
@@ -349,6 +427,11 @@ impl DesignTab {
     /// Whether the mouse selects and drags whole shapes with this tool.
     fn picks_shapes(&self) -> bool {
         matches!(self.tool, Tool::Move | Tool::Scale | Tool::Rotate)
+    }
+
+    /// Whether the box around the selection is shown with this tool.
+    fn shows_handles(&self) -> bool {
+        !matches!(self.tool, Tool::Edges | Tool::Sketch | Tool::Paint)
     }
 
     /// Whether a click with this tool is on a face rather than on a whole shape.
@@ -497,6 +580,7 @@ impl DesignTab {
     fn restore(&mut self, doc: DesignDoc) {
         self.selection.keep_existing(doc.design());
         self.doc = doc;
+        self.sketching.let_go();
     }
 
     /// The Shapes card: a button for each shape. Gives the one that was clicked.
@@ -580,6 +664,12 @@ impl GcodeCraftApp {
     /// The panel to the right of the Design view.
     pub(super) fn design_panel(&mut self, ui: &mut Ui) {
         egui::ScrollArea::vertical().show(ui, |ui| {
+            if self.design.is_looking_back() {
+                // Nothing here is to be changed; it can only be exported.
+                card(ui, "View", |ui| self.view_settings(ui));
+                card(ui, "Export", |ui| self.export_buttons(ui));
+                return;
+            }
             card(ui, "Objects", |ui| self.design.object_list(ui));
             let bed = (self.printer.bed_x, self.printer.bed_y);
             if self.design.unread().is_some() {
@@ -588,14 +678,51 @@ impl GcodeCraftApp {
             if self.design.tool == Tool::Measure {
                 card(ui, "Measure", |ui| self.design.measure_card(ui));
             }
+            if self.design.tool == Tool::Edges {
+                card(ui, "Edges and faces", |ui| self.design.edges_card(ui));
+            }
+            if self.design.tool == Tool::Paint {
+                card(ui, "Paint", |ui| self.design.paint_card(ui));
+            }
+            if self.design.shows_sketches() {
+                let cam = &mut self.camera;
+                let mut wants_drawing = false;
+                card(ui, "Sketch", |ui| {
+                    wants_drawing = self.design.sketch_card(ui, cam);
+                });
+                if wants_drawing {
+                    self.ask_drawing();
+                }
+            }
             card(ui, "Properties", |ui| self.design.properties(ui, bed));
             card(ui, "Shapes", |ui| {
                 if let Some(shape) = self.design.shape_buttons(ui) {
                     self.add_shape(shape);
                 }
             });
+            card(ui, "Parts", |ui| {
+                if let Some(why) = self.design.part_buttons(ui) {
+                    self.status = why;
+                }
+            });
+            card(ui, "My shapes", |ui| self.own_shapes_card(ui));
+            card(ui, "Print check", |ui| {
+                let printing = checking::Printing {
+                    limits: Limits {
+                        nozzle: self.printer.nozzle_diameter,
+                        support_angle: self.settings.support_angle,
+                        layer_height: self.settings.layer_height,
+                        room: Vec3::new(bed.0, bed.1, self.printer.max_z),
+                    },
+                    density: self.filament.density,
+                    diameter: self.filament.diameter,
+                };
+                self.design.check_card(ui, &mut self.camera, printing);
+            });
             card(ui, "Workplane", |ui| self.design.workplane_fields(ui));
             card(ui, "Guides", |ui| self.design.mark_list(ui, bed));
+            card(ui, "Notes", |ui| self.design.note_list(ui));
+            card(ui, "View", |ui| self.view_settings(ui));
             card(ui, "Export", |ui| self.export_buttons(ui));
         });
     }
@@ -604,52 +731,105 @@ impl GcodeCraftApp {
     fn export_buttons(&mut self, ui: &mut Ui) {
         let tab = &mut self.design;
         ui.checkbox(&mut tab.export_selected, "Only what is selected");
-        ui.checkbox(&mut tab.export_joined, "Join shapes that overlap");
+        ui.checkbox(&mut tab.export_joined, "Join shapes that overlap")
+            .on_hover_text(
+                "Shapes of one colour become one; of two colours, the later one in the list \
+                 is cut out of the other. Without this, each shape is written whole.",
+            );
         ui.horizontal(|ui| {
             for format in io::Format::ALL {
                 let hint = match format {
+                    io::Format::Step => {
+                        "True round shapes and flat faces, for CAD programs. Each shape is \
+                         written whole; meshes get flat faces only"
+                    }
                     io::Format::Stl => "The shapes only",
-                    io::Format::Obj | io::Format::ThreeMf => "With names and colours",
+                    io::Format::Obj => "With names and colours",
+                    io::Format::ThreeMf => {
+                        "The whole plate in one file, with names, colours and filament numbers"
+                    }
                 };
                 if ui.button(format.label()).on_hover_text(hint).clicked() {
                     self.export_design(format);
                 }
             }
         });
+        egui::Grid::new("flat files").show(ui, |ui| {
+            for pair in FlatFormat::ALL.chunks(2) {
+                for format in pair {
+                    let button = ui.button(format.label()).on_hover_text(format.hint());
+                    if button.clicked() {
+                        self.export_flat(*format);
+                    }
+                }
+                ui.end_row();
+            }
+        });
+        ui.horizontal(|ui| {
+            let paper = &mut self.design.paper;
+            ui.label("Drawing on");
+            egui::ComboBox::from_id_salt("paper")
+                .width(70.0)
+                .selected_text(paper.label())
+                .show_ui(ui, |ui| {
+                    for choice in Paper::ALL {
+                        ui.selectable_value(paper, choice, choice.label());
+                    }
+                });
+            let hint = "Front, top and right views at true size, with hidden edges, sizes and \
+                        a table of the round holes. Large ones take several sheets";
+            for pdf in [true, false] {
+                let name = if pdf { "PDF" } else { "SVG" };
+                if ui.button(name).on_hover_text(hint).clicked() {
+                    self.export_drawing(pdf);
+                }
+            }
+        });
     }
 
-    /// Asks where to write the design's solids, then writes them there.
-    fn export_design(&mut self, format: io::Format) {
+    /// The shapes to write to a file; the reason goes to the status line if there are none.
+    fn shapes_to_export(&mut self) -> Option<Vec<io::Shape>> {
         if self.screenshot.is_some() {
-            return;
+            return None;
         }
         let tab = &mut self.design;
         tab.settle();
         tab.scene.update(&tab.doc);
         let only = tab.export_selected.then_some(&tab.selection);
-        let parts = match io::parts(&tab.doc, &tab.scene, only) {
-            Ok(parts) => parts,
+        match io::shapes(&tab.doc, &tab.scene, only) {
+            Ok(shapes) => Some(shapes),
             Err(why) => {
                 self.status = why;
-                return;
+                None
             }
+        }
+    }
+
+    /// Asks where to write a flat file of the design's solids, then writes it there.
+    fn export_flat(&mut self, format: FlatFormat) {
+        let Some(shapes) = self.shapes_to_export() else {
+            return;
         };
-        let joined = tab.export_joined;
-        let name = parts.first().map_or("design", |p| &p.name);
+        let seen = Seen {
+            camera: self.camera.clone(),
+            rect: self.design.view_rect,
+            pixels_per_point: self.egui_ctx.pixels_per_point(),
+        };
+        let joined = self.design.export_joined;
+        let name = shapes.first().map_or("design", |s| s.name());
         let name = format!("{name}.{}", format.extension());
-        // Files have the plate's front left corner at zero, as slicers do.
-        let origin = Vec3::new(self.printer.bed_x / 2.0, self.printer.bed_y / 2.0, 0.0);
         self.ask_file(move || {
             let path = rfd::FileDialog::new()
                 .add_filter(format.label(), &[format.extension()])
                 .set_file_name(name)
                 .save_file()?;
-            let parts = if joined {
-                io::join_overlapping(parts)
-            } else {
-                Ok(parts)
+            // Lines are only drawn where shapes meet if they are one shape.
+            let shapes = match joined && format == FlatFormat::ViewSvg {
+                true => io::join_overlapping(shapes, false),
+                false => Ok(shapes),
             };
-            Some(match parts.and_then(|p| io::write(format, p, origin)) {
+            let made = shapes.and_then(|s| picture_file::write(format, &s, &seen));
+            Some(match made {
                 Ok(bytes) => dialogs::Picked::Export {
                     path,
                     bytes,
@@ -660,10 +840,101 @@ impl GcodeCraftApp {
         });
     }
 
+    /// Asks where to write a drawing of the design's solids, then writes it there: as a PDF
+    /// or an SVG file.
+    fn export_drawing(&mut self, pdf: bool) {
+        let Some(shapes) = self.shapes_to_export() else {
+            return;
+        };
+        let (paper, joined) = (self.design.paper, self.design.export_joined);
+        let title = shapes.first().map_or("design", |s| s.name()).to_string();
+        let (label, extension) = if pdf { ("PDF", "pdf") } else { ("SVG", "svg") };
+        self.ask_file(move || {
+            let path = rfd::FileDialog::new()
+                .add_filter(label, &[extension])
+                .set_file_name(format!("{title}.{extension}"))
+                .save_file()?;
+            let shapes = match joined {
+                true => io::join_overlapping(shapes, false),
+                false => Ok(shapes),
+            };
+            let sheets = shapes.and_then(|shapes| {
+                let meshes: Vec<&Mesh> = shapes.iter().map(|s| s.mesh()).collect();
+                sheet::drawing(&meshes, &title, paper)
+            });
+            Some(match sheets {
+                Ok(sheets) => dialogs::Picked::Export {
+                    path,
+                    bytes: if pdf {
+                        sheet::to_pdf(&sheets)
+                    } else {
+                        sheet::to_svg(&sheets).into_bytes()
+                    },
+                    notes: Vec::new(),
+                },
+                Err(why) => dialogs::Picked::Failed(format!("Could not export: {why}")),
+            })
+        });
+    }
+
+    /// Asks where to write the design's solids, then writes them there.
+    fn export_design(&mut self, format: io::Format) {
+        let Some(shapes) = self.shapes_to_export() else {
+            return;
+        };
+        let tab = &self.design;
+        let design = tab.doc.design();
+        let filaments = design.filaments(design.active_plate);
+        let joined = tab.export_joined;
+        let name = shapes.first().map_or("design", |s| s.name());
+        let name = format!("{name}.{}", format.extension());
+        // Files have the plate's front left corner at zero, as slicers do.
+        let origin = Vec3::new(self.printer.bed_x / 2.0, self.printer.bed_y / 2.0, 0.0);
+        self.ask_file(move || {
+            let path = rfd::FileDialog::new()
+                .add_filter(format.label(), &[format.extension()])
+                .set_file_name(name)
+                .save_file()?;
+            let shapes = if joined && format != io::Format::Step {
+                io::join_overlapping(shapes, format.has_colours())
+            } else {
+                Ok(shapes)
+            };
+            Some(
+                match shapes.and_then(|s| io::write(format, s, origin, &filaments)) {
+                    Ok(bytes) => dialogs::Picked::Export {
+                        path,
+                        bytes,
+                        notes: Vec::new(),
+                    },
+                    Err(why) => dialogs::Picked::Failed(format!("Could not export: {why}")),
+                },
+            )
+        });
+    }
+
+    /// Asks for a drawing to make a sketch of, or a picture to put under one.
+    fn ask_drawing(&mut self) {
+        self.ask_file(|| {
+            let path = rfd::FileDialog::new()
+                .add_filter(
+                    "Drawings and pictures (SVG, DXF, PNG, JPEG)",
+                    &[
+                        "svg", "SVG", "dxf", "DXF", "png", "PNG", "jpg", "JPG", "jpeg", "JPEG",
+                    ],
+                )
+                .pick_file()?;
+            Some(dialogs::Picked::DesignModels(io::import(&[path])))
+        });
+    }
+
     /// Adds models read from files to the design, as one undo step, and selects them.
+    /// Drawings become sketches and pictures go under one.
     pub(super) fn add_imported(&mut self, mut imported: io::Imported) {
         let repaired = std::mem::take(&mut imported.repaired);
-        let problems = std::mem::take(&mut imported.problems);
+        let mut problems = std::mem::take(&mut imported.problems);
+        let pictures = std::mem::take(&mut imported.pictures);
+        let drawings = std::mem::take(&mut imported.drawings);
         let tab = &mut self.design;
         if tab.unread.is_some() {
             self.status = "Start a new design first: this one could not be read.".into();
@@ -685,6 +956,18 @@ impl GcodeCraftApp {
             tab.selection.set(None);
             added.into_iter().for_each(|id| tab.selection.toggle(id));
         }
+        for (name, pieces) in drawings {
+            match tab.add_drawing(&name, &pieces) {
+                None => status.push(format!("{name} is a sketch now.")),
+                Some(why) => problems.push(format!("{name}: {why}")),
+            }
+        }
+        for (name, picture) in pictures {
+            match tab.add_picture(picture) {
+                None => status.push(format!("{name} lies under the sketch.")),
+                Some(why) => problems.push(format!("{name}: {why}")),
+            }
+        }
         if !repaired.is_empty() {
             status.push(format!("Repaired {}.", repaired.join("; ")));
         }
@@ -702,16 +985,32 @@ impl GcodeCraftApp {
         };
     }
 
-    /// Puts the design's solids on Prepare's plate as one undo step there, replacing what
-    /// was sent before. Whether it did; the status bar says why not.
-    pub(super) fn send_design(&mut self) -> bool {
+    /// Puts the active plate's solids, or those of all plates, on Prepare's plates as one
+    /// undo step on each, replacing what was sent before. Whether it did; the status bar
+    /// says why not.
+    pub(super) fn send_design(&mut self, all: bool) -> bool {
         let tab = &mut self.design;
         tab.settle();
         tab.scene.update(&tab.doc);
-        let sent = if tab.is_working() {
+        let design = tab.doc.design();
+        let solid = |plate: PlateId| {
+            let solid = |b: &Body| b.plate == plate && b.visible && !b.hole;
+            design.bodies.iter().any(solid)
+        };
+        let active = design.active_plate;
+        // The first design plate goes to the first plate in Prepare, and so on.
+        let plates = design.plates.iter().map(|p| p.id).enumerate();
+        let plates = plates.filter(|(_, p)| if all { solid(*p) } else { *p == active });
+        // Nothing is sent when one of them can't be.
+        let sent: Result<Vec<_>, String> = if tab.is_working() {
             Err("The design is still being worked out. Try again in a moment.".into())
         } else {
-            handoff::objects(&tab.doc, &tab.scene)
+            let objects = |(i, p)| Ok((i, p, handoff::objects(&tab.doc, &tab.scene, p)?));
+            plates.map(objects).collect()
+        };
+        let sent = match sent {
+            Ok(sent) if sent.is_empty() => Err("There is no visible solid to use.".into()),
+            sent => sent,
         };
         let sent = match sent {
             Ok(sent) => sent,
@@ -720,46 +1019,53 @@ impl GcodeCraftApp {
                 return false;
             }
         };
-        let design = tab.doc.design();
-        let plate = design.active_plate;
-        // The first design plate goes to the first plate in Prepare, and so on.
-        let index = design.plates.iter().position(|p| p.id == plate);
-        let index = index.unwrap_or(0);
-        while self.plates.len() <= index {
-            self.plates.push(plates_ui::StoredPlate::default());
-        }
-        self.switch_plate(index);
-        self.note_changes(true);
         self.cancel_slice();
-        let count = sent.objects.len();
-        handoff::replace(plate, &mut self.objects, sent.objects);
-        self.selected = None;
-        self.drag = Drag::None;
-        self.face_hover = None;
-        self.refresh_plate();
-        self.note_changes(true);
+        let (mut count, mut lowered, mut too_large) = (0, 0, String::new());
+        let shown = sent.iter().find(|(_, p, _)| *p == active).or(sent.first());
+        let shown = shown.map_or(0, |(i, _, _)| *i);
+        let plates = sent.len();
+        for (index, plate, sent) in sent {
+            while self.plates.len() <= index {
+                self.plates.push(plates_ui::StoredPlate::default());
+            }
+            self.switch_plate(index);
+            self.note_changes(true);
+            count += sent.objects.len();
+            lowered += sent.lowered;
+            handoff::replace(plate, &mut self.objects, sent.objects);
+            self.selected = None;
+            self.drag = Drag::None;
+            self.face_hover = None;
+            self.refresh_plate();
+            self.note_changes(true);
+            if let Some(i) = (0..self.objects.len()).find(|&i| !self.fits_on_plate(i)) {
+                let name = &self.objects[i].name;
+                too_large += &format!(" \"{name}\" doesn't fit on the plate.");
+            }
+        }
+        self.switch_plate(shown);
         self.mode = Mode::Prepare;
         let objects = |n: usize| match n {
             1 => "1 object".to_string(),
             n => format!("{n} objects"),
         };
-        let mut status = format!("Sent {} to Prepare.", objects(count));
-        if sent.lowered > 0 {
+        let mut status = match plates {
+            1 => format!("Sent {} to Prepare.", objects(count)),
+            n => format!("Sent {} on {n} plates to Prepare.", objects(count)),
+        };
+        if lowered > 0 {
             status += &format!(
                 " {} set down on the plate; group shapes that belong together.",
-                objects(sent.lowered)
+                objects(lowered)
             );
         }
-        if let Some(i) = (0..self.objects.len()).find(|&i| !self.fits_on_plate(i)) {
-            status += &format!(" \"{}\" doesn't fit on the plate.", self.objects[i].name);
-        }
-        self.status = status;
+        self.status = status + &too_large;
         true
     }
 
     /// Sends the design to Prepare and slices the plate.
     pub(super) fn slice_design(&mut self) {
-        if self.send_design() {
+        if self.send_design(false) {
             self.start_slice();
         }
     }
@@ -769,6 +1075,7 @@ impl GcodeCraftApp {
         ui.spacing_mut().item_spacing.y = 8.0;
         let size = egui::vec2(220.0, 36.0);
         let ready = self.job.is_none() && !self.design.doc.design().bodies.is_empty();
+        let several = self.design.doc.design().plates.len() > 1;
         let label = |text: &str| RichText::new(text).size(15.0).strong();
         ui.add_enabled_ui(ready, |ui| {
             let slice = egui::Button::new(label("Slice plate").color(Color32::WHITE))
@@ -785,7 +1092,14 @@ impl GcodeCraftApp {
                 .on_hover_text("Put the design's solids on the plate, replacing those sent before")
                 .clicked()
             {
-                self.send_design();
+                self.send_design(false);
+            }
+            if several {
+                let send = ui.add_sized(size, egui::Button::new(label("Send all plates")));
+                let hint = "Put the solids of each plate on the plate of that number in Prepare";
+                if send.on_hover_text(hint).clicked() {
+                    self.send_design(true);
+                }
             }
         });
     }
@@ -794,7 +1108,18 @@ impl GcodeCraftApp {
     /// Prepare and turns, pans and zooms the same way, but never shows or touches
     /// Prepare's models.
     pub(super) fn design_viewport(&mut self, ui: &mut Ui) {
+        if self.design.screen == Screen::Presentation {
+            return self.present(ui);
+        }
         let (rect, response) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
+        self.design.view_rect = rect;
+        let units = self.design.grid.units;
+        let (step, strong) = units.plate_lines();
+        let grid = view3d::PlateGrid {
+            step,
+            strong,
+            from_corner: true,
+        };
         let painter = ui.painter_at(rect);
         paint_background(&painter, rect);
         view3d::draw_plate(
@@ -804,17 +1129,31 @@ impl GcodeCraftApp {
             self.printer.bed_x,
             self.printer.bed_y,
             self.printer.max_z,
+            self.design.shows(Aid::Grid).then_some(grid),
         );
-        view::draw_axes(
-            &painter,
-            &self.camera,
-            rect,
-            self.printer.bed_x,
-            self.printer.bed_y,
-        );
+        if self.design.shows(Aid::Labels) {
+            view::draw_plate_numbers(
+                &painter,
+                &self.camera,
+                rect,
+                (self.printer.bed_x, self.printer.bed_y),
+                &grid,
+                units,
+            );
+        }
+        if self.design.shows(Aid::Axes) {
+            view::draw_axes(
+                &painter,
+                &self.camera,
+                rect,
+                self.printer.bed_x,
+                self.printer.bed_y,
+            );
+        }
         let pointer = response.interact_pointer_pos().or(response.hover_pos());
         let keys = ui.input(|i| i.modifiers);
-        if let Some(why) = self.design.take_group() {
+        let refused = self.design.take_group();
+        if let Some(why) = refused.or_else(|| self.design.take_refusal()) {
             self.status = why;
         }
         let (cam, tab) = (&mut self.camera, &mut self.design);
@@ -822,8 +1161,14 @@ impl GcodeCraftApp {
         if response.drag_started_by(egui::PointerButton::Primary) {
             // Where the button went down: the mouse has moved a little since.
             let at = ui.input(|i| i.pointer.press_origin());
+            if let Some(at) = at {
+                tab.begin_point_drag(cam, rect, at);
+            }
             if let Some(at) = at.filter(|_| tab.picks_shapes()) {
-                if !tab.begin_pivot_drag(cam, rect, at) && !tab.begin_mark_drag(cam, rect, at) {
+                let mark = tab.shows(Aid::Guides);
+                if !tab.begin_pivot_drag(cam, rect, at)
+                    && !(mark && tab.begin_mark_drag(cam, rect, at))
+                {
                     tab.begin_drag(cam, rect, at, keys.alt);
                 }
             }
@@ -846,6 +1191,13 @@ impl GcodeCraftApp {
                 tab.pivot_drag = false;
                 tab.settle();
             }
+        } else if tab.sketching.is_dragging() {
+            if let Some(at) = pointer {
+                tab.drag_point_to(cam, rect, at, keys);
+            }
+            if !response.dragged() {
+                tab.end_point_drag();
+            }
         } else if tab.mark_drag.is_some() {
             if let Some(at) = pointer {
                 tab.drag_mark_to(cam, rect, at, keys);
@@ -855,7 +1207,8 @@ impl GcodeCraftApp {
                 tab.settle();
             }
         } else if response.dragged_by(egui::PointerButton::Primary) {
-            cam.orbit(response.drag_delta());
+            // Also from below, to see faces that hang over.
+            cam.orbit(response.drag_delta(), -89.0);
         } else if response.dragged() {
             cam.pan(response.drag_delta(), rect);
         }
@@ -897,33 +1250,59 @@ impl GcodeCraftApp {
             doc: &tab.doc,
             scene: &tab.scene,
             selection: &tab.selection,
-            hovered,
+            hovered: hovered.or(tab.checking.body()),
+            opened: tab.checking.opened.as_ref(),
+            hatch: tab.checking.hatch.then_some(self.settings.support_angle),
         };
         view::draw(&painter, cam, rect, &shown, &mut tab.view_cache);
-        if let Some(plane) = &tab.doc.design().workplane {
+        let plane = tab.doc.design().workplane.as_ref();
+        if let Some(plane) = plane.filter(|_| tab.shows(Aid::Guides)) {
             view::draw_workplane(&painter, cam, rect, plane);
         }
-        tab.draw_marks(&painter, cam, rect);
+        tab.draw_finding(&painter, cam, rect);
+        tab.draw_cut_plane(&painter, cam, rect);
+        if tab.shows(Aid::Guides) {
+            tab.draw_marks(&painter, cam, rect);
+        }
+        if tab.shows(Aid::Notes) {
+            tab.draw_notes(&painter, cam, rect);
+        }
         let first = tab.first_face().map(|(_, face)| face);
         for face in face.iter().map(|(_, face)| face).chain(first) {
-            view::draw_face(&painter, cam, rect, face);
+            view::draw_face(&painter, cam, rect, &face.triangles, true);
         }
         if let Some(drag) = &tab.drag {
             view::draw_guides(&painter, cam, rect, &drag.guides);
         }
         let measured = tab.measure_in_view(&painter, cam, rect, free, response.clicked(), keys);
+        if tab.edges_in_view(&painter, cam, rect, free, response.clicked()) {
+            ui.ctx().request_repaint();
+        }
+        if let Some(why) = tab.paint_in_view(&painter, cam, rect, free, response.clicked()) {
+            self.status = why;
+        }
+        let click = match (response.clicked(), response.double_clicked()) {
+            (_, true) => sketching::Click::Double,
+            (true, false) => sketching::Click::Single,
+            (false, false) => sketching::Click::None,
+        };
+        if let Some(why) = tab.sketch_in_view(&painter, cam, rect, free, click, keys) {
+            self.status = why;
+        }
         if handle.is_some() || tab.drag.is_some() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
         }
-        if let Some(held) = tab.handled() {
+        if let Some(held) = tab.handled().filter(|_| tab.shows_handles()) {
             let active = tab.drag.as_ref().and_then(|d| match d.drag.grip {
                 Grip::Handle(handle, _) => Some(handle),
                 Grip::Body { .. } => None,
             });
-            let frame = tools::frame(tab.tool, &held.body, &held.bounds);
+            let frame = tools::frame(tab.tool, &held.body, &held.bounds, tab.own_axes);
             let handles = tools::handles(tab.tool, !held.several.is_empty());
             gizmo::draw(&painter, cam, rect, &frame, &handles, handle, active);
-            size_label(&painter, cam, rect, &held.bounds);
+            if tab.shows(Aid::Sizes) {
+                size_label(&painter, cam, rect, &held.bounds, tab.grid.units);
+            }
             if let Some(pivot) = tab.pivot() {
                 view::draw_pivot(&painter, cam, rect, pivot.pivot_point());
             }
@@ -938,18 +1317,23 @@ impl GcodeCraftApp {
             }
         }
         self.view_buttons(ui, rect, 0.0);
+        if !self.design.is_looking_back() {
+            self.design_plate_tabs(ui, rect);
+        }
+        let several = self.design.doc.design().plates.len() > 1;
+        let high = if several { 134.0 } else { 90.0 };
         let buttons = egui::Rect::from_min_size(
-            egui::pos2(rect.right() - 240.0, rect.bottom() - 96.0),
-            egui::vec2(222.0, 90.0),
+            egui::pos2(rect.right() - 240.0, rect.bottom() - high - 6.0),
+            egui::vec2(222.0, high),
         );
         ui.scope_builder(egui::UiBuilder::new().max_rect(buttons), |ui| {
             self.design_buttons(ui);
         });
         view_hint(ui, rect, buttons.left() - 16.0, HINT);
-        let strip = egui::pos2(
-            rect.left() + 10.0,
-            rect.center().y - TOOL_STRIP_ABOVE_CENTRE,
-        );
+        // As high above the middle of the view as below it.
+        const ROOM_FOR_ONE: f32 = 50.0;
+        let above = tools::TOOLS.len() as f32 * ROOM_FOR_ONE / 2.0;
+        let strip = egui::pos2(rect.left() + 10.0, rect.center().y - above);
         let hint = |t| match t {
             Tool::Move => {
                 "Drag an arrow, or the shape itself, to move it; Alt leaves out the snapping"
@@ -968,10 +1352,17 @@ impl GcodeCraftApp {
             Tool::Workplane => "Click a face to work on it, or the plate to go back to that",
             Tool::Align => "Click a face, then the face of another shape to put it against",
             Tool::Measure => "Click points to measure the distance or angle between them",
+            Tool::Edges => {
+                "Click edges and faces of the selected shape to round, bevel or hollow it"
+            }
+            Tool::Sketch => "Draw lines and curves on the plate or the workplane",
+            Tool::Paint => "Click faces to give them a colour",
         };
         if let Some(tool) = tool_strip(ui, strip, &tools::TOOLS, self.design.tool, hint) {
             self.design.pick_tool(tool);
         }
+        self.design.looking_bar(ui, rect);
+        self.show_finder(ui.ctx());
     }
 }
 
@@ -1426,10 +1817,10 @@ mod tests {
             let ids: Vec<BodyId> = d.bodies.iter().map(|b| b.id).collect();
             d.group(&ids, made);
         });
-        assert!(!app.send_design(), "not worked out yet");
+        assert!(!app.send_design(false), "not worked out yet");
         assert!(app.objects.is_empty());
         work_out(&mut app);
-        assert!(app.send_design(), "{}", app.status);
+        assert!(app.send_design(false), "{}", app.status);
         assert_eq!((app.mode, app.objects.len()), (Mode::Prepare, 1));
         app.start_slice();
         finish_slice(&mut app);
@@ -1481,12 +1872,12 @@ mod tests {
         let mut app = GcodeCraftApp::for_tests();
         app.add_shape(Primitive::DEFAULTS[0]);
         work_out(&mut app);
-        assert!(app.send_design());
+        assert!(app.send_design(false));
         app.start_slice();
         finish_slice(&mut app);
         assert!(app.slice_is_current());
         // The same design again changes nothing.
-        assert!(app.send_design());
+        assert!(app.send_design(false));
         assert!(app.slice_is_current());
         // A new shape with as many triangles and the same place does.
         app.design
@@ -1495,7 +1886,7 @@ mod tests {
         app.sliced.as_mut().expect("a slice").fingerprint.clear();
         app.start_slice();
         assert!(app.job.is_some());
-        assert!(app.send_design());
+        assert!(app.send_design(false));
         assert!(app.job.is_none(), "the running slice is dropped");
         assert!(!app.slice_is_current() && app.sliced.is_some());
         let width = |app: &GcodeCraftApp| app.objects[0].world_bounds().size().x.round();
@@ -1512,7 +1903,7 @@ mod tests {
         let mut app = GcodeCraftApp::for_tests();
         app.add_shape(Primitive::DEFAULTS[0]);
         work_out(&mut app);
-        assert!(app.send_design());
+        assert!(app.send_design(false));
         app.selected = Some(0);
         app.duplicate_selected();
         let file = TempProject::new("sent");
@@ -1520,7 +1911,7 @@ mod tests {
         let mut app = GcodeCraftApp::for_tests();
         app.open_project(&file.0);
         work_out(&mut app);
-        assert!(app.send_design());
+        assert!(app.send_design(false));
         // The copy made in Prepare stays; the object itself is not added twice.
         let names: Vec<&str> = app.objects.iter().map(|o| o.name.as_str()).collect();
         assert_eq!(names, ["Box", "Box copy"]);
@@ -1530,11 +1921,12 @@ mod tests {
         let part = crate::formats::Part {
             name: "Lid".into(),
             colour: [0; 3],
+            faces: Vec::new(),
             mesh: Primitive::DEFAULTS[0].mesh(),
         };
         let file = TempProject::new("dropped");
         let path = file.0.with_extension("3mf");
-        let bytes = crate::formats::write_3mf(&[part.clone(), part]).expect("a file");
+        let bytes = crate::formats::write_3mf(&[part.clone(), part], &[]).expect("a file");
         std::fs::write(&path, bytes).expect("written");
         let mut app = GcodeCraftApp::for_tests();
         app.mode = Mode::Design;

@@ -4,9 +4,13 @@
 //! finished shape. A group inside another is finished already when the outer one is made,
 //! so nested groups always work out from the inside.
 
+use super::adapter;
 use super::array::Pattern;
 use super::body::{Body, BodyKind};
-use super::kernel::{is_watertight, Kernel, RustManifold};
+use super::cut::Stretch;
+use super::exact;
+use super::exact::Kept;
+use super::kernel::{has_no_surface, is_watertight, Kernel, RustManifold};
 use super::primitive::{within, MAX_SIZE_MM, MIN_SIZE_MM};
 use super::{check_triangles, BodyId, Design};
 use crate::geometry::{Bounds, Vec3};
@@ -20,6 +24,8 @@ use std::sync::Arc;
 pub struct Surface {
     mesh: Arc<Mesh>,
     size: Vec3,
+    /// Its true shape, if it is known.
+    exact: Option<Kept>,
 }
 
 impl PartialEq for Surface {
@@ -36,9 +42,12 @@ impl Surface {
         for v in mesh.triangles.iter_mut().flatten() {
             *v = *v - middle;
         }
+        // Points that were very near each other can fall together by this.
+        mesh.triangles.retain(|t| !has_no_surface(t));
         let surface = Self {
             mesh: Arc::new(mesh),
             size: bounds.size(),
+            exact: None,
         };
         (surface, middle)
     }
@@ -60,6 +69,17 @@ impl Surface {
         Ok((surface, middle))
     }
 
+    /// The same, with its true shape.
+    pub(super) fn with_exact(mut self, exact: Kept) -> Self {
+        self.exact = Some(exact);
+        self
+    }
+
+    /// Its true shape, if it is known.
+    pub fn exact(&self) -> Option<&Kept> {
+        self.exact.as_ref()
+    }
+
     /// The triangles.
     pub fn mesh(&self) -> &Mesh {
         &self.mesh
@@ -79,28 +99,40 @@ impl Surface {
         mesh
     }
 
-    /// The surface made this size.
+    /// The surface made this size. It keeps its true shape when all of it grows alike.
     pub fn with_size(&self, size: Vec3) -> Self {
-        Self::centred(self.stretched(factors(self.size, size))).0
+        let by = factors(self.size, size);
+        let mut made = Self::centred(self.stretched(by)).0;
+        let alike = [by.y, by.z].iter().all(|n| (n / by.x - 1.0).abs() < 1e-4);
+        made.exact = self.exact.clone().filter(|_| alike).map(|e| Kept {
+            scale: e.scale * f64::from(by.x),
+            ..e
+        });
+        made
     }
 
     /// The mirror image, left to right (axis 0) or front to back (axis 1).
-    fn mirrored(&self, axis: usize) -> Self {
+    pub(super) fn mirrored(&self, axis: usize) -> Self {
         let mut mesh = self.stretched(flip(axis));
         // Mirroring turns the triangles inside out; this turns them back.
         mesh.triangles.iter_mut().for_each(|t| t.swap(1, 2));
-        Self::centred(mesh).0
+        let mut made = Self::centred(mesh).0;
+        made.exact = self.exact.clone().map(|mut e| {
+            e.mirrored[axis] = !e.mirrored[axis];
+            e
+        });
+        made
     }
 }
 
 /// What each direction is multiplied by to get from one size to another, which is kept in
 /// the range sizes are allowed in.
-fn factors(from: Vec3, to: Vec3) -> Vec3 {
+pub(super) fn factors(from: Vec3, to: Vec3) -> Vec3 {
     let by = |from: f32, to: f32| within(to, MIN_SIZE_MM, MAX_SIZE_MM, MIN_SIZE_MM) / from;
     Vec3::new(by(from.x, to.x), by(from.y, to.y), by(from.z, to.z))
 }
 
-fn scaled(v: Vec3, by: Vec3) -> Vec3 {
+pub(super) fn scaled(v: Vec3, by: Vec3) -> Vec3 {
     Vec3::new(v.x * by.x, v.y * by.y, v.z * by.z)
 }
 
@@ -119,6 +151,16 @@ pub enum GroupOp {
     Intersect,
     /// Copies of the one body in it, set out like this.
     Array(Pattern),
+    /// Wrapped in the smallest shape without hollows. Holes are cut out of that.
+    Hull,
+    /// Two shapes, one above the other, with a piece that leads from one to the other.
+    Adapter,
+    /// Together, with fewer triangles, nowhere further off than this many mm.
+    Simplify(f32),
+    /// Together, and grown by this much on every side, or shrunk when it is negative.
+    Offset(f32),
+    /// Together, with one end pulled out.
+    Stretch(Stretch),
 }
 
 /// Bodies made into one.
@@ -181,7 +223,13 @@ impl Group {
         members.iter_mut().for_each(|m| m.mirror(axis, 0.0));
         let op = match self.op {
             GroupOp::Array(pattern) => GroupOp::Array(pattern.mirrored(axis)),
-            GroupOp::Join | GroupOp::Intersect => self.op,
+            GroupOp::Stretch(stretch) => GroupOp::Stretch(stretch.mirrored(axis)),
+            GroupOp::Join
+            | GroupOp::Intersect
+            | GroupOp::Hull
+            | GroupOp::Adapter
+            | GroupOp::Simplify(_)
+            | GroupOp::Offset(_) => self.op,
         };
         Self {
             op,
@@ -192,7 +240,7 @@ impl Group {
     }
 
     /// The bodies to see in it: its members, or every copy in an array.
-    fn parts(&self) -> Vec<Body> {
+    pub(super) fn parts(&self) -> Vec<Body> {
         let (GroupOp::Array(pattern), [original]) = (self.op, &self.members[..]) else {
             return self.members.clone();
         };
@@ -209,7 +257,7 @@ impl Group {
 
 /// The copies of a body, one after the other.
 fn copies(pattern: Pattern, original: &Body) -> Result<Mesh, String> {
-    let one = original.placed_mesh().triangles;
+    let one = original.finished_mesh()?.triangles;
     check_triangles(one.len() * pattern.count()).map_err(|e| e.to_string())?;
     let places = pattern.placements(original.position);
     let copy = |t: &Triangle, i: usize| t.map(|p| places[i].of(p));
@@ -276,23 +324,73 @@ pub fn combine(op: GroupOp, bodies: &[Body]) -> Result<Combined, String> {
             return Err("An array repeats one object.".into());
         };
         let (result, middle) = Surface::centred(copies(pattern, original)?);
-        let size = result.size;
-        if size.x.max(size.y).max(size.z) > MAX_SIZE_MM {
+        if longest(result.size) > MAX_SIZE_MM {
             return Err("The array would be too large.".into());
         }
         return Ok(Combined { op, result, middle });
     }
+    let mesh = match op {
+        GroupOp::Offset(_) => exact::group_mesh(op, bodies)?,
+        GroupOp::Stretch(stretch) => {
+            let from = bodies.first().ok_or("Nothing is selected.")?.position;
+            stretch.of(&together(op, bodies)?, from)
+        }
+        GroupOp::Simplify(within) => {
+            let solid = RustManifold::from_mesh(&together(op, bodies)?)?;
+            solid.simplified(within.into()).to_mesh()
+        }
+        GroupOp::Join
+        | GroupOp::Array(_)
+        | GroupOp::Intersect
+        | GroupOp::Hull
+        | GroupOp::Adapter => together(op, bodies)?,
+    };
+    check_triangles(mesh.triangles.len()).map_err(|e| e.to_string())?;
+    if !is_watertight(&mesh) {
+        return Err("The combined shape does not stay closed.".into());
+    }
+    let (result, middle) = Surface::centred(mesh);
+    if longest(result.size) > MAX_SIZE_MM {
+        return Err("The shape would be too large.".into());
+    }
+    Ok(Combined { op, result, middle })
+}
+
+fn longest(size: Vec3) -> f32 {
+    size.x.max(size.y).max(size.z)
+}
+
+/// The solids as one with the holes cut out, not yet offset or stretched.
+fn together(op: GroupOp, bodies: &[Body]) -> Result<Mesh, String> {
     let only_holes = bodies.iter().all(|b| b.hole);
     let (holes, solids): (Vec<&Body>, Vec<&Body>) =
         bodies.iter().partition(|b| b.hole && !only_holes);
-    let solid = |b: &&Body| b.kind.solid(&b.placed_mesh());
-    let mut solids = solids.iter().map(solid);
+    let solid = |b: &&Body| b.solid();
+    let parts = solids;
+    let mut solids = parts.iter().map(solid);
     let mut made = solids.next().ok_or("Nothing is selected.")??;
     for next in solids {
         made = match op {
-            GroupOp::Join | GroupOp::Array(_) => made.union(&next?),
+            GroupOp::Join
+            | GroupOp::Array(_)
+            | GroupOp::Hull
+            | GroupOp::Adapter
+            | GroupOp::Simplify(_)
+            | GroupOp::Offset(_)
+            | GroupOp::Stretch(_) => made.union(&next?),
             GroupOp::Intersect => made.intersection(&next?),
         };
+    }
+    if op == GroupOp::Hull {
+        let points: Vec<Vec3> = made.to_mesh().triangles.into_iter().flatten().collect();
+        made = RustManifold::hull_of(&points);
+    }
+    if op == GroupOp::Adapter {
+        let [a, b] = parts[..] else {
+            return Err("An adapter joins two shapes.".into());
+        };
+        let piece: RustManifold = adapter::between(&a.finished_mesh()?, &b.finished_mesh()?)?;
+        made = made.union(&piece);
     }
     for hole in holes.iter().map(solid) {
         made = made.difference(&hole?);
@@ -300,27 +398,34 @@ pub fn combine(op: GroupOp, bodies: &[Body]) -> Result<Combined, String> {
     let mesh = made.to_mesh();
     if mesh.triangles.is_empty() {
         return Err(match op {
-            GroupOp::Join | GroupOp::Array(_) => "The holes would cut everything away.".into(),
             GroupOp::Intersect => "The shapes have no space in common.".into(),
+            GroupOp::Join
+            | GroupOp::Array(_)
+            | GroupOp::Hull
+            | GroupOp::Adapter
+            | GroupOp::Simplify(_)
+            | GroupOp::Offset(_)
+            | GroupOp::Stretch(_) => "The holes would cut everything away.".into(),
         });
     }
-    check_triangles(mesh.triangles.len()).map_err(|e| e.to_string())?;
-    if !is_watertight(&mesh) {
-        return Err("The combined shape does not stay closed.".into());
-    }
-    let (result, middle) = Surface::centred(mesh);
-    Ok(Combined { op, result, middle })
+    Ok(mesh)
 }
 
 /// One body of a group that is taken apart, put where it was seen. A shape that was
 /// stretched into something it can't be, such as an oval cylinder, becomes a plain mesh.
 fn released(member: &Body, group: &Body, scale: Vec3) -> Body {
     let mut body = member.clone();
-    if let Some(kind) = member.kind.stretched(scale, member.rotation) {
+    let even = scale.x == scale.y && scale.y == scale.z;
+    let stretched = member.kind.stretched(scale, member.rotation);
+    if let Some(kind) = stretched.filter(|_| even || member.features.is_empty()) {
         body.kind = kind;
+        body.features.iter_mut().for_each(|f| f.scale(scale.x));
         body.position = scaled(member.position, scale);
     } else {
-        let mut mesh = member.placed_mesh();
+        let mut mesh = member
+            .finished_mesh()
+            .unwrap_or_else(|_| member.placed_mesh());
+        body.features.clear();
         for v in mesh.triangles.iter_mut().flatten() {
             *v = scaled(*v, scale);
         }
@@ -332,6 +437,13 @@ fn released(member: &Body, group: &Body, scale: Vec3) -> Body {
     body.position = body.position.turned(group.rotation) + group.position;
     body.rotation = model::rotation_inside(group.rotation, body.rotation);
     body
+}
+
+impl Combined {
+    #[cfg(test)]
+    pub(super) fn size(&self) -> Vec3 {
+        self.result.size
+    }
 }
 
 impl Design {
@@ -350,6 +462,8 @@ impl Design {
             position: made.middle,
             rotation: Vec3::default(),
             pivot: Vec3::default(),
+            features: Vec::new(),
+            paint: Vec::new(),
             visible: true,
             bundle: first
                 .bundle
@@ -407,6 +521,18 @@ impl Design {
         self.group(&[id], made)
     }
 
+    /// Gives a mesh or a ready-made part an exact shape with flat faces, so that it can be
+    /// rounded and hollowed. Does nothing to other bodies. It can take a moment.
+    pub fn make_exact(&mut self, id: BodyId) -> Result<(), String> {
+        let Some(body) = self.body_mut(id).filter(|b| b.kind.is_inexact()) else {
+            return Ok(());
+        };
+        let (surface, middle) = exact::from_mesh(&body.kind.mesh())?;
+        body.kind = BodyKind::Mesh(surface);
+        body.position = body.position + middle.turned(body.rotation);
+        Ok(())
+    }
+
     /// Keeps a group's finished shape and drops the bodies it was made from. Does nothing
     /// to other bodies.
     pub fn bake(&mut self, id: BodyId) {
@@ -414,9 +540,10 @@ impl Design {
             return;
         };
         if let BodyKind::Group(group) = &body.kind {
-            let mesh = group.mesh();
-            let whole = joined(&mesh, body.kind.copies()).map(|solid| solid.to_mesh());
+            let mesh = body.own_mesh().unwrap_or_else(|_| group.mesh());
+            let whole = joined(&mesh, body.copies()).map(|solid| solid.to_mesh());
             body.kind = BodyKind::Mesh(Surface::centred(whole.unwrap_or(mesh)).0);
+            body.features.clear();
         }
     }
 }
@@ -444,21 +571,84 @@ impl Body {
         match &self.kind {
             BodyKind::Group(group) => match group.op {
                 GroupOp::Array(pattern) => Some(pattern.stretched(group.scale)),
-                GroupOp::Join | GroupOp::Intersect => None,
+                GroupOp::Join
+                | GroupOp::Intersect
+                | GroupOp::Hull
+                | GroupOp::Adapter
+                | GroupOp::Simplify(_)
+                | GroupOp::Offset(_)
+                | GroupOp::Stretch(_) => None,
             },
-            BodyKind::Primitive(_) | BodyKind::Mesh(_) => None,
+            BodyKind::Primitive(_)
+            | BodyKind::Mesh(_)
+            | BodyKind::Sketch(_)
+            | BodyKind::Part(_) => None,
         }
     }
 
     /// Sets an array's copies out anew; the first one stays where it is. Gives the reason
     /// when it can't be.
     pub fn set_pattern(&mut self, pattern: Pattern) -> Result<(), String> {
-        let BodyKind::Group(group) = &mut self.kind else {
+        let BodyKind::Group(group) = &self.kind else {
             return Ok(());
         };
         let by = group.scale;
         let pattern = pattern.stretched(Vec3::new(1.0 / by.x, 1.0 / by.y, 1.0 / by.z));
-        let made = combine(GroupOp::Array(pattern.clamped()), &group.members)?;
+        self.set_op(GroupOp::Array(pattern.clamped()))
+    }
+
+    /// How far a body is offset, stretched or simplified, as seen; `None` when it is none
+    /// of these.
+    pub fn amount(&self) -> Option<f32> {
+        match &self.kind {
+            BodyKind::Group(group) => match group.op {
+                GroupOp::Offset(by) => Some(by * group.scale.x),
+                GroupOp::Stretch(s) => Some(s.by * scaled(s.along, group.scale).length()),
+                GroupOp::Simplify(within) => Some(within * group.scale.x),
+                GroupOp::Join
+                | GroupOp::Intersect
+                | GroupOp::Array(_)
+                | GroupOp::Hull
+                | GroupOp::Adapter => None,
+            },
+            BodyKind::Primitive(_)
+            | BodyKind::Mesh(_)
+            | BodyKind::Sketch(_)
+            | BodyKind::Part(_) => None,
+        }
+    }
+
+    /// Offsets, stretches or simplifies it by another amount; its underside stays where it is. Gives
+    /// the reason when it can't be.
+    pub fn set_amount(&mut self, amount: f32) -> Result<(), String> {
+        let (BodyKind::Group(group), Some(now)) = (&self.kind, self.amount()) else {
+            return Ok(());
+        };
+        let low = self.bounds().min.z;
+        self.set_op(match group.op {
+            GroupOp::Offset(_) => GroupOp::Offset(amount / group.scale.x),
+            GroupOp::Stretch(s) => {
+                let by = s.by * amount / now;
+                GroupOp::Stretch(Stretch { by, ..s }.clamped())
+            }
+            GroupOp::Simplify(_) => GroupOp::Simplify(amount / group.scale.x),
+            op @ (GroupOp::Join
+            | GroupOp::Intersect
+            | GroupOp::Array(_)
+            | GroupOp::Hull
+            | GroupOp::Adapter) => op,
+        })?;
+        self.position.z += low - self.bounds().min.z;
+        Ok(())
+    }
+
+    /// Works a group out anew with other numbers; its members stay where they are.
+    fn set_op(&mut self, op: GroupOp) -> Result<(), String> {
+        let BodyKind::Group(group) = &mut self.kind else {
+            return Ok(());
+        };
+        let by = group.scale;
+        let made = combine(op, &group.members)?;
         (group.op, group.result) = (made.op, made.result);
         for m in &mut group.members {
             m.position = m.position - made.middle;
@@ -480,15 +670,63 @@ impl Body {
         *across = 2.0 * at - *across;
         let pivot = [&mut self.pivot.x, &mut self.pivot.y, &mut self.pivot.z];
         *pivot[own] = -*pivot[own];
+        self.features.iter_mut().for_each(|f| f.mirror(own));
+        self.paint.iter_mut().for_each(|p| p.mirror(own));
     }
 
-    /// The finished surface where the body stands.
+    /// The surface where the body stands, before its features are worked in.
     pub fn placed_mesh(&self) -> Mesh {
-        let mut mesh = self.kind.mesh();
+        self.place(self.kind.mesh())
+    }
+
+    fn place(&self, mut mesh: Mesh) -> Mesh {
         for v in mesh.triangles.iter_mut().flatten() {
             *v = v.turned(self.rotation) + self.position;
         }
         mesh
+    }
+
+    /// The surface with its features, with its middle at the origin.
+    fn own_mesh(&self) -> Result<Mesh, String> {
+        if self.features.is_empty() {
+            return Ok(self.kind.mesh());
+        }
+        exact::mesh(self)
+    }
+
+    /// The surface with its features, where the body stands. Like `solid`, it can take a
+    /// moment.
+    fn finished_mesh(&self) -> Result<Mesh, String> {
+        self.own_mesh().map(|mesh| self.place(mesh))
+    }
+
+    /// The finished solid where the body stands.
+    pub(super) fn solid(&self) -> Result<RustManifold, String> {
+        joined(&self.finished_mesh()?, self.copies())
+    }
+
+    /// How many copies of a shape, one after the other, its surface is made of.
+    fn copies(&self) -> usize {
+        // Features are worked into all copies as one.
+        match &self.kind {
+            BodyKind::Group(group) if self.features.is_empty() => match group.op {
+                GroupOp::Array(pattern) => {
+                    pattern.count() * group.members.iter().map(Self::copies).product::<usize>()
+                }
+                GroupOp::Join
+                | GroupOp::Intersect
+                | GroupOp::Hull
+                | GroupOp::Adapter
+                | GroupOp::Simplify(_)
+                | GroupOp::Offset(_)
+                | GroupOp::Stretch(_) => 1,
+            },
+            BodyKind::Primitive(_)
+            | BodyKind::Mesh(_)
+            | BodyKind::Sketch(_)
+            | BodyKind::Part(_)
+            | BodyKind::Group(_) => 1,
+        }
     }
 
     /// The box around the body where it stands.
@@ -498,23 +736,6 @@ impl Body {
 }
 
 impl BodyKind {
-    /// How many copies of a shape, one after the other, its mesh is made of.
-    fn copies(&self) -> usize {
-        match self {
-            Self::Group(Group {
-                op: GroupOp::Array(pattern),
-                members,
-                ..
-            }) => pattern.count() * members.iter().map(|m| m.kind.copies()).product::<usize>(),
-            Self::Primitive(_) | Self::Mesh(_) | Self::Group(_) => 1,
-        }
-    }
-
-    /// One solid of this shape's mesh, wherever that was placed.
-    pub(super) fn solid(&self, placed: &Mesh) -> Result<RustManifold, String> {
-        joined(placed, self.copies())
-    }
-
     /// Mirrors the shape in place, in whichever of its own directions is simplest, and
     /// returns that direction.
     fn mirror(&mut self) -> usize {
@@ -523,6 +744,8 @@ impl BodyKind {
             Self::Primitive(shape) => return shape.mirror_axis(),
             Self::Mesh(surface) => *surface = surface.mirrored(0),
             Self::Group(group) => *group = group.mirrored(0),
+            Self::Sketch(solid) => *solid = solid.mirrored(),
+            Self::Part(part) => *part = part.mirrored(),
         }
         0
     }
@@ -532,11 +755,16 @@ impl BodyKind {
     fn stretched(&self, by: Vec3, rotation: Vec3) -> Option<Self> {
         let even = by.x == by.y && by.y == by.z;
         let square_on = rotation == Vec3::default();
+        if let Self::Part(_) = self {
+            // It keeps its measurements, or it would fit nothing any more.
+            return (even && by.x == 1.0).then(|| self.clone());
+        }
         let fits = even
             || square_on
                 && match self {
                     Self::Primitive(shape) => shape.can_stretch(by),
-                    Self::Mesh(_) | Self::Group(_) => true,
+                    Self::Mesh(_) | Self::Group(_) | Self::Sketch(_) => true,
+                    Self::Part(_) => false,
                 };
         fits.then(|| self.with_size(scaled(self.size(), by)))
     }

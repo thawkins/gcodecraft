@@ -13,16 +13,21 @@ Status:
 
 ## Designing models (src/design/, src/app/design_ui.rs)
 
-The Design tab is GcodeCraft's own. It is being built in steps, listed in
+The Design tab is GcodeCraft's own. How it was built is in
 [docs/DESIGN_TAB_PLAN.md](docs/DESIGN_TAB_PLAN.md).
 
 | Feature | GcodeCraft |
 |---|---|
 | Basic shapes | **Yes (new)**: box, cylinder, cone, sphere, tube, torus, wedge, prism and pyramid, added with one click |
 | Move, size and turn | **Yes (new)**: handles in the view (M, S, R), or exact numbers on the Properties card; also name, colour, hide, lock, duplicate and mirror |
-| Holes and groups | **Yes (new)**: a shape marked as a hole (H) is cut out of the solids it is grouped with (Ctrl+G). Intersect keeps only what the shapes share; Merge makes one fixed shape; Ungroup (Ctrl+Shift+G) gives the parts back |
-| Undo / redo | **Yes (new)**: the Design tab has its own steps, and the Edit menu names each one |
-| Import and export | **Yes (new)**: STL, OBJ and 3MF, the whole design or the selection. Exported 3MF files carry names and colours; colours are not read back in |
+| Holes and groups | **Yes (new)**: a shape marked as a hole (H) is cut out of the solids it is grouped with (G). Intersect keeps only what the shapes share; Merge makes one fixed shape; Ungroup (Ctrl+Shift+G) gives the parts back |
+| Inches | **Yes (new)**: the Design tab's sizes, places, grid and typed numbers in mm, decimal inches or fractions such as 1 3/8; "20 mm" or "1/2 in" can be typed at any time |
+| A shape's own axes | **Yes (new)**: hold J while dragging, or switch it on in the View card, to move and turn a turned shape along its own directions |
+| Undo / redo | **Yes (new)**: the Design tab has its own steps, and the Edit menu names each one. "Look back" (Ctrl+H) goes through earlier states without changing anything, to export one or go on from it |
+| Command search | **Yes (new)**: Ctrl+K finds every tool, shape and command by name. Its keys can be changed there, and a star puts it beside the menus |
+| My shapes | **Yes (new)**: what is selected can be saved and added again to any design |
+| A clearer view | **Yes (new)**: a Detail slider (`[` and `]`) hides notes, numbers, sizes, guides, axis arrows and the grid one after the other, and holding Q shows them all. F11 hides the panel, F5 everything but the shapes; Esc goes back |
+| Import and export | **Yes (new)**: STL, OBJ, 3MF and STEP, the whole design or the selection. The outline from above can be saved as SVG or DXF with true arcs, and the view as SVG lines or a PNG picture. A 1:1 drawing (PDF or SVG on A4, A3, Letter or Tabloid) has front, top and right views, hidden edges, sizes and a hole table. Exported 3MF files carry names and colours; colours are not read back in |
 | Send to Prepare, Slice plate | **Yes (new)**: puts each solid on the plate as an object. Sending again replaces it and keeps its own print settings |
 | Snapping | **Yes (new)**: while moving or pulling a side, to the grid, the plate's middle, and other shapes' sides, inner walls and middles, with a dashed guide line; hold Alt to leave it out |
 | Workplane | **Yes (new)**: work on the face of a shape (W), or on an upright plane, with an offset; new shapes stand on it and dragged ones slide along it |
@@ -32,7 +37,23 @@ The Design tab is GcodeCraft's own. It is being built in steps, listed in
 | Measure | **Yes (new)**: the Measure tool (T) shows the distance, the width, depth and height, or the angle between points; it picks corners and edges |
 | Moving several shapes, arrays, pivot | **Yes (new)**: selected shapes move, turn and size together; a shape can be repeated in a line, grid or circle whose count and spacing stay adjustable; the point a shape turns about can be dragged or typed |
 | Bundles and the object list | **Yes (new)**: a bundle keeps shapes together without joining them; the Objects card shows bundles, groups and their parts, hides or locks each row, and rows can be dragged into another order |
-| Sketches, text, rounded edges | Not yet |
+| Rounded, bevelled edges and hollow shapes | **Yes (new)**: with the Edges tool (E), click edges and faces of a shape, then Fillet, Chamfer or Hollow; each keeps an adjustable size and can be removed. Not for imported models |
+| Deleting faces | **Yes (new)**: pick the faces of a hole, pocket or boss with the Edges tool and press Delete to take it away |
+| Splitting, stretching, offsetting, hull | **Yes (new)**: cut a shape at a plane and keep one or both sides, pull one end out, grow or shrink it, or wrap several shapes in one. Ungroup brings the original back. Offset is not for imported models |
+| Punch, adapter, simplify | **Yes (new)**: cut one shape right through another, join two shapes one above the other by a piece from face to face (hollow between two pipes), or reduce the number of triangles within a tolerance |
+| Sketching | **Yes (new)**: with the Sketch tool (K), draw lines, arcs, circles, rectangles, polygons and smooth curves on the plate or the workplane; type exact sizes while drawing, drag points and trim lines; fix lengths, angles and radii, or keep lines and circles equal, and the rest follows. A photo (PNG, JPEG) can lie under the sketch, to draw over or to trace its dark parts into lines. SVG and DXF drawings open as sketches, with round parts kept as arcs. Closed outlines and holes are found by themselves |
+| Solids from sketches | **Yes (new)**: Extrude, Revolve, Sweep along a line in another sketch, or Loft through several. The height, angle and the sketch itself can be changed afterwards, and edges rounded |
+| Screws, nuts and threads | **Yes (new)**: threaded rods, threaded holes, hex, socket and countersunk screws and nuts, in metric, UNC, UNF, G and NPT sizes, with an adjustable gap |
+| Inserts and magnets | **Yes (new)**: holes for heat-set inserts and round magnets in the usual sizes |
+| Lids, hinges, cable chain | **Yes (new)**: a box and a lid that snaps, latches or takes a gasket; a hinge and a cable chain that are printed in one go |
+| Gears and pulleys | **Yes (new)**: gears, worms with their hollowed wheel, and pulleys for GT2 belts, V-belts and rope, with an optional bearing seat |
+| Print check | **Yes (new)**: finds thin walls, overhangs, parts that start in the air, tall parts with a small foot, parts off the plate and shapes that don't close; a click opens the view at that height with the place in red. Overhangs can be hatched, seen from below too |
+| Clearance and support rib | **Yes (new)**: the smallest gap between selected shapes, or where they collide; right-click a face that hangs over to put a rib under it |
+| Volume, mass and filament | **Yes (new)**: for the selection and the whole design, as solid plastic |
+| Several design plates | **Yes (new)**: tabs above the Design view, arranging over as many plates as needed, and "Send all plates" |
+| Colour painting | **Yes (new)**: the Design tab's Paint tool colours faces and shapes; 3MF files carry the colours with filament numbers for other slicers. GcodeCraft's own slicer does not print painted faces yet |
+| Text | **Yes (new)**: solid text in a line or around a circle, and name tags, in two fonts. No Thai or Chinese letters yet |
+| Ready-made helpers | **Yes (new)**: Gridfinity bins and baseplates, hole patterns, pattern plates, fan grilles and ducts, springs, vases, cookie cutters, and a mold around a shape |
 
 ## Preparing models
 
@@ -41,7 +62,8 @@ The Design tab is GcodeCraft's own. It is being built in steps, listed in
 | STL import | Yes |
 | OBJ import | **Yes (new)** |
 | 3MF import (meshes, components, build transforms) | **Yes**. This includes Bambu Studio / Orca / PrusaSlicer project files that keep each object in its own part (`3D/Objects/object_1.model`, linked with the 3MF Production extension's `p:path`). Items marked not printable are skipped. Colours, settings and paint data inside 3MF are ignored. |
-| STEP, AMF import | Not yet |
+| STEP import | **Yes (new)**, in the Design tab |
+| AMF import | Not yet |
 | Selection marks and handles in the 3D view | **Yes (new)**. A selected model gets white corner brackets and its size above it. A tool strip on the left (Move M, Scale S, Rotate R) chooses the handles: red and green arrows move along X or Y; orange corner squares scale evenly (there is no separate X/Y/Z stretch); red, green and blue rings turn the model about X, Y or Z. There is no up/down arrow because models always rest on the plate. |
 | Move, rotate, scale, arrange, duplicate | Yes |
 | Scale X, Y and Z separately | **Yes (new)**: untick Lock beside Scale on the Objects tab; along the model's own axes. The corner handle still scales evenly |

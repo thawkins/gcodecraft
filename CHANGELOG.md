@@ -12,30 +12,67 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Added the MIT `LICENSE` file to the project root.
 - Chose the geometry kernel for the planned Design tab (`manifold-rust`) and added its
   test suite. Release downloads now carry its licence in a `licenses` folder.
-- A Design tab before Prepare, for building models from basic shapes. It is unfinished:
+- Added OpenCASCADE, the geometry library for rounding, bevelling and hollowing shapes in
+  the Design tab, after comparing three. It is under the LGPL-2.1, whose text and a notice
+  come with the downloads.
+- A Design tab before Prepare, for building models from basic shapes:
   nine shapes can be added with one click, and moved, sized, turned and copied with the
   mouse or by typing exact numbers in the Properties card, which also has the name,
   colour, hole, hide and lock settings. Dragged shapes and sides snap to the grid and to
   other shapes, with a guide line; Alt leaves that out. A workplane can be put on the
   face of a shape, for adding and moving shapes there, and shapes can be set down on
-  each other's faces, brought in line, or put face to face. Reference points
-  and guide lines can be added to line shapes up with, and distances and angles
-  measured. Several shapes can be moved, turned and sized together, a shape can be
-  repeated in a line, grid or circle that stays adjustable, and the point a shape turns
-  about can be set. Shapes can be grouped, with holes cut out, intersected, merged and
-  mirrored, or kept together as a bundle without being joined. The Objects card shows
-  them as a tree, with buttons to hide and lock, and its rows can be dragged. Every step can be undone, and the Edit menu says
-  what it was. The design is saved in the project, and New, Open and closing ask about
-  unsaved changes to it. A project with a design has format version 3; other projects
-  are written as before. "Send to Prepare" puts the solids on the plate, and sending
-  again replaces them but keeps their print settings; "Slice plate" also slices.
-  STL, OBJ and 3MF files opened or dropped on the Design page become shapes, and the
-  design can be exported as STL, OBJ or 3MF.
+  each other's faces, brought in line, or put face to face. Reference points and guide
+  lines can be added to line shapes up with, and distances and angles measured. Several
+  shapes can be moved, turned and sized together, a shape can be repeated in a line,
+  grid or circle that stays adjustable, and the point a shape turns about can be set.
+  With the Edges tool, edges can be rounded or bevelled and shapes hollowed, open at the
+  faces picked; the sizes stay adjustable. A shape can be split at a plane, stretched,
+  and grown or shrunk, and its triangles reduced. Holes, pockets and bosses can be
+  deleted by their faces. One shape can be punched through another, and an adapter can
+  join two. Sketches can be drawn on the plate or the workplane with lines, arcs, circles,
+  rectangles, polygons and smooth curves, with typed sizes, and trimmed; lengths,
+  angles and radii can be fixed, and lines or circles kept equal. A
+  photo can be put under a sketch to draw over, or its dark parts traced into lines. SVG and
+  DXF drawings open as sketches. Files named after `--design` open in the design. A sketch
+  can be pulled up into a solid, turned about a line, led along a path or stretched on
+  through other sketches, and the solid follows later changes to it. The Parts card
+  adds threads, screws and nuts, holes for inserts and magnets, a box with a lid that
+  snaps, latches or takes a gasket, a hinge, a cable chain, gears, worms and pulleys, all
+  with adjustable measurements. It also has Gridfinity bins and baseplates, rows and rings
+  of holes, pattern plates, fan grilles and ducts, text in a line or around a circle, name
+  tags, springs, vases and cookie cutters. A mold in two halves can be made around a
+  shape. A design can have several plates, shown one at a time by the tabs above the view;
+  shapes can be moved between them and arranged, on more plates when one is full, and all
+  plates sent to Prepare together. With the Paint tool faces and whole shapes are given
+  colours, which 3MF files carry with filament numbers for multi-colour printing, and OBJ
+  files too; when joining shapes for export, different colours stay apart. A print check goes through the design layer by layer for
+  thin walls, overhangs and parts that start in the air, and shows each place; gaps between
+  shapes can be measured, a rib put under a face that hangs over, and volume, mass and
+  filament length read off. The view can be turned to look from below. Shapes can be wrapped in a hull, grouped, with holes cut out, intersected,
+  merged and mirrored, or kept together as a bundle without being joined. The Objects
+  card shows them as a tree, with buttons to hide and lock, and its rows can be dragged.
+  Every step can be undone, and the Edit menu says what it was. The design is saved in
+  the project, and New, Open and closing ask about unsaved changes to it. A project with
+  a design has format version 3; other projects are written as before. "Send to Prepare"
+  puts the solids on the plate, and sending again replaces them but keeps their print
+  settings; "Slice plate" also slices. STL, OBJ, 3MF and STEP files opened or dropped on
+  the Design page become shapes, and the design can be exported in the same formats. Its
+  outline from above can be saved as SVG or DXF with true arcs and circles, and the view as
+  an SVG line drawing or a PNG picture. A drawing at true size, with
+  three views, hidden edges, sizes and a hole table, can be saved as PDF or SVG. A mesh with
+  few faces can be made exact, so that it can be rounded and hollowed. Notes can be pinned
+  to shapes and places. Lengths can be shown and typed in inches, with decimals or
+  fractions, and a turned shape can be moved and turned along its own axes.
+  Ctrl+K finds any command by name; there its keys can be changed, and a star puts it
+  beside the menus. Shapes can be saved under My shapes and added to any design. Earlier
+  states can be looked at, exported and gone on from. Aids in the view can be hidden step
+  by step, and the panels too, for more room (F11) or to show the design (F5).
   `--design` opens the program on it, and `--design-fixture box` or `bracket` with a
   demo in it, also for `--screenshot`; adding `--preview` slices the demo. The program still starts on Prepare.
 
 ### Fixed
 
+- Picking a tool on the Design tab no longer counts as an unsaved change.
 - The README licence link now opens the project's `LICENSE` file.
 
 ## [0.0.1-alpha.6] - 2026-12-24

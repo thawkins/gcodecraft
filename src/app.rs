@@ -12,6 +12,9 @@ mod settings_ui;
 
 use crate::design::group::GroupOp;
 use crate::design::io::import;
+use crate::design::library::Library;
+use crate::design::settings::DesignSettings;
+use crate::design::units::Units;
 use crate::device_ui::{DevicePage, PrintJob};
 use crate::gcode::GcodeOutput;
 use crate::geometry::Vec3;
@@ -151,13 +154,19 @@ fn size_label(
     cam: &Camera,
     rect: egui::Rect,
     b: &crate::geometry::Bounds,
+    units: Units,
 ) {
     let (size, middle) = (b.size(), b.center());
     if let Some((top, _)) = cam.project(Vec3::new(middle.x, middle.y, b.max.z), rect) {
         painter.text(
             top - egui::vec2(0.0, 28.0),
             egui::Align2::CENTER_BOTTOM,
-            format!("{:.1} × {:.1} × {:.1} mm", size.x, size.y, size.z),
+            format!(
+                "{} × {} × {}",
+                units.number(f64::from(size.x), 1),
+                units.number(f64::from(size.y), 1),
+                units.text(size.z, 1)
+            ),
             egui::FontId::proportional(13.0),
             theme::TEXT,
         );
@@ -288,6 +297,10 @@ pub struct GcodeCraftApp {
     file_dialog: Option<Receiver<Option<dialogs::Picked>>>,
     /// The person's own filament and process presets (`presets_ui`).
     presets: crate::presets::UserPresets,
+    /// How this person likes the Design page.
+    design_settings: DesignSettings,
+    /// Shapes this person saved to use again.
+    own_shapes: Library,
     /// A preset being named before it is saved: which kind, and the name so far.
     naming: Option<(presets_ui::PresetKind, String)>,
     /// The selection tool: move arrows, scale corners or rotate rings.
@@ -327,6 +340,12 @@ impl GcodeCraftApp {
             app.presets =
                 crate::presets::UserPresets::load(crate::presets::UserPresets::default_path());
             app.refresh_filaments();
+            app.design_settings = DesignSettings::load(DesignSettings::default_path());
+            app.own_shapes = Library::open(Library::default_folder());
+        }
+        if start.design_page {
+            // Files named with --design are for the design.
+            app.mode = Mode::Design;
         }
         app.load_paths(&start.models);
         // The models opened at start are where the undo history begins.
@@ -341,9 +360,6 @@ impl GcodeCraftApp {
             {
                 app.tool = found;
             }
-        }
-        if start.design_page {
-            app.mode = Mode::Design;
         }
         if let Some(build) = start.design_fixture {
             app.design.open_fixture(build);
@@ -435,6 +451,8 @@ impl GcodeCraftApp {
             egui_ctx: ctx.clone(),
             file_dialog: None,
             presets: Default::default(),
+            design_settings: Default::default(),
+            own_shapes: Default::default(),
             naming: None,
             tool: gizmo::Tool::Move,
             gizmo_hover: None,
@@ -531,12 +549,21 @@ impl GcodeCraftApp {
         }
         let to_design = self.mode == Mode::Design;
         self.ask_file(move || {
-            let paths = rfd::FileDialog::new()
-                .add_filter(
+            let dialog = rfd::FileDialog::new();
+            let dialog = if to_design {
+                dialog.add_filter(
+                    "3D models (STL, OBJ, 3MF, STEP)",
+                    &[
+                        "stl", "STL", "obj", "OBJ", "3mf", "3MF", "step", "STEP", "stp", "STP",
+                    ],
+                )
+            } else {
+                dialog.add_filter(
                     "3D models (STL, OBJ, 3MF)",
                     &["stl", "STL", "obj", "OBJ", "3mf", "3MF"],
                 )
-                .pick_files()?;
+            };
+            let paths = dialog.pick_files()?;
             Some(if to_design {
                 dialogs::Picked::DesignModels(import(&paths))
             } else {
@@ -1429,6 +1456,7 @@ impl GcodeCraftApp {
             self.printer.bed_x,
             self.printer.bed_y,
             self.printer.max_z,
+            Some(view3d::PlateGrid::default()),
         );
 
         let preview = self.mode == Mode::Preview && self.sliced.is_some();
@@ -1586,7 +1614,7 @@ impl GcodeCraftApp {
                 self.gizmo_hover,
                 active,
             );
-            size_label(&painter, &self.camera, rect, &b);
+            size_label(&painter, &self.camera, rect, &b, Units::Millimetres);
         }
         self.view_overlays(ui, rect, preview);
         if !preview && self.mode == Mode::Prepare {
@@ -1634,7 +1662,7 @@ impl GcodeCraftApp {
             Handle::RotateX | Handle::RotateY | Handle::RotateZ => {
                 let turn = gizmo::ring_turn(
                     &self.camera,
-                    g.handle,
+                    g.handle.direction(),
                     g.start_angle,
                     gizmo::screen_angle(g.center, at),
                 );
@@ -1662,7 +1690,12 @@ impl GcodeCraftApp {
             gizmo::Tool::Scale => "Drag an orange corner to resize the selected model evenly",
             gizmo::Tool::Rotate => "Drag a red, green or blue ring to turn the selected model",
             gizmo::Tool::Face => "Click a flat face of a model to lay it on the plate",
-            gizmo::Tool::Workplane | gizmo::Tool::Align | gizmo::Tool::Measure => "",
+            gizmo::Tool::Workplane
+            | gizmo::Tool::Align
+            | gizmo::Tool::Measure
+            | gizmo::Tool::Edges
+            | gizmo::Tool::Sketch
+            | gizmo::Tool::Paint => "",
         };
         if let Some(t) = tool_strip(ui, at, &gizmo::Tool::PREPARE, self.tool, hint) {
             self.tool = t;
@@ -1839,7 +1872,7 @@ impl GcodeCraftApp {
         pointer: Option<egui::Pos2>,
     ) {
         match self.drag {
-            Drag::Orbit => self.camera.orbit(delta),
+            Drag::Orbit => self.camera.orbit(delta, 5.0),
             Drag::Pan => self.camera.pan(delta, rect),
             Drag::Move { index, grab } => {
                 let at = pointer.and_then(|at| self.camera.plate_point(at, rect));
@@ -2133,7 +2166,7 @@ impl GcodeCraftApp {
             self.load_paths(&dropped);
         }
         let typing = ctx.memory(|m| m.focused().is_some());
-        if typing {
+        if typing || self.design.is_searching() {
             return;
         }
         let (del, open, up, down) = ctx.input(|i| {
@@ -2164,29 +2197,13 @@ impl GcodeCraftApp {
         match self.mode {
             Mode::Prepare if del => self.delete_selected(),
             Mode::Design => {
-                let (duplicate, hole, group, ungroup) = ctx.input(|i| {
-                    let ctrl = i.modifiers.command;
-                    (
-                        ctrl && i.key_pressed(egui::Key::D),
-                        !ctrl && i.key_pressed(egui::Key::H),
-                        !ctrl && i.key_pressed(egui::Key::G),
-                        ctrl && i.modifiers.shift && i.key_pressed(egui::Key::G),
-                    )
-                });
-                if del {
-                    self.design.delete_selected();
+                let events = ctx.input(|i| i.events.clone());
+                if let Some(why) = self.design.type_in_sketch(&events) {
+                    self.status = why;
                 }
-                if duplicate {
-                    self.design.duplicate_selected();
-                }
-                if hole {
-                    self.design.toggle_hole();
-                }
-                if group {
-                    self.design.group_selected(GroupOp::Join);
-                }
-                if ungroup {
-                    self.design.ungroup_selected();
+                self.run_design_keys(ctx);
+                if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    self.leave_design_screen();
                 }
             }
             Mode::Prepare | Mode::Preview | Mode::Printer => {}
@@ -2201,18 +2218,13 @@ impl GcodeCraftApp {
                 (egui::Key::S, gizmo::Tool::Scale),
                 (egui::Key::R, gizmo::Tool::Rotate),
                 (egui::Key::F, gizmo::Tool::Face),
-                (egui::Key::W, gizmo::Tool::Workplane),
-                (egui::Key::A, gizmo::Tool::Align),
-                (egui::Key::T, gizmo::Tool::Measure),
             ]
             .into_iter()
             .find(|(k, _)| i.key_pressed(*k))
             .map(|(_, t)| t)
         });
-        match (tool_key, self.mode) {
-            (Some(t), Mode::Prepare) if gizmo::Tool::PREPARE.contains(&t) => self.tool = t,
-            (Some(t), Mode::Design) => self.design.pick_tool(t),
-            _ => {}
+        if let (Some(t), Mode::Prepare) = (tool_key, self.mode) {
+            self.tool = t;
         }
         if open {
             self.open_dialog();
@@ -2311,14 +2323,18 @@ impl eframe::App for GcodeCraftApp {
         let bar_frame = egui::Frame::new()
             .fill(theme::BG)
             .inner_margin(egui::Margin::symmetric(12, 6));
-        egui::Panel::top("toolbar")
-            .frame(bar_frame)
-            .exact_size(46.0)
-            .show(ui, |ui| self.top_bar(ui));
-        egui::Panel::bottom("status")
-            .frame(bar_frame)
-            .exact_size(30.0)
-            .show(ui, |ui| self.status_bar(ui));
+        use design_ui::Screen;
+        let screen = self.design_screen();
+        if screen != Screen::Presentation {
+            egui::Panel::top("toolbar")
+                .frame(bar_frame)
+                .exact_size(46.0)
+                .show(ui, |ui| self.top_bar(ui));
+            egui::Panel::bottom("status")
+                .frame(bar_frame)
+                .exact_size(30.0)
+                .show(ui, |ui| self.status_bar(ui));
+        }
         let side = egui::Frame::new()
             .fill(theme::PANEL)
             .inner_margin(egui::Margin::same(10));
@@ -2333,18 +2349,23 @@ impl eframe::App for GcodeCraftApp {
             self.run_screenshot(&ctx);
             return;
         }
-        egui::Panel::right("process")
-            .frame(side)
-            .resizable(true)
-            .default_size(430.0)
-            .size_range(340.0..=640.0)
-            .show(ui, |ui| match self.mode {
-                Mode::Design => self.design_panel(ui),
-                Mode::Prepare => self.right_panel(ui),
-                Mode::Preview | Mode::Printer => {
-                    egui::ScrollArea::vertical().show(ui, |ui| self.results_panel(ui));
-                }
-            });
+        if self.mode == Mode::Design {
+            self.follow_design_settings();
+        }
+        if screen == Screen::All {
+            egui::Panel::right("process")
+                .frame(side)
+                .resizable(true)
+                .default_size(430.0)
+                .size_range(340.0..=640.0)
+                .show(ui, |ui| match self.mode {
+                    Mode::Design => self.design_panel(ui),
+                    Mode::Prepare => self.right_panel(ui),
+                    Mode::Preview | Mode::Printer => {
+                        egui::ScrollArea::vertical().show(ui, |ui| self.results_panel(ui));
+                    }
+                });
+        }
         egui::CentralPanel::no_frame().show(ui, |ui| {
             if self.mode == Mode::Design {
                 self.design_viewport(ui);

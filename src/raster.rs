@@ -19,16 +19,39 @@ pub struct Solid<'a> {
     pub color: Color32,
 }
 
+/// Stripes on faces that lean out too far to print without support.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Hatch {
+    /// How far from upright a face can lean out, in degrees.
+    pub angle: f32,
+    pub color: Color32,
+    /// How wide each stripe is, in pixels.
+    pub stripe: usize,
+}
+
+impl Hatch {
+    /// Whether a face that faces `normal` leans out too far.
+    fn covers(&self, normal: Vec3) -> bool {
+        -normal.z > self.angle.to_radians().sin()
+    }
+}
+
 /// Paints `solids` as the camera sees them in `rect`, on a clear picture of `size`
-/// pixels (width and height) that covers `rect`.
-pub fn paint(cam: &Camera, rect: Rect, size: [usize; 2], solids: &[Solid<'_>]) -> ColorImage {
+/// pixels (width and height) that covers `rect`; opaque ones with `hatch`, if given.
+pub fn paint(
+    cam: &Camera,
+    rect: Rect,
+    size: [usize; 2],
+    solids: &[Solid<'_>],
+    hatch: Option<Hatch>,
+) -> ColorImage {
     let (clear, opaque): (Vec<&Solid>, Vec<&Solid>) =
         solids.iter().partition(|s| s.color.a() < u8::MAX);
     let mut picture = Layer::new(size);
-    picture.add(cam, rect, &opaque);
+    picture.add(cam, rect, &opaque, hatch);
     if !clear.is_empty() {
         let mut glass = Layer::new(size);
-        glass.add(cam, rect, &clear);
+        glass.add(cam, rect, &clear, None);
         picture.cover_with(&glass);
     }
     ColorImage::new(size, picture.pixels)
@@ -52,7 +75,7 @@ impl Layer {
         }
     }
 
-    fn add(&mut self, cam: &Camera, rect: Rect, solids: &[&Solid<'_>]) {
+    fn add(&mut self, cam: &Camera, rect: Rect, solids: &[&Solid<'_>], hatch: Option<Hatch>) {
         let view = View::new(cam, rect);
         let light = cam.light_dir();
         let scale = [
@@ -66,6 +89,10 @@ impl Layer {
                     continue;
                 }
                 let color = shade(solid.color, normal, light);
+                // What lies on the plate is carried by it.
+                const ON_PLATE: f32 = 0.01;
+                let stripes =
+                    hatch.filter(|hatch| hatch.covers(normal) && t.iter().any(|p| p.z > ON_PLATE));
                 let corners: Vec<[f32; 3]> = in_front(&view, t)
                     .into_iter()
                     .filter_map(|p| view.project(p))
@@ -78,7 +105,7 @@ impl Layer {
                     })
                     .collect();
                 for i in 2..corners.len() {
-                    self.fill([corners[0], corners[i - 1], corners[i]], color);
+                    self.fill([corners[0], corners[i - 1], corners[i]], color, stripes);
                 }
             }
         }
@@ -86,7 +113,7 @@ impl Layer {
 
     /// Fills the pixels whose middle is inside a triangle of (x, y, nearness) corners,
     /// where nothing nearer is there yet.
-    fn fill(&mut self, [a, b, c]: [[f32; 3]; 3], color: Color32) {
+    fn fill(&mut self, [a, b, c]: [[f32; 3]; 3], color: Color32, hatch: Option<Hatch>) {
         let area = (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1]);
         if area == 0.0 || !area.is_finite() {
             return;
@@ -122,7 +149,8 @@ impl Layer {
                 let i = y * self.size[0] + x;
                 if nearness > self.nearness[i] {
                     self.nearness[i] = nearness;
-                    self.pixels[i] = color;
+                    let striped = hatch.filter(|h| (x + y) / h.stripe.max(1) % 2 == 0);
+                    self.pixels[i] = striped.map_or(color, |h| h.color);
                 }
             }
         }
@@ -184,7 +212,35 @@ mod tests {
         let (cam, rect) = view();
         let (at, _) = cam.project(p, rect).expect("in front of the camera");
         let (x, y) = ((at.x - rect.min.x) as usize, (at.y - rect.min.y) as usize);
-        paint(&cam, rect, SIZE, solids).pixels[y * SIZE[0] + x]
+        paint(&cam, rect, SIZE, solids, None).pixels[y * SIZE[0] + x]
+    }
+
+    #[test]
+    fn test_only_faces_beyond_the_angle_are_hatched() {
+        let hatch = Hatch {
+            angle: 50.0,
+            color: BLUE,
+            stripe: 4,
+        };
+        for (degrees, expected) in [(45.0f32, false), (60.0, true), (90.0, true)] {
+            let (sin, cos) = degrees.to_radians().sin_cos();
+            assert_eq!(hatch.covers(Vec3::new(cos, 0.0, -sin)), expected);
+            assert!(!hatch.covers(Vec3::new(cos, 0.0, sin)));
+        }
+        // Seen from below, a block in the air has stripes, and one on the plate has none.
+        let (mut cam, rect) = view();
+        cam.pitch = -40.0;
+        let stripes = |up: f32| {
+            let slab = block(Vec3::new(80.0, 80.0, 20.0), Vec3::new(0.0, 0.0, up));
+            let solid = Solid {
+                triangles: &slab,
+                color: RED,
+            };
+            let picture = paint(&cam, rect, SIZE, &[solid], Some(hatch));
+            picture.pixels.iter().filter(|c| **c == BLUE).count()
+        };
+        assert!(stripes(5.0) > 1000);
+        assert_eq!(stripes(0.0), 0);
     }
 
     /// Sorting whole triangles gets this wrong: the slab's top is on average nearer the
@@ -260,6 +316,7 @@ mod tests {
                 triangles: &slab,
                 color: RED,
             }],
+            None,
         );
         for row in picture.pixels.chunks(SIZE[0]) {
             let painted: Vec<usize> = (0..row.len()).filter(|x| row[*x].a() > 0).collect();

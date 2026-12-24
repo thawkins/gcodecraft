@@ -1,6 +1,6 @@
 # GcodeCraft Design tab specification
 
-Status: draft, 2026-12-24. Baseline: GcodeCraft `0.0.1-alpha.5`.
+Status: built, 2026-12-24 (M0 to M7). Baseline: GcodeCraft `0.0.1-alpha.5`.
 
 This document specifies a top-level **Design** tab for GcodeCraft that adds
 model creation and editing, matching the functional scope of the Layerling CAD
@@ -199,6 +199,7 @@ Left floating tool strip, styled like Prepare's `tool_bar`
 | Hole | H | toggle the selection to hole (or solid) |
 | Group / Ungroup | G / Ctrl+Shift+G | boolean group (solid + holes), dissolve a group |
 | Measure | T | tape, framing square and protractor between picked points |
+| Edges | E | pick edges and faces of the selected body for fillet, chamfer and hollow |
 | Align | A | align bounds/centres on X/Y/Z, align faces (M2) |
 | Mirror | - | mirror the selection (copy or flip) |
 | Undo / Redo | Ctrl+Z / Ctrl+Y | named steps in the tooltip |
@@ -452,38 +453,61 @@ DesignDoc {
   name, units, active_plate: PlateId,
   plates: Vec<DesignPlate>,        // id, name
   bodies: Vec<Body>,               // id, name, plate, kind, transform, colour,
-                                   // hole, visible, locked, pivot, bundle
+                                   // hole, visible, locked, pivot, bundle,
+                                   // features
   bundles: Vec<Bundle>,            // id, name
-  features: Vec<Feature>,          // id, kind, target, params, operands
-  sketches: Vec<Sketch>,           // id, workplane, curves, constraints
+  sketches: Vec<Sketch>,           // id, name, plate, plane, points, curves, rules
   workplane: Option<Workplane>,    // base, offset, rotation; none = the plate
   marks: Vec<Mark>,                // reference points and guide lines
   notes: Vec<Note>,
 }
 ```
 
-- `BodyId`, `FeatureId`, `SketchId` and `PlateId` are opaque ids
+- `BodyId`, `SketchId` and `PlateId` are opaque ids
   serialised as short strings; references are by id, never by array position,
   including the document's `active_plate`. The design-plate-to-Prepare-plate
   mapping at handoff (FR-13.2) is an ordering rule between the two plate lists,
   not a reference inside the document.
 - `BodyKind`: `Primitive(Primitive)`, `Mesh(Surface)`, `Group(Group)`,
-  `SketchSolid { sketch, feature }`, `Generated(Generator)`.
+  `Sketch(SketchSolid)`, `Part(Part)`.
+- A part (screw, thread, lid, hinge, gear, ...) is one of the `SORTS` in `src/design/parts.rs`.
+  A sort names its fields with their limits, its bought sizes, and how its solid is worked
+  out from the numbers; the Parts card, the Properties card and the file all follow from
+  that. The file keeps only the sort, the numbers and the text of a sort that has one.
 - A group is itself a body, so it is moved, sized, coloured, copied and made a
   hole like any other. It owns its member bodies, placed from its middle, and
   their finished shape, so nothing can be in two groups or inside itself. An
   array is a group with one member and a `Pattern` that says where the copies go.
+- Each plate has its own coordinates, and the view, the Objects card, the checks and the
+  exports are about the active one. Showing another plate is neither an undo step nor a
+  change to save. Bodies in a group are on their group's plate.
+- Paint on a face is kept as a point on it, the way it faces and a colour, so it is found
+  again when the shape has other measurements. It does not count as part of the shape:
+  painting needs no new geometry. The design keeps the filament numbers that were chosen;
+  other colours are numbered in the order they come up.
+- A 3MF file says which filament each object and painted triangle has in three ways: as
+  materials (the standard), as `paint_color` and `Metadata/model_settings.config` for Orca
+  Slicer and Bambu Studio, and as `slic3rpe:mmu_segmentation` and
+  `Metadata/Slic3r_PE_model.config` for PrusaSlicer.
 - A body's `pivot`, the point it turns about, is kept as a share of its size, so
   it stays at its corner or middle when the body is sized.
 - A bundle (non-boolean group) is only a name: its bodies stay in the document's
   list, next to each other, and each says which bundle it is in. A bundle can't
   hold another bundle.
+- A split, offset, stretched or hull shape is a group with an `op` of its own (a split
+  one: a plain group with a block as a hole), so the original stays in it.
+- A body's `features` (`Fillet`, `Chamfer`, `Shell`, ...) are worked into its shape in
+  order, and stay adjustable. Each names its edges or faces by a point on them, kept as a
+  share of the body's size, so they are found again when the body is sized.
+- A sketch keeps the plane it was drawn on. Its curves name points of the sketch, so
+  curves that share a point are joined there. Rectangles and polygons are lines, whose
+  angles are fixed. When something changes, its rules (sizes, angles, equal) are solved
+  again with as little movement as possible; a change they don't allow is refused.
+  A picture under it (`underlay`) is saved as a PNG of at most 1024 pixels each way.
+- A body made from sketches holds them, with how it was made (`Making`: extrude, revolve,
+  sweep, loft); they leave the document's list. To change one, a copy goes back to the list
+  with the body's id as its `solid`, and the body follows it while its outline is closed.
 - Imported meshes are stored once in a design-level mesh table keyed by id.
-- `Feature`: `Fillet`, `Chamfer`, `Shell`, `Mirror`, `Split`,
-  `Offset`, `DeleteFace`, `Extrude`, `Revolve`, `Sweep`, `Loft`,
-  `Simplify`, `MakeExact`, `Thread`, `Gear`, `Pulley`, ... Each feature names
-  its target body and its operands by id; evaluation order is a topological
-  sort with cycle rejection.
 - Derived meshes are cached per body against a revision counter; they are not
   part of the document that is saved, except imported mesh assets.
 
@@ -506,20 +530,31 @@ Written inside the existing `.gcodecraft` JSON object (see `src/project.rs`):
         "id": "b1", "name": "Box", "plate": "p0", "kind": "primitive",
         "shape": "box", "params": { "x": 20.0, "y": 20.0, "z": 10.0 },
         "position": [0.0, 0.0, 5.0], "rotation": [0.0, 0.0, 0.0],
-        "colour": "#4a90e2", "hole": false, "visible": true, "locked": false
+        "colour": "#4a90e2", "hole": false, "visible": true, "locked": false,
+        "features": [ { "kind": "fillet", "size": 2.0, "at": [[1.0, 1.0, 0.0]] } ]
       },
       {
         "id": "b4", "name": "Group", "plate": "p0", "kind": "group",
         "op": "join", "scale": [1.0, 1.0, 1.0], "members": [ ... ], ...
       },
       { "id": "b7", "name": "Solid", "plate": "p0", "kind": "mesh",
-        "mesh": "m1", ... }
+        "mesh": "m1", ... },
+      { "id": "b8", "name": "Hex screw", "plate": "p0", "kind": "part",
+        "part": "hex-screw", "params": { "diameter": 8.0, "pitch": 1.25, ... }, ... }
     ],
-    "features": [],
-    "sketches": [],
+    "sketches": [
+      {
+        "id": "s9", "name": "Sketch 1", "plate": "p0",
+        "plane": { "base": [0.0, 0.0, 0.0], "offset": 0.0, "rotation": [0.0, 0.0, 0.0] },
+        "points": [[0.0, 0.0], [20.0, 0.0]],
+        "curves": [ { "kind": "line", "points": [0, 1] },
+                    { "kind": "circle", "points": [0], "radius": 5.0 } ],
+        "rules": [ { "kind": "size", "of": [0], "mm": 20.0 } ]
+      }
+    ],
     "workplane": { "base": [0.0, -10.0, 5.0], "offset": 0.0, "rotation": [90.0, 0.0, 0.0] },
     "guides": [],
-    "notes": [],
+    "notes": [ { "id": "n9", "text": "Glue here", "body": "b2", "at": [0.5, 0.0, 1.0] } ],
     "meshes": [ { "id": "m1", "mesh": "<base64 f32 triangles>" } ]
   },
   "objects": [ ... ]
@@ -529,8 +564,7 @@ Written inside the existing `.gcodecraft` JSON object (see `src/project.rs`):
 - A project with no design omits `design` and keeps the version written today
   (`ONE_PLATE_VERSION` = 1 for one plate, `VERSION` = 2 for several plates) and
   the current JSON shape byte-for-byte.
-- `features`, `sketches` and `notes` are written from the milestone that adds them,
-  `guides` (the marks) when there are any, and `workplane` when it is not on the plate.
+- `notes`, `sketches` and `guides` (the marks) are written when there are any, and `workplane` when it is not on the plate.
 - A design that can't be read is reported, kept in the project and saved again as
   it was, until the user starts a new design. A group's shape is worked out again
   on opening.
@@ -541,7 +575,7 @@ Written inside the existing `.gcodecraft` JSON object (see `src/project.rs`):
 
 ### 5.3 Validation and limits
 
-- Ids are unique and references resolve; a feature tree is acyclic.
+- Ids are unique and references resolve.
 - Numbers are clamped on load (sizes above 0 and at most 100000 mm, rotation
   finite, radii positive).
 - Limits: 2000 bodies, 32 nesting depth, 2M triangles per evaluated body.
@@ -560,22 +594,46 @@ Written inside the existing `.gcodecraft` JSON object (see `src/project.rs`):
 | `src/design/file.rs` | Writes and reads the project file's `design` block |
 | `src/design/steps.rs` | Names undo steps from how the design changed |
 | `src/design/handoff.rs` | Sends finished solids to Prepare as plate objects |
-| `src/design/feature.rs` | Features, dependency order, evaluation graph |
+| `src/design/feature.rs` | Features: what a body's shape is changed by afterwards |
+| `src/design/exact.rs` | Exact shapes for features (OpenCASCADE) |
 | `src/design/kernel.rs` | Geometry kernel trait and the selected implementation adapter |
 | `src/design/scene.rs` | Evaluation job (thread + mpsc + progress), derived mesh cache, bounds/volume |
-| `src/design/sketch.rs` | Sketch data, constraint solver, profile extraction |
+| `src/design/sketch.rs` | Sketch data and finding its closed outlines |
+| `src/design/sketch_file.rs` | Sketches in the project file |
+| `src/design/solid.rs` | Solids made from sketches, and changing them |
+| `src/design/drawing.rs` | What each click in a sketch adds, snapping, typed sizes, trimming |
 | `src/design/workplane.rs` | Workplanes: face or base-plane placement, offset, shape alignment (UI-free) |
 | `src/design/snap.rs` | Grid, body-edge, centre, guide snapping and hit maths |
 | `src/design/tools.rs` | Design tools: handle sets, drag maths, edge/face picking |
-| `src/design/parts.rs` | Parametric generators (threads, gears, pulleys, lids, helpers) |
-| `src/design/check.rs` | Print check, print analysis, overhang classification, estimates |
-| `src/design/io.rs` | Design import/export (STL/OBJ/3MF; later SVG/DXF/STEP/PNG/PDF); the file formats themselves are in `src/formats.rs` |
+| `src/design/plates.rs` | Adding, removing and filling the design's plates |
+| `src/design/paint.rs` | Colours on faces, and the filament of each colour |
+| `src/design/parts.rs` | Parametric parts: their fields, bought sizes and values |
+| `src/design/mold.rs` | The two halves of a mold around a shape |
+| `src/design/parts/` | How each family is worked out (threads, fasteners, pockets, boxes, hinges, gears, pulleys) |
+| `src/design/check.rs` | Print check layer by layer, gaps and collisions, estimates |
+| `src/design/section.rs` | Level cuts through solids, to compare layers |
+| `src/design/rib.rs` | The rib under a sloping face |
+| `src/app/design_ui/checking.rs` | The Print check card |
+| `src/design/io.rs` | Design import/export (STL/OBJ/3MF/STEP); the file formats themselves are in `src/formats.rs`, and STEP is in `exact.rs` |
+| `src/design/picture_file.rs` | Flat files: the outline from above as SVG or DXF, the view as SVG or PNG |
+| `src/design/flat.rs` | The outline of solids from above, with true arcs and circles |
+| `src/design/sheet.rs` | 1:1 drawings with three views, sizes and a hole table, as PDF or SVG |
+| `src/design/notes.rs` | Notes pinned to a place or a body |
+| `src/design/units.rs` | Showing and reading lengths in mm, inches or fractions |
+| `src/design/shortcut.rs` | Keys that run a command |
+| `src/design/library.rs` | Saved shapes, each a file in the `shapes` settings folder |
+| `src/design/settings.rs` | How a person likes the Design page, in `design.json` |
+| `src/design/lineart.rs` | Which parts of a drawing's lines can be seen |
 | `src/raster.rs` | Paints solids into a picture with a depth per pixel, so overlapping bodies hide each other correctly |
 | `src/design/outline.rs` | A body's outline as seen from the eye |
 | `src/design/shape_icon.rs` | Line drawings of the shapes for the Shapes card |
 | `src/design/view.rs` | Design-specific drawing on top of `view3d` (holes, guides, workplane) |
 | `src/app/design_ui.rs` | Design tab UI: top-bar additions, right panel, tool strip, overlays |
 | `src/app/design_ui/properties.rs` | Properties card and the actions on the selected shapes |
+| `src/app/design_ui/viewing.rs` | The View card, the length fields, focus and presentation |
+| `src/app/design_ui/commands.rs` | All commands by name: search, keys and favourites |
+| `src/app/design_ui/looking.rs` | Looking back at earlier states |
+| `src/app/design_ui/own_shapes.rs` | The My shapes card |
 | `src/theme.rs` | New design colours added as constants |
 | `src/app.rs` | `Mode::Design`, design state, routing in `App::ui` |
 | `src/app/prepare_ui.rs` | Tab label array gets the Design entry |
@@ -682,20 +740,59 @@ without touching the document model, UI or tests of the scene layer.
 
 ### 7.2 Edge treatments and B-rep
 
-Manifold does not provide fillet, chamfer, shell offset or STEP. M3 opens with a
-second spike comparing:
+**Decision (M3.1, 2026-12-24): OpenCASCADE 8.0.2, through the `cadrum` 0.9.3 crate.** The
+project owner allowed its LGPL-2.1 licence (NFR-7). `src/design/exact.rs` is the only code
+that uses it: it builds the exact shape of a body from its basic shapes and groups, and
+works the body's features into that. Bodies without features never touch it.
 
-- OCCT bindings (e.g. `opencascade-rs`/`occt-sys`): complete fillet/chamfer/
-  shell/offset and STEP read/write, but a large C++ dependency and long build.
-- `truck` (`truck-modeling` and friends): pure-Rust B-rep, lighter, but edge
-  treatment coverage must be verified in the spike.
-- Mesh-side approximations for simple cases only (no general fillets).
+Manifold has no fillet, chamfer or STEP, and shells or offsets only by moving a ball
+over the whole surface (below). The trial ran 17 shapes and checked their volumes (fillets and
+chamfers on one edge, on all edges, at a corner, on a cylinder rim, hole rim, inner
+corner, boss root and pipe joint; three shells; three offsets), one fillet and one shell
+that cannot fit, and a STEP file written and read back. The pipe joint has no simple exact
+volume; there the first two libraries agree within 0.01 mm3:
 
-The outcome is recorded in this section before M3 starts. Until then, edge
-treatment features are not exposed in the UI. If no acceptable B-rep kernel is
-found, M3 delivers only the operations the CSG kernel supports (split, mirror,
-array, hull, boolean-based shell on primitives) and reports the rest as
-unavailable rather than shipping broken geometry.
+| | OpenCASCADE 8.0.2 (`cadrum` 0.9.3) | `BREP_kernel` 0.41.0 | `monstertruck` 0.4.3 (follows `truck`) |
+|---|---|---|---|
+| Licence | LGPL-2.1 with exception; `cadrum` itself MIT | Own terms, not open source as usual: changes must be handed over with their copyright | Apache-2.0 |
+| Shapes right, of 17, Linux / macOS / Windows | 17 / 17 / 17 | 17 / 17 / 17 | Linux only: wrong or refused for several edges together and poor on rims; no shell or solid offset |
+| 60 random parts, every edge rounded / hollowed (Linux) | 60 / 60 | 60 / 60 | not tried |
+| Meshes watertight | all | all | not all |
+| Fillet that cannot fit | error | error | error |
+| Shell that cannot fit | unchanged body, no error | unchanged body, no error | |
+| STEP written and read back | same volume | same volume, also reads the OpenCASCADE file | not tried |
+| Same result twice | yes; meshes differ slightly between systems | yes; meshes differ slightly between systems | not tried |
+| Clean build in CI, Linux / macOS / Windows | 0.9 / 1.3 / 1.9 min | 6.1 / 7.8 / 8.7 min | 0.6 min (local) |
+| Test program, stripped (Linux) | 28 MB | 28 MB | 3 MB |
+| Build needs | A C++ compiler and a 22 MB prebuilt OpenCASCADE download from the crate author's GitHub releases, or CMake to build it from source | Rust only | Rust only |
+
+`truck` itself was not run: its last release is from September 2024 and `monstertruck`
+continues it. `BREP_kernel` was first published in August 2026.
+
+What using OpenCASCADE asks for: every download carries its licence text with a notice
+that says where its source is and how to build with another version of it
+(`docs/licenses/opencascade.txt`); GcodeCraft's own code stays MIT. CI and release builds
+take the compiled library from a fixed download that is checked against a known SHA-256
+(`.github/actions/opencascade`); other builds let `cadrum` download it. A shell that does
+not fit is not reported by the library, so the volume is checked after it.
+
+Edge treatments apply to bodies made in the Design tab and to shapes from STEP files, not
+to a group that was stretched unevenly. A mesh of up to 2000 triangles can be made exact: each
+flat part becomes one face, and round places stay flat pieces. Making round faces again from
+a mesh was not tried.
+
+**STEP** (M6.5) is read and written by OpenCASCADE. Each body is written whole, with its
+colour; bodies without an exact shape get flat faces, or an error that names them when they
+have too many. `cadrum` does not pass on names. A shape from a STEP file keeps its exact form
+in the project file (OpenCASCADE's own, next to the triangles) and through moving, turning,
+mirroring and even scaling. Stretched unevenly it becomes a mesh.
+
+**The fallback without a new library** was not needed. `manifold-rust` can cut fillets and chamfers on
+single straight edges and round rims with ready-made cutters (within 0.1 % of the exact
+volume, about 10 ms). Offsets, closed shells and rounding of all edges work with a ball
+moved over the surface: under 0.5 s for a box, but 6 s for a cylinder and 26 to 54 s for a
+box with one hole. Edges that meet, pipe joints and STEP
+would not have been possible.
 
 ## 8. Non-functional requirements
 
@@ -707,7 +804,7 @@ unavailable rather than shipping broken geometry.
 | NFR-4 | Robust: malformed project data, degenerate meshes, failed booleans, out-of-range numbers and oversized designs produce messages, never panics or hangs. No `.unwrap()`/`.expect()` on user-facing paths; no `unsafe`. |
 | NFR-5 | Portable: CI runs `cargo check --all-targets` and `cargo nextest run` on Linux, macOS and Windows, and `cargo fmt --all -- --check`, `cargo clippy --all-targets -- -D warnings` and the release build on Linux only (as `.github/workflows/ci.yml` does today); the selected geometry kernel must also build inside the three-OS check and test job. |
 | NFR-6 | Local-first: no network access, accounts, telemetry or background downloads. |
-| NFR-7 | Licence hygiene: MIT-compatible dependencies only, recorded with their licence; no Layerling code or assets (section 2). |
+| NFR-7 | Licence hygiene: MIT-compatible dependencies only, and OpenCASCADE under the LGPL-2.1 with its exception (section 7.2), recorded with their licence; no Layerling code or assets (section 2). |
 | NFR-8 | Accessibility: every action has a keyboard shortcut and a tooltip; holes, selection and errors are distinguishable without relying on colour alone. |
 | NFR-9 | Style: ASCII-only source comments and UI strings; GcodeCraft theme constants; zero compiler and clippy warnings. |
 | NFR-10 | Project safety: a project written without a design is byte-identical to today's format; a project with a design is flagged as newer by older builds, which warn that saving drops the design, so a version 3 file is never silently rewritten as version 1 or 2. |
@@ -766,19 +863,19 @@ unavailable rather than shipping broken geometry.
 Source: Layerling public README and user guide feature list (accessed
 2026-12-24). "Out" means not planned in this specification.
 
-| Layerling capability group | Examples | Phase |
-|---|---|---|
-| Build plate and scene | plate, grid, handles, exact position/size, axis arrows, pivot, lighting, fast mode | M0/M1/M2 |
-| Shapes and editing | 100+ shapes, holes, group/ungroup/bundle, Alt-drag copy, align, snap, set down on faces, workplanes, mirror, array, hide/lock, folders | M1/M2 |
-| Edge finishing | fillet, chamfer, concave, edit/remove later | M3 |
-| Sketch and body ops | exact sketch, extrude, revolve, sweep, loft, image trace, hollow, split, stretch, offset, punch, hull, adapter, intersect, delete face | M3/M4 |
-| Fitting parts | threads (metric, UNC/UNF, G, NPT), screws, nuts, inserts, magnets, lids, hinges, cable chain, gears, pulleys, clearance check, support rib | M5 |
-| Ready-made helpers | Gridfinity, Raspberry Pi cut-outs, fans, springs, vases, hole patterns, textures, molds, cookie cutters, flexi figures, name tags, text, pattern plates | M5 |
-| Print preparation | plates, overhangs, print check, print analysis, colour painting, filament estimate | M5/M6 |
-| Import/export | STL/OBJ/3MF/SVG/DXF/STEP in; STL/3MF/OBJ/STEP/SVG/DXF/PNG/PDF out; make exact; simplify mesh | M1/M3/M4/M6 |
-| Measurement and guides | reference points, guide lines, tape measure, protractor, pinned sizes | M2 |
-| Workflow niceties | history view, command search, custom shortcuts, ribbon, favourites, units, detail level, focus and presentation modes, interactive help, notes | M6/M7 |
-| Not planned | AI/MCP bridge, shared server/browser storage, start-page folders/backup, 28 languages, 3D mouse/tablet, embedding postMessage protocol, update notice | Out |
+| Layerling capability group | Examples | Phase | Status 2026-12-24 |
+|---|---|---|---|
+| Build plate and scene | plate, grid, handles, exact position/size, axis arrows, pivot, lighting, fast mode | M0/M1/M2 | Done, except lighting choices and a fast mode |
+| Shapes and editing | 100+ shapes, holes, group/ungroup/bundle, Alt-drag copy, align, snap, set down on faces, workplanes, mirror, array, hide/lock, folders | M1/M2 | Done with 9 basic shapes and the ready-made parts, not 100+; bundles take the place of folders |
+| Edge finishing | fillet, chamfer, concave, edit/remove later | M3 | Done; inner edges are rounded and bevelled as outer ones are |
+| Sketch and body ops | exact sketch, extrude, revolve, sweep, loft, image trace, hollow, split, stretch, offset, punch, hull, adapter, intersect, delete face | M3/M4 | Done |
+| Fitting parts | threads (metric, UNC/UNF, G, NPT), screws, nuts, inserts, magnets, lids, hinges, cable chain, gears, pulleys, clearance check, support rib | M5 | Done |
+| Ready-made helpers | Gridfinity, Raspberry Pi cut-outs, fans, springs, vases, hole patterns, textures, molds, cookie cutters, flexi figures, name tags, text, pattern plates | M5 | Done, except Raspberry Pi cut-outs, surface textures and flexi figures |
+| Print preparation | plates, overhangs, print check, print analysis, colour painting, filament estimate | M5/M6 | Done; painted colours go into files, but GcodeCraft's own slicer does not print them |
+| Import/export | STL/OBJ/3MF/SVG/DXF/STEP in; STL/3MF/OBJ/STEP/SVG/DXF/PNG/PDF out; make exact; simplify mesh | M1/M3/M4/M6 | Done |
+| Measurement and guides | reference points, guide lines, tape measure, protractor, pinned sizes | M2 | Done; a measured size is not pinned to the shape |
+| Workflow niceties | history view, command search, custom shortcuts, ribbon, favourites, units, detail level, focus and presentation modes, interactive help, notes | M6/M7 | Done, except interactive help; the tool strip takes the place of a ribbon |
+| Not planned | AI/MCP bridge, shared server/browser storage, start-page folders/backup, 28 languages, 3D mouse/tablet, embedding postMessage protocol, update notice | Out | Not planned |
 
 ## 12. Open questions
 

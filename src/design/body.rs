@@ -1,7 +1,11 @@
 //! One body of a design: its shape, where it is, and how it is shown.
 
+use super::feature::Feature;
 use super::group::{Group, GroupOp, Surface};
+use super::paint::Paint;
+use super::parts::Part;
 use super::primitive::{within, Primitive, MAX_SIZE_MM};
+use super::solid::SketchSolid;
 use super::{BodyId, BundleId, PlateId};
 use crate::geometry::Vec3;
 use crate::model::Mesh;
@@ -17,6 +21,10 @@ pub enum BodyKind {
     Mesh(Surface),
     /// Other bodies made into one.
     Group(Group),
+    /// Made from a sketch.
+    Sketch(SketchSolid),
+    /// Ready-made, such as a screw.
+    Part(Part),
 }
 
 impl BodyKind {
@@ -25,11 +33,27 @@ impl BodyKind {
         match self {
             Self::Primitive(shape) => shape.label(),
             Self::Mesh(_) => "Solid",
+            Self::Part(part) => part.values().sort().label,
+            Self::Sketch(solid) => solid.making().label(),
             Self::Group(group) => match group.op {
                 GroupOp::Join => "Group",
                 GroupOp::Intersect => "Intersection",
                 GroupOp::Array(_) => "Array",
+                GroupOp::Hull => "Hull",
+                GroupOp::Adapter => "Adapter",
+                GroupOp::Simplify(_) => "Simplify",
+                GroupOp::Offset(_) => "Offset",
+                GroupOp::Stretch(_) => "Stretch",
             },
+        }
+    }
+
+    /// Whether it is only known as triangles, and could be made exact.
+    pub fn is_inexact(&self) -> bool {
+        match self {
+            Self::Mesh(surface) => surface.exact().is_none(),
+            Self::Part(_) => true,
+            Self::Primitive(_) | Self::Group(_) | Self::Sketch(_) => false,
         }
     }
 
@@ -39,6 +63,8 @@ impl BodyKind {
             Self::Primitive(shape) => shape.size(),
             Self::Mesh(surface) => surface.size(),
             Self::Group(group) => group.size(),
+            Self::Sketch(solid) => solid.size(),
+            Self::Part(part) => part.size(),
         }
     }
 
@@ -48,6 +74,8 @@ impl BodyKind {
             Self::Primitive(shape) => Self::Primitive(shape.with_size(size)),
             Self::Mesh(surface) => Self::Mesh(surface.with_size(size)),
             Self::Group(group) => Self::Group(group.with_size(size)),
+            Self::Sketch(solid) => Self::Sketch(solid.with_size(size)),
+            Self::Part(part) => Self::Part(part.with_size(size)),
         }
     }
 
@@ -57,6 +85,8 @@ impl BodyKind {
             Self::Primitive(shape) => shape.mesh(),
             Self::Mesh(surface) => surface.stretched(Vec3::new(1.0, 1.0, 1.0)),
             Self::Group(group) => group.mesh(),
+            Self::Sketch(solid) => solid.mesh(),
+            Self::Part(part) => part.mesh(),
         }
     }
 }
@@ -69,6 +99,8 @@ pub struct Body {
     /// The plate it stands on.
     pub plate: PlateId,
     pub kind: BodyKind,
+    /// Rounded edges and the like, worked into the shape in this order.
+    pub features: Vec<Feature>,
     /// The middle of the shape, in mm from the middle of the plate's surface.
     pub position: Vec3,
     /// Degrees about X, then Y, then Z.
@@ -78,6 +110,8 @@ pub struct Body {
     pub pivot: Vec3,
     /// Red, green and blue.
     pub colour: [u8; 3],
+    /// Places with another colour. Later ones cover earlier ones.
+    pub paint: Vec<Paint>,
     /// Cuts its group's solids instead of adding to them.
     pub hole: bool,
     pub visible: bool,
@@ -97,14 +131,25 @@ impl Body {
             plate,
             position: Vec3::new(0.0, 0.0, shape.size().z / 2.0),
             kind: BodyKind::Primitive(shape),
+            features: Vec::new(),
             rotation: Vec3::default(),
             pivot: Vec3::default(),
             colour: NEW_BODY_COLOUR,
+            paint: Vec::new(),
             hole: false,
             visible: true,
             locked: false,
             bundle: None,
         }
+    }
+
+    /// Whether the other body has the same shape in the same place, whatever its name or
+    /// colour.
+    pub fn same_shape(&self, other: &Self) -> bool {
+        self.kind == other.kind
+            && self.features == other.features
+            && self.position == other.position
+            && self.rotation == other.rotation
     }
 
     /// Its name, or what it is when it has none.
@@ -154,8 +199,10 @@ impl Body {
         match &mut self.kind {
             BodyKind::Primitive(shape) => *shape = shape.clamped(),
             // Kept in range whenever their size is set.
-            BodyKind::Mesh(_) | BodyKind::Group(_) => {}
+            BodyKind::Mesh(_) | BodyKind::Group(_) | BodyKind::Sketch(_) | BodyKind::Part(_) => {}
         }
+        self.features.iter_mut().for_each(Feature::clamp);
+        self.clamp_paint();
         let place = |v: f32| within(v, -MAX_SIZE_MM, MAX_SIZE_MM, 0.0);
         let turn = |v: f32| if v.is_finite() { v % 360.0 } else { 0.0 };
         let (p, r, c) = (self.position, self.rotation, self.pivot);

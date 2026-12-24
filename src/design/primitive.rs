@@ -11,7 +11,7 @@ pub const MAX_SIZE_MM: f32 = 100_000.0;
 /// The fewest and most flat sides a round or many-sided shape can have.
 pub const SIDES: std::ops::RangeInclusive<u32> = 3..=256;
 /// The flat sides standing in for a circle on shapes without a side count of their own.
-const ROUND_SIDES: u32 = 64;
+pub(super) const ROUND_SIDES: u32 = 64;
 
 /// A basic shape with its measurements in mm.
 #[derive(Clone, Copy, Debug, PartialEq)]

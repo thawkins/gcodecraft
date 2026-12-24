@@ -18,9 +18,9 @@ A top-level Design tab, placed before Prepare, adds native model creation with t
 functional scope of the Layerling CAD package (implemented in Rust, no Layerling code);
 finished designs are saved in the project and sent to Prepare as plate objects. Its
 specification is [docs/DESIGN_TAB_SPEC.md](docs/DESIGN_TAB_SPEC.md) and its plan is
-[docs/DESIGN_TAB_PLAN.md](docs/DESIGN_TAB_PLAN.md). So far the
-tab has basic shapes, exact sizes and positions, holes and groups, import and export,
-and the handoff to Prepare (milestone M1).
+[docs/DESIGN_TAB_PLAN.md](docs/DESIGN_TAB_PLAN.md). All of the
+plan's milestones (M0 to M7) are built; the specification's appendix says what the tab
+does not have.
 
 Pushing a `v<version>` tag matching `Cargo.toml` builds Linux x86_64 packages and
 archive, a macOS arm64 archive, and Windows x86_64 packages and archive, then

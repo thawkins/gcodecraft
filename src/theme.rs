@@ -27,6 +27,11 @@ pub const DESIGN_HOLE_EDGE: Color32 = Color32::from_rgb(190, 196, 206);
 pub const DESIGN_WORKPLANE: Color32 = Color32::from_rgb(240, 170, 70);
 /// The Design view's lines through what a dragged shape snapped to.
 pub const DESIGN_GUIDE: Color32 = Color32::from_rgb(255, 120, 210);
+/// Notes in the Design view, and their letters.
+pub const DESIGN_NOTE: Color32 = Color32::from_rgb(0xff, 0xe0, 0x8a);
+pub const DESIGN_NOTE_TEXT: Color32 = Color32::from_rgb(0x2b, 0x24, 0x10);
+/// Places in the Design view that will not print well.
+pub const DESIGN_PROBLEM: Color32 = Color32::from_rgb(255, 64, 64);
 /// The colours offered for a design's bodies.
 pub const DESIGN_SWATCHES: [[u8; 3]; 8] = [
     [0x4a, 0x90, 0xe2],

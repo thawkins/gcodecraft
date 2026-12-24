@@ -81,6 +81,52 @@ pub fn draw(painter: &egui::Painter, rect: Rect, tool: Tool, color: Color32) {
             );
             arrow_head(painter, tip, d, head, color);
         }
+        Tool::Edges => {
+            // A box corner whose upper edge is rounded, with that edge drawn heavily.
+            let at = |x: f32, y: f32| c + Vec2::new(x, y) * s;
+            let round: Vec<Pos2> = (0..=12)
+                .map(|i| {
+                    let a = std::f32::consts::FRAC_PI_2 * i as f32 / 12.0;
+                    at(0.02 + 0.3 * a.sin(), -0.02 - 0.3 * a.cos())
+                })
+                .collect();
+            painter.line_segment([at(-0.34, -0.32), round[0]], stroke);
+            painter.line_segment([round[12], at(0.32, 0.34)], stroke);
+            painter.line_segment([at(-0.34, -0.32), at(-0.34, 0.34)], stroke);
+            painter.line_segment([at(-0.34, 0.34), at(0.32, 0.34)], stroke);
+            painter.add(Shape::line(round, Stroke::new(stroke.width * 2.0, color)));
+        }
+        Tool::Sketch => {
+            // A pencil on the end of a line it draws.
+            let at = |x: f32, y: f32| c + Vec2::new(x, y) * s;
+            let tip = at(-0.14, 0.14);
+            let pencil = [
+                tip,
+                at(-0.08, -0.04),
+                at(0.24, -0.36),
+                at(0.36, -0.24),
+                at(0.04, 0.08),
+            ];
+            painter.add(Shape::closed_line(pencil.to_vec(), stroke));
+            painter.line_segment([at(-0.08, -0.04), at(0.04, 0.08)], stroke);
+            let drawn = [tip, at(-0.36, 0.14), at(-0.36, 0.36), at(0.34, 0.36)];
+            painter.add(Shape::line(drawn.to_vec(), stroke));
+        }
+        Tool::Paint => {
+            // A drop of paint with a shine in it.
+            let at = |x: f32, y: f32| c + Vec2::new(x, y) * s;
+            let mut drop = vec![at(0.0, -0.4)];
+            drop.extend((0..=20).map(|i| {
+                let a = -0.45 + (std::f32::consts::PI + 0.9) * i as f32 / 20.0;
+                at(0.27 * a.cos(), 0.1 + 0.27 * a.sin())
+            }));
+            painter.add(Shape::closed_line(drop, stroke));
+            let shine = (0..=8).map(|i| {
+                let a = std::f32::consts::FRAC_PI_2 * (1.0 + i as f32 / 8.0);
+                at(0.15 * a.cos(), 0.1 + 0.15 * a.sin())
+            });
+            painter.add(Shape::line(shine.collect(), stroke));
+        }
         Tool::Measure => {
             // A ruler from corner to corner, with marks along one side.
             let (along, across) = (Vec2::new(0.72, -0.7) * s, Vec2::new(0.7, 0.72) * s);
