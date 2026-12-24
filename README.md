@@ -1,6 +1,6 @@
 # GcodeCraft
 
-Current release: `0.0.1-alpha.5`.
+Current release: `0.0.1-alpha.6`.
 
 GcodeCraft is a simpler desktop slicer for FDM 3D printers, written in Rust with
 [egui/eframe](https://github.com/emilk/egui). It turns STL, OBJ and 3MF models into
@@ -140,7 +140,7 @@ clippy with warnings as errors, the tests and a release build on every push to `
 and every pull request, with checks and tests running on Linux, Windows and macOS.
 
 Releases are built automatically when a tag matching the Cargo version is pushed, for
-example `git tag v0.0.1-alpha.5 && git push origin v0.0.1-alpha.5`. The release workflow
+example `git tag v0.0.1-alpha.6 && git push origin v0.0.1-alpha.6`. The release workflow
 publishes Linux x86_64 (`.tar.gz`, `.deb`, and `.rpm`), macOS arm64 (`.tar.gz`), and
 Windows x86_64 (`.zip` and `.msi`) assets to GitHub Releases.
 
@@ -161,4 +161,4 @@ Further documentation:
 
 ## License
 
-MIT. See [LICENSE](../../LICENSE).
+MIT. See [LICENSE](LICENSE).
