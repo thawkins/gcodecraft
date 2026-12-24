@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.1-alpha.6] - 2026-12-24
+
 ### Fixed
 
 - The Close and Maximise/Restore buttons on the enlarged camera window now respond to
