@@ -81,7 +81,7 @@ gives every outline a height, so that the result is a printable solid.
 | Raster image | Relief | P12, section 7.1 |
 | Image mask | Intersect a relief with a shape | Main, once P12 is there |
 | Shade | Hatch, made from a sketch | P13, section 7.3 |
-| Imported STL shadow | The STL itself, plus Outline to sketch | Main, and P10 |
+| Imported STL shadow | The STL itself, plus Outline to sketch | Main, and P10, done |
 
 A gcodekit6 gear and sprocket store a bore radius but their panel does not show it. The
 Design tab shows the bore, as a diameter, because a printed gear needs one.
@@ -105,7 +105,7 @@ because main covers them; the plan lists each one with its place in main.
 | FR-18.7 | X and Y can be locked to each other while a size is typed. | P7, done |
 | FR-19.5 | Cut, Copy and Paste. Paste puts the copies' middle on the point that was right-clicked, or 10 mm to the right and back when the keyboard is used. | P9, done |
 | FR-19.6 | Turn by 45 and 90 (each way) and 180 degrees from the right-click menu, about the upright line through the selection's middle. Two turns of 45 degrees do the same as one of 90. | P9, done |
-| FR-19.8 | Outline to sketch, and To rectangle. | P10 |
+| FR-19.8 | Outline to sketch, and To rectangle. | P10, done |
 | FR-20.3 | Zoom in, zoom out and fit to shapes. | P11 |
 | FR-20.4 | The view shows the pointer's X and Y on the workplane. | P11 |
 | FR-20.5 | DXF ellipses, splines and blocks, and SVG `use`, open with the rest of the drawing. What is still left out is named. | P15 |
@@ -217,7 +217,7 @@ Rules at handoff:
 | Image Mask | Intersect | Main |
 | Duplicate, Delete, Array | The same; an array stays adjustable | Main |
 | Cut, Copy, Paste, Rotate | The same | P9, done |
-| Convert to Path, Convert to Rectangle | Outline to sketch, To rectangle | P10 |
+| Convert to Path, Convert to Rectangle | Outline to sketch, To rectangle | P10, done |
 | Divide, Join | Sketch lines are separate pieces, and join where their ends meet | Main |
 | Shade | Hatch | P13 |
 
@@ -239,7 +239,7 @@ Every command's keys can be changed in the command search.
 | gcodekit6 | Design tab | Where |
 |---|---|---|
 | SVG, DXF | Open as sketches | Main; ellipses, splines, blocks and `use` in P15 |
-| STL (its shadow) | The mesh, and Outline to sketch | Main, and P10 |
+| STL (its shadow) | The mesh, and Outline to sketch | Main, and P10, done |
 | Raster image | Relief; or an underlay to trace | P12; main |
 | Export SVG | Outline as SVG or DXF, and more | Main |
 | PDF, EPS | Not planned | - |

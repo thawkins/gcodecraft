@@ -27,7 +27,7 @@ P3 to P16 were compared with the code at `c18a11d` (main `0c2ebef` merged). What
 | P7 Properties | Done |
 | P8 Combine, bundle, align, Objects card | **Dropped**; its keys move to P9 |
 | P9 Clipboard, turns and keys | Done |
-| P10 Outline to sketch | Smaller: divide and join dropped |
+| P10 Outline to sketch | Done |
 | P11 View | Smaller: gallery and grid settings dropped |
 | P12 Image reliefs | Smaller: mask dropped |
 | P13 Hatches | Kept, as a way to make a solid from a sketch |
@@ -411,7 +411,7 @@ This is gcodekit6's Convert to Path, Convert to Rectangle and "STL shadow".
   - `Design::outline_to_sketch(&mut self, ids: &[BodyId], scene: &Scene) -> Result<SketchId, String>`: a new sketch on the plate with the outline from above, where it stands; the shapes stay
   - `Design::replace_by_rectangle(&mut self, ids: &[BodyId], scene: &Scene) -> Result<BodyId, String>`: replaces them by one flat rectangle as large as their common box
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 | Test | Asserts |
 |---|---|
@@ -421,10 +421,10 @@ This is gcodekit6's Convert to Path, Convert to Rectangle and "STL shadow".
 | `test_too_many_parts_are_refused` | more than `MAX_PARTS`: `Err`, design unchanged |
 | `test_to_rectangle` | two 20 mm circles side by side: one rectangle 40 x 20 with their height; one undo step |
 
-- [ ] **Step 2:** Run `cargo nextest run -E 'test(design)'`. Expected: fails to compile.
-- [ ] **Step 3:** Implement.
-- [ ] **Step 4:** Run again. Expected: PASS.
-- [ ] **Step 5:** Commit: `feat: turn a shape's outline into a sketch`.
+- [x] **Step 2:** Run `cargo nextest run -E 'test(design)'`. Expected: fails to compile.
+- [x] **Step 3:** Implement.
+- [x] **Step 4:** Run again. Expected: PASS.
+- [x] **Step 5:** Commit: `feat: turn a shape's outline into a sketch`.
 
 ---
 
