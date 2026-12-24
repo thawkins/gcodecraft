@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Flat shapes on the Parts card of the Design tab: rectangle or slot, circle, ellipse,
+  line, triangle and polygon, each with a height, an offset and Keep original to leave
+  only a wall; rectangles, triangles and polygons can have round or chamfered corners.
+  Sizing one in the view changes its own numbers.
 - Added the MIT `LICENSE` file to the project root.
 - Chose the geometry kernel for the planned Design tab (`manifold-rust`) and added its
   test suite. Release downloads now carry its licence in a `licenses` folder.

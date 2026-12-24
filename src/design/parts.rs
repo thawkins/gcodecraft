@@ -9,6 +9,7 @@ mod gridfinity;
 mod hinges;
 mod plates;
 mod pockets;
+mod profiles;
 mod pulleys;
 mod shaping;
 mod thread;
@@ -103,6 +104,12 @@ impl PartialEq for Sort {
 
 /// Every sort of part, in the order of the window.
 pub static SORTS: &[&Sort] = &[
+    &profiles::RECTANGLE,
+    &profiles::CIRCLE,
+    &profiles::ELLIPSE,
+    &profiles::LINE,
+    &profiles::TRIANGLE,
+    &profiles::POLYGON,
     &fasteners::STUD,
     &fasteners::TAPPED_HOLE,
     &fasteners::HEX_SCREW,
@@ -278,13 +285,14 @@ impl Part {
         self.result.mesh().clone()
     }
 
-    /// The same as high as this, when it has a length to change. Its other measurements
-    /// stay: a stretched thread would fit nothing.
+    /// The same as high as this, when it has a length to change, and for a flat shape as
+    /// wide and deep. Other measurements stay: a stretched thread would fit nothing.
     pub fn with_size(&self, size: Vec3) -> Self {
         let Some(key) = self.values.sort.tall else {
             return self.clone();
         };
         let mut values = self.values.clone();
+        profiles::sized(&mut values, self.size(), size);
         let more = f64::from(size.z - self.size().z);
         values.set(key, values.get(key) + more);
         Self::of(values, self.mirrored).unwrap_or_else(|_| self.clone())

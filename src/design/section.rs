@@ -59,6 +59,13 @@ impl Section {
         Self(self.0.offset(by))
     }
 
+    /// The same as `grown`, with this many flat sides to a full circle round corners.
+    pub fn grown_round(&self, by: f64, sides: u32) -> Self {
+        const ROUND_JOINS: i32 = 1;
+        let sides = i32::try_from(sides).unwrap_or(i32::MAX);
+        Self(self.0.offset_with_params(by, ROUND_JOINS, 2.0, sides))
+    }
+
     /// Its separate pieces, each with its holes.
     pub fn pieces(&self) -> Vec<Self> {
         if self.0.is_empty() {

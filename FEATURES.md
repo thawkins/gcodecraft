@@ -19,6 +19,7 @@ The Design tab is GcodeCraft's own. How it was built is in
 | Feature | GcodeCraft |
 |---|---|
 | Basic shapes | **Yes (new)**: box, cylinder, cone, sphere, tube, torus, wedge, prism and pyramid, added with one click |
+| Flat shapes | **Yes (new)**: rectangle or slot, circle, ellipse, line, triangle and polygon, each with a height; round or chamfered corners, an offset, and Keep original to make a wall along the edge |
 | Move, size and turn | **Yes (new)**: handles in the view (M, S, R), or exact numbers on the Properties card; also name, colour, hide, lock, duplicate and mirror |
 | Holes and groups | **Yes (new)**: a shape marked as a hole (H) is cut out of the solids it is grouped with (G). Intersect keeps only what the shapes share; Merge makes one fixed shape; Ungroup (Ctrl+Shift+G) gives the parts back |
 | Inches | **Yes (new)**: the Design tab's sizes, places, grid and typed numbers in mm, decimal inches or fractions such as 1 3/8; "20 mm" or "1/2 in" can be typed at any time |
