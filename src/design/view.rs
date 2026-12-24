@@ -8,6 +8,7 @@ use super::scene::{Evaluated, Scene};
 use super::sketch::Sketch;
 use super::snap::Guide;
 use super::underlay::Underlay;
+use super::units::Units;
 use super::workplane::Workplane;
 use super::{BodyId, DesignDoc, Selection};
 use crate::geometry::{Bounds, Vec3};
@@ -15,7 +16,7 @@ use crate::gizmo;
 use crate::model::{PlacedObject, Triangle};
 use crate::raster::{self, Hatch, Solid};
 use crate::theme;
-use crate::view3d::{Camera, View};
+use crate::view3d::{Camera, PlateGrid, View};
 use eframe::egui::{self, vec2, Color32, Pos2, Rect, Shape, Stroke, TextureOptions, Vec2};
 use std::collections::HashMap;
 
@@ -139,6 +140,42 @@ pub fn draw_axes(painter: &egui::Painter, cam: &Camera, rect: Rect, bed_x: f32, 
                 color,
             );
         }
+    }
+}
+
+/// Numbers at the stronger lines of the plate's grid, counted from its front left corner.
+pub fn draw_plate_numbers(
+    painter: &egui::Painter,
+    cam: &Camera,
+    rect: Rect,
+    bed: (f32, f32),
+    grid: &PlateGrid,
+    units: Units,
+) {
+    const BESIDE_MM: f32 = 5.0;
+    let (hx, hy) = (bed.0 / 2.0, bed.1 / 2.0);
+    let view = View::new(cam, rect);
+    let write = |at: Vec3, from_corner: f32| {
+        if let Some((at, _)) = view.project(at) {
+            painter.text(
+                at,
+                egui::Align2::CENTER_CENTER,
+                units.number(f64::from(from_corner), 0),
+                egui::FontId::proportional(10.0),
+                theme::TEXT_DIM,
+            );
+        }
+    };
+    let strong = |half: f32| {
+        let lines = grid.lines(half).filter(|(_, strong)| *strong);
+        // The corner itself has the axis arrows.
+        lines.skip(1).map(|(at, _)| at)
+    };
+    for x in strong(hx) {
+        write(Vec3::new(x, -hy - BESIDE_MM, 0.0), x + hx);
+    }
+    for y in strong(hy) {
+        write(Vec3::new(-hx - BESIDE_MM, y, 0.0), y + hy);
     }
 }
 

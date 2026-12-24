@@ -29,16 +29,10 @@ pub(super) enum MeasuredFrom {
     Edges,
 }
 
-/// A length field in mm: dragging it changes the value live, typing on Enter.
+/// A row with a length: dragging it changes the value live, typing on Enter.
 pub(super) fn mm_field(ui: &mut Ui, label: &str, value: &mut f32, min: f32) -> bool {
-    let field = egui::DragValue::new(value)
-        .speed(0.5)
-        .max_decimals(2)
-        .range(min..=MAX_SIZE_MM)
-        .update_while_editing(false)
-        .suffix(" mm");
     ui.label(label);
-    let changed = ui.add(field).changed();
+    let changed = length_value(ui, value, 0.5, 2, min..=MAX_SIZE_MM).changed();
     ui.end_row();
     changed
 }

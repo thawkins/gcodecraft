@@ -37,6 +37,7 @@ pub mod primitive;
 pub mod rib;
 pub mod scene;
 pub mod section;
+pub mod settings;
 pub mod shape_icon;
 pub mod sheet;
 pub mod sketch;
@@ -48,6 +49,7 @@ pub mod steps;
 mod svg;
 pub mod tools;
 pub mod underlay;
+pub mod units;
 pub mod view;
 pub mod workplane;
 

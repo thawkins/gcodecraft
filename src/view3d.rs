@@ -165,7 +165,42 @@ impl View {
     }
 }
 
-/// Grey plate with a 10 mm grid and the outline of the printable volume.
+/// The lines on the plate.
+#[derive(Clone, Copy, Debug)]
+pub struct PlateGrid {
+    /// How far apart they are.
+    pub step: f32,
+    /// Every how many of them is a stronger one.
+    pub strong: usize,
+    /// Whether they count from the plate's corner rather than its middle.
+    pub from_corner: bool,
+}
+
+impl Default for PlateGrid {
+    /// Prepare's: 10 mm apart.
+    fn default() -> Self {
+        Self {
+            step: 10.0,
+            strong: 5,
+            from_corner: false,
+        }
+    }
+}
+
+impl PlateGrid {
+    /// Where its lines are along a side of the plate that reaches from -`half` to `half`,
+    /// each with whether it is a stronger one.
+    pub fn lines(&self, half: f32) -> impl Iterator<Item = (f32, bool)> {
+        let Self { step, strong, .. } = *self;
+        let start = if self.from_corner { -half } else { 0.0 };
+        let first = ((-half - start) / step).ceil() as i32;
+        let last = ((half - start) / step).floor() as i32;
+        let is_strong = move |i: i32| i.rem_euclid(strong as i32) == 0;
+        (first..=last).map(move |i| (start + i as f32 * step, is_strong(i)))
+    }
+}
+
+/// Grey plate with these lines on it, if any, and the outline of the printable volume.
 pub fn draw_plate(
     painter: &egui::Painter,
     cam: &Camera,
@@ -173,6 +208,7 @@ pub fn draw_plate(
     bed_x: f32,
     bed_y: f32,
     max_z: f32,
+    grid: Option<PlateGrid>,
 ) {
     let view = View::new(cam, rect);
     let (hx, hy) = (bed_x / 2.0, bed_y / 2.0);
@@ -196,25 +232,22 @@ pub fn draw_plate(
     };
     let minor = Stroke::new(1.0, theme::PLATE_GRID);
     let major = Stroke::new(1.2, theme::PLATE_GRID_MAJOR);
-    let mut x = -(hx / 10.0).floor() * 10.0;
-    while x <= hx {
-        let s = if (x.round() as i32) % 50 == 0 {
-            major
-        } else {
-            minor
-        };
-        line(Vec3::new(x, -hy, 0.0), Vec3::new(x, hy, 0.0), s);
-        x += 10.0;
-    }
-    let mut y = -(hy / 10.0).floor() * 10.0;
-    while y <= hy {
-        let s = if (y.round() as i32) % 50 == 0 {
-            major
-        } else {
-            minor
-        };
-        line(Vec3::new(-hx, y, 0.0), Vec3::new(hx, y, 0.0), s);
-        y += 10.0;
+    let stroke = |strong| if strong { major } else { minor };
+    if let Some(grid) = grid {
+        for (x, strong) in grid.lines(hx) {
+            line(
+                Vec3::new(x, -hy, 0.0),
+                Vec3::new(x, hy, 0.0),
+                stroke(strong),
+            );
+        }
+        for (y, strong) in grid.lines(hy) {
+            line(
+                Vec3::new(-hx, y, 0.0),
+                Vec3::new(hx, y, 0.0),
+                stroke(strong),
+            );
+        }
     }
     let edge = Stroke::new(1.5, theme::PLATE_EDGE);
     let volume = Stroke::new(1.0, theme::VOLUME_EDGE);

@@ -192,7 +192,7 @@ pub fn ring_radius(b: &Frame, px: f32) -> f32 {
 }
 
 fn arrow_tip(b: &Frame, h: Handle, px: f32) -> Vec3 {
-    b.center + h.direction() * arrow_length(b, px)
+    b.center + h.direction().turned(b.rotation) * arrow_length(b, px)
 }
 
 /// Points around a rotation ring, in plate coordinates.
@@ -203,11 +203,12 @@ pub fn ring_points(b: &Frame, h: Handle, px: f32) -> Vec<Vec3> {
         .map(|i| {
             let a = i as f32 / RING_SAMPLES as f32 * std::f32::consts::TAU;
             let (s, co) = a.sin_cos();
-            c + match h {
+            let around = match h {
                 Handle::RotateX => Vec3::new(0.0, co * r, s * r),
                 Handle::RotateY => Vec3::new(co * r, 0.0, s * r),
                 _ => Vec3::new(co * r, s * r, 0.0),
-            }
+            };
+            c + around.turned(b.rotation)
         })
         .collect()
 }
@@ -428,9 +429,9 @@ pub fn screen_angle(center: Pos2, at: Pos2) -> f32 {
     (-(at.y - center.y)).atan2(at.x - center.x)
 }
 
-/// How much (degrees) a ring drag turns the object about its axis. A turn about an axis
+/// How much (degrees) a ring drag turns the object about `axis`, which the ring goes round. A turn about an axis
 /// looks counter-clockwise when the axis points towards the camera.
-pub fn ring_turn(cam: &Camera, h: Handle, start_angle: f32, now_angle: f32) -> f32 {
+pub fn ring_turn(cam: &Camera, axis: Vec3, start_angle: f32, now_angle: f32) -> f32 {
     let mut d = now_angle - start_angle;
     while d > std::f32::consts::PI {
         d -= std::f32::consts::TAU;
@@ -438,7 +439,7 @@ pub fn ring_turn(cam: &Camera, h: Handle, start_angle: f32, now_angle: f32) -> f
     while d < -std::f32::consts::PI {
         d += std::f32::consts::TAU;
     }
-    let sign = if h.direction().dot(cam.toward_eye()) >= 0.0 {
+    let sign = if axis.dot(cam.toward_eye()) >= 0.0 {
         1.0
     } else {
         -1.0
@@ -596,9 +597,9 @@ mod tests {
         let (cam, _) = view();
         // The camera looks down from above, so +Z points towards it: a
         // counter-clockwise drag on screen is a positive turn about Z.
-        assert!(ring_turn(&cam, Handle::RotateZ, 0.0, 0.5) > 0.0);
+        assert!(ring_turn(&cam, Handle::RotateZ.direction(), 0.0, 0.5) > 0.0);
         assert!(
-            (ring_turn(&cam, Handle::RotateZ, 3.0, -3.0)
+            (ring_turn(&cam, Handle::RotateZ.direction(), 3.0, -3.0)
                 - (-6.0 + std::f32::consts::TAU).to_degrees())
             .abs()
                 < 1e-3,

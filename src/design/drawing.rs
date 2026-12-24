@@ -2,12 +2,11 @@
 //! means, and trimming.
 
 use super::sketch::{Form, Rule, Sketch, Vec2, FLATTEN_MM, SAME_MM};
+use super::units::Units;
 use std::f64::consts::TAU;
 
 /// The most corners a polygon is drawn with.
 pub const MAX_SIDES: u32 = 100;
-/// Places snap to this many mm.
-const GRID_MM: f64 = 1.0;
 
 /// What the mouse does in a sketch.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -162,19 +161,20 @@ impl Stroke {
     }
 
     /// How large it is with the next place at `at`, in words.
-    pub fn size(&self, at: Vec2) -> Option<String> {
+    pub fn size(&self, at: Vec2, units: Units) -> Option<String> {
+        let written = |length: f64| units.text(length as f32, 2);
         let last = *self.places.last()?;
         let by = at - last;
         Some(match (self.pen, self.places.as_slice()) {
-            (Pen::Rectangle, _) => format!("{:.2} x {:.2} mm", by.x.abs(), by.y.abs()),
-            (Pen::Circle | Pen::Polygon, _) => format!("Radius {:.2} mm", by.length()),
+            (Pen::Rectangle, _) => format!("{} x {}", written(by.x.abs()), written(by.y.abs())),
+            (Pen::Circle | Pen::Polygon, _) => format!("Radius {}", written(by.length())),
             (Pen::Arc, [a, b]) => {
                 let radius = (middle_of(*a, *b, at)? - *a).length();
-                format!("Radius {radius:.2} mm")
+                format!("Radius {}", written(radius))
             }
             _ => {
                 let degrees = by.angle().to_degrees();
-                format!("{:.2} mm, {degrees:.1} degrees", by.length())
+                format!("{}, {degrees:.1} degrees", written(by.length()))
             }
         })
     }
@@ -193,13 +193,17 @@ impl Stroke {
     /// The next place for typed numbers: where the first one is, how long and at which
     /// angle a line is, how wide and high a rectangle, or how large the radius. What is left
     /// out follows the mouse, at `at`.
-    pub fn typed(&self, text: &str, at: Vec2) -> Option<Vec2> {
-        let numbers: Vec<f64> = text
-            .split([',', ' ', 'x', '<'])
-            .filter(|part| !part.is_empty())
-            .map(|part| part.parse().ok().filter(|v: &f64| v.is_finite()))
-            .collect::<Option<_>>()?;
-        let (&first, second) = (numbers.first()?, numbers.get(1).copied());
+    pub fn typed(&self, text: &str, at: Vec2, units: Units) -> Option<Vec2> {
+        // The space in "1 3/8" does not stand between two numbers.
+        let apart = |c: char| ",x<".contains(c) || (c == ' ' && !text.contains('/'));
+        let mut parts = text.split(apart).map(str::trim).filter(|p| !p.is_empty());
+        let first = units.read(parts.next()?)?;
+        let two_lengths = self.places.is_empty() || self.pen == Pen::Rectangle;
+        let second = match parts.next() {
+            Some(part) if two_lengths => Some(units.read(part)?),
+            Some(part) => Some(part.parse().ok().filter(|v: &f64| v.is_finite())?),
+            None => None,
+        };
         let Some(last) = self.places.last().copied() else {
             return Some(Vec2::new(first, second?));
         };
@@ -242,7 +246,8 @@ fn middle_of(a: Vec2, b: Vec2, c: Vec2) -> Option<Vec2> {
 
 /// Where the mouse means, when it is at `at`: a point there is within `reach`, in line with
 /// where the last one was put, on a line, or else on the grid.
-pub fn snapped(sketch: &Sketch, places: &[Vec2], at: Vec2, reach: f64) -> Vec2 {
+pub fn snapped(sketch: &Sketch, places: &[Vec2], at: Vec2, reach: f64, units: Units) -> Vec2 {
+    let step = f64::from(units.snap_step(1.0));
     let off = |p: &Vec2| (*p - at).length();
     let points = sketch.points.iter().chain(places).copied();
     let nearest = points.min_by(|a, b| off(a).total_cmp(&off(b)));
@@ -252,7 +257,7 @@ pub fn snapped(sketch: &Sketch, places: &[Vec2], at: Vec2, reach: f64) -> Vec2 {
     let last = places.last().copied();
     let whole = |v: f64, last: Option<f64>| match last {
         Some(last) if (last - v).abs() <= reach * 0.5 => last,
-        _ => (v / GRID_MM).round() * GRID_MM,
+        _ => (v / step).round() * step,
     };
     let grid = Vec2::new(
         whole(at.x, last.map(|p| p.x)),
@@ -511,6 +516,8 @@ mod tests {
         Vec2::new(x, y)
     }
 
+    const MM: Units = Units::Millimetres;
+
     fn blank() -> Sketch {
         let (id, plate) = ("s1".parse().expect("an id"), "p1".parse().expect("an id"));
         Sketch::new(id, plate, BasePlane::Plate.into())
@@ -574,23 +581,28 @@ mod tests {
         let start = at(2.0, 3.0);
         let mouse = at(-6.0, 9.0);
         let line = stroke(Pen::Line, &[start]);
-        let p = line.typed("25, 90", mouse).expect("a place");
+        let p = line.typed("25, 90", mouse, MM).expect("a place");
         assert!(near(p, at(2.0, 28.0)));
-        let p = line.typed("25<-90", mouse).expect("a place");
+        let p = line.typed("25<-90", mouse, MM).expect("a place");
         assert!(near(p, at(2.0, -22.0)));
-        let p = line.typed("5", mouse).expect("a place");
+        let p = line.typed("5", mouse, MM).expect("a place");
         assert!(near(p, at(-2.0, 6.0)), "along the mouse");
-        assert_eq!(line.typed("0", mouse), None);
-        assert_eq!(line.typed("abc", mouse), None);
+        assert_eq!(line.typed("0", mouse, MM), None);
+        assert_eq!(line.typed("abc", mouse, MM), None);
         let rectangle = stroke(Pen::Rectangle, &[start]);
-        let p = rectangle.typed("40x30", mouse).expect("a place");
+        let p = rectangle.typed("40x30", mouse, MM).expect("a place");
         assert!(near(p, at(-38.0, 33.0)), "towards the mouse");
         let first = stroke(Pen::Circle, &[]);
-        assert_eq!(first.typed("10 -5", mouse), Some(at(10.0, -5.0)));
+        assert_eq!(first.typed("10 -5", mouse, MM), Some(at(10.0, -5.0)));
+        let inches = Units::Fractions;
+        let p = line.typed("1 1/2, 90", mouse, inches).expect("a place");
+        assert!(near(p, at(2.0, 41.1)), "{p:?}");
+        let p = rectangle.typed("1/2x1", mouse, inches).expect("a place");
+        assert!(near(p, at(-10.7, 28.4)), "{p:?}");
         let ends = [at(-3.0, 0.0), at(3.0, 0.0)];
         let mut arc = stroke(Pen::Arc, &ends);
-        assert_eq!(arc.typed("2", mouse), None, "too small to reach");
-        let p = arc.typed("5", at(0.0, -9.0)).expect("a place");
+        assert_eq!(arc.typed("2", mouse, MM), None, "too small to reach");
+        let p = arc.typed("5", at(0.0, -9.0), MM).expect("a place");
         assert!(near(p, at(0.0, -1.0)), "{p:?}");
         let mut s = blank();
         assert!(arc.place(&mut s, p));
@@ -604,7 +616,7 @@ mod tests {
     fn test_the_mouse_snaps_to_points_lines_and_the_grid() {
         let mut s = blank();
         s.add_path(&[at(0.5, 0.5), at(10.5, 20.5)], false);
-        let snap = |p, places: &[Vec2]| snapped(&s, places, p, 0.8);
+        let snap = |p, places: &[Vec2]| snapped(&s, places, p, 0.8, MM);
         assert_eq!(snap(at(1.0, 0.2), &[]), at(0.5, 0.5));
         assert_eq!(snap(at(30.3, 7.8), &[]), at(30.0, 8.0));
         assert_eq!(snap(at(30.3, 7.6), &[at(12.0, 7.25)]), at(30.0, 7.25));

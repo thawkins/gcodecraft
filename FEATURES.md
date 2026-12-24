@@ -20,7 +20,9 @@ The Design tab is GcodeCraft's own. It is being built in steps, listed in
 |---|---|
 | Basic shapes | **Yes (new)**: box, cylinder, cone, sphere, tube, torus, wedge, prism and pyramid, added with one click |
 | Move, size and turn | **Yes (new)**: handles in the view (M, S, R), or exact numbers on the Properties card; also name, colour, hide, lock, duplicate and mirror |
-| Holes and groups | **Yes (new)**: a shape marked as a hole (H) is cut out of the solids it is grouped with (Ctrl+G). Intersect keeps only what the shapes share; Merge makes one fixed shape; Ungroup (Ctrl+Shift+G) gives the parts back |
+| Holes and groups | **Yes (new)**: a shape marked as a hole (H) is cut out of the solids it is grouped with (G). Intersect keeps only what the shapes share; Merge makes one fixed shape; Ungroup (Ctrl+Shift+G) gives the parts back |
+| Inches | **Yes (new)**: the Design tab's sizes, places, grid and typed numbers in mm, decimal inches or fractions such as 1 3/8; "20 mm" or "1/2 in" can be typed at any time |
+| A shape's own axes | **Yes (new)**: hold J while dragging, or switch it on in the View card, to move and turn a turned shape along its own directions |
 | Undo / redo | **Yes (new)**: the Design tab has its own steps, and the Edit menu names each one |
 | Import and export | **Yes (new)**: STL, OBJ, 3MF and STEP, the whole design or the selection. The outline from above can be saved as SVG or DXF with true arcs, and the view as SVG lines or a PNG picture. A 1:1 drawing (PDF or SVG on A4, A3, Letter or Tabloid) has front, top and right views, hidden edges, sizes and a hole table. Exported 3MF files carry names and colours; colours are not read back in |
 | Send to Prepare, Slice plate | **Yes (new)**: puts each solid on the plate as an object. Sending again replaces it and keeps its own print settings |

@@ -26,8 +26,6 @@ pub const TOOLS: [Tool; 10] = [
 ];
 /// A ring turns a body in steps of this many degrees.
 const TURN_STEP: f32 = 15.0;
-/// Sizes that do not snap change in steps of this many mm.
-const LENGTH_STEP: f32 = 0.1;
 
 /// The handles a tool offers for one body or for several together: Prepare's, with an
 /// upright arrow added and, for one body, a handle on each side.
@@ -50,9 +48,11 @@ pub fn handles(tool: Tool, several: bool) -> Vec<Handle> {
 }
 
 /// Where a tool's handles sit: around the finished shape, or, for sizes, turned with the
-/// body so that they line up with its own measurements.
-pub fn frame(tool: Tool, body: &Body, bounds: &Bounds) -> Frame {
+/// body so that they line up with its own measurements. With `own_axes`, the handles that
+/// move and turn it are along the body's own directions too.
+pub fn frame(tool: Tool, body: &Body, bounds: &Bounds, own_axes: bool) -> Frame {
     match tool {
+        Tool::Move | Tool::Rotate if own_axes => own_frame(body),
         Tool::Scale => own_frame(body),
         Tool::Rotate => Frame {
             pivot: body.pivot_point(),
@@ -115,14 +115,33 @@ fn carried(body: &Body, from: &Body, to: &Body) -> Body {
 /// What the mouse took hold of.
 #[derive(Clone, Copy, Debug)]
 pub enum Grip {
-    /// The body itself, at this point of it. It slides along the workplane or the plate,
-    /// whose upper side faces `up`.
-    Body { at: Vec3, up: Vec3 },
+    /// The body itself, at this point of it. It slides in these two directions, which are
+    /// square to each other.
+    Body { at: Vec3, along: [Vec3; 2] },
     /// A handle of the box shown around the body.
     Handle(Handle, Frame),
 }
 
 impl Grip {
+    /// The body itself, sliding along the workplane or the plate, whose upper side faces
+    /// `up`.
+    pub fn on_plane(at: Vec3, up: Vec3) -> Self {
+        let plane = Workplane::facing(at, up);
+        Self::Body {
+            at,
+            along: [plane.axis(0), plane.axis(1)],
+        }
+    }
+
+    /// The body itself, sliding along its own X and Y.
+    pub fn on_own_axes(at: Vec3, body: &Body) -> Self {
+        let frame = own_frame(body);
+        Self::Body {
+            at,
+            along: [frame.axis(0), frame.axis(1)],
+        }
+    }
+
     /// Whether dragging it moves the body without changing its size or turn.
     pub fn moves(&self) -> bool {
         matches!(
@@ -181,9 +200,10 @@ impl Drag {
         at: Pos2,
         keys: Modifiers,
     ) -> Option<(Body, Vec<Guide>)> {
+        let fine = self.targets.fine_step();
         let step = |v: f32| match keys.alt {
             true => v,
-            false => (v / LENGTH_STEP).round() * LENGTH_STEP,
+            false => (v / fine).round() * fine,
         };
         // How far the mouse went along a line through `origin`.
         let along = |origin: Vec3, dir: Vec3| {
@@ -210,17 +230,20 @@ impl Drag {
         };
         let mut body = self.body.clone();
         let (handle, frame) = match self.grip {
-            Grip::Body { at: held, up } => {
+            Grip::Body {
+                at: held,
+                along: [x, y],
+            } => {
+                let up = x.cross(y);
                 let on_plane = |p: Pos2| gizmo::plane_point(cam, rect, held, up, p);
                 let by = on_plane(at)? - on_plane(self.from)?;
-                let plane = Workplane::facing(held, up);
-                let (x, y) = (plane.axis(0), plane.axis(1));
                 let (mut across, mut along) = (by.dot(x), by.dot(y));
                 if keys.shift {
                     keep_larger(&mut across, &mut along);
                 }
                 // On a slope, lining up with something level would leave the slope.
-                let (by, guides) = match Axis::along(up) {
+                let level = Axis::along(up).filter(|_| !keys.shift || Axis::along(x).is_some());
+                let (by, guides) = match level {
                     Some(_) => snapped(x * across + y * along),
                     None => (x * step(across) + y * step(along), Vec::new()),
                 };
@@ -231,19 +254,30 @@ impl Drag {
         };
         match handle {
             Handle::MoveX | Handle::MoveY | Handle::MoveZ => {
-                let dir = handle.direction();
-                let (by, hits) = snapped(dir * along(frame.center, dir)?);
+                let dir = handle.direction().turned(frame.rotation);
+                let far = along(frame.center, dir)?;
+                // Lining up with something would leave a slanted direction.
+                let (by, hits) = match Axis::along(dir) {
+                    Some(_) => snapped(dir * far),
+                    None => (dir * step(far), Vec::new()),
+                };
                 body.position = body.position + by;
                 guides = hits;
             }
             Handle::RotateX | Handle::RotateY | Handle::RotateZ => {
                 let (center, _) = cam.project(frame.pivot, rect)?;
                 let angle = |p: Pos2| gizmo::screen_angle(center, p);
-                let mut turn = gizmo::ring_turn(cam, handle, angle(self.from), angle(at));
+                let axis = handle.direction().turned(frame.rotation);
+                let mut turn = gizmo::ring_turn(cam, axis, angle(self.from), angle(at));
                 if !keys.command && !keys.alt {
                     turn = (turn / TURN_STEP).round() * TURN_STEP;
                 }
-                body.turn_to(gizmo::turned_by(body.rotation, handle, turn));
+                let turned = if frame.rotation == Vec3::default() {
+                    gizmo::turned_by(body.rotation, handle, turn)
+                } else {
+                    model::rotation_inside(body.rotation, handle.direction() * turn)
+                };
+                body.turn_to(turned);
             }
             Handle::ScaleCorner(_)
                 if !self.several.is_empty() || (!keys.command && !keys.shift) =>
@@ -376,7 +410,7 @@ mod tests {
         let drag = Drag {
             body: block(),
             several: Vec::new(),
-            grip: Grip::Body { at: start, up: UP },
+            grip: Grip::on_plane(start, UP),
             from: at(start),
             bounds: block().bounds(),
             targets: Targets::default(),
@@ -489,7 +523,7 @@ mod tests {
             Some(handle) => (Grip::Handle(handle, frame), frame.point(handle.direction())),
             None => {
                 let top = Vec3::new(0.0, 0.0, 20.0);
-                (Grip::Body { at: top, up: UP }, top)
+                (Grip::on_plane(top, UP), top)
             }
         };
         let drag = Drag {
@@ -529,7 +563,7 @@ mod tests {
             let drag = Drag {
                 body: block(),
                 several: Vec::new(),
-                grip: Grip::Body { at: start, up },
+                grip: Grip::on_plane(start, up),
                 from: at(start),
                 bounds: block().bounds(),
                 targets: Targets::default(),
@@ -538,6 +572,55 @@ mod tests {
             let moved = moved.expect("a result").bodies[0].position - block().position;
             assert!(near(moved, by), "{moved:?}");
         }
+    }
+
+    #[test]
+    fn test_a_turned_body_moves_and_turns_along_its_own_axes() {
+        let (cam, rect) = view();
+        let at = |p: Vec3| cam.project(p, rect).expect("in view").0;
+        let mut body = block();
+        body.rotation = Vec3::new(0.0, 0.0, 90.0);
+        let bounds = body.bounds();
+        let middle = body.position;
+        let by_arrow = |own, by: Vec3| {
+            let frame = frame(Tool::Move, &body, &bounds, own);
+            let grip = Grip::Handle(Handle::MoveX, frame);
+            drag_of(&body, grip, at(middle), at(middle + by)).position - middle
+        };
+        // Its own X is the plate's Y.
+        let along_y = Vec3::new(0.0, 15.0, 0.0);
+        assert!(near(by_arrow(true, along_y), along_y));
+        let along_x = Vec3::new(15.0, 0.0, 0.0);
+        assert!(near(by_arrow(false, along_x), along_x));
+        // Tilted by 30 degrees, it slides up its own X when it is taken hold of itself.
+        body.rotation = Vec3::new(0.0, -30.0, 0.0);
+        let by = Vec3::new(1.0, 0.0, 0.0).turned(body.rotation) * 20.0;
+        assert!(by.z > 9.9);
+        let grip = Grip::on_own_axes(middle, &body);
+        let moved = drag_of(&body, grip, at(middle), at(middle + by)).position - middle;
+        assert!(near(moved, by), "{moved:?}");
+        // Its Z ring turns it about its own upright.
+        let grip = Grip::Handle(Handle::RotateZ, frame(Tool::Rotate, &body, &bounds, true));
+        let (x, y) = (own_frame(&body).axis(0), own_frame(&body).axis(1));
+        let turned = drag_of(&body, grip, at(middle + x * 30.0), at(middle + y * 30.0));
+        let (now, before) = (own_frame(&turned), own_frame(&body));
+        assert!((now.axis(2) - before.axis(2)).length() < 1e-2, "{turned:?}");
+        assert!(now.axis(0).dot(before.axis(0)) < 0.9, "it did turn");
+    }
+
+    /// The body after a drag between these places on the screen.
+    fn drag_of(body: &Body, grip: Grip, from: Pos2, to: Pos2) -> Body {
+        let (cam, rect) = view();
+        let drag = Drag {
+            body: body.clone(),
+            several: Vec::new(),
+            grip,
+            from,
+            bounds: body.bounds(),
+            targets: Targets::default(),
+        };
+        let dragged = drag.to(&cam, rect, to, Modifiers::NONE);
+        dragged.expect("a result").bodies[0].clone()
     }
 
     #[test]
@@ -580,7 +663,7 @@ mod tests {
         let c = bounds.center();
         let drag = |tool, handle, from: Vec3, to: Vec3| {
             let drag = Drag {
-                grip: Grip::Handle(handle, frame(tool, &lead, &bounds)),
+                grip: Grip::Handle(handle, frame(tool, &lead, &bounds, false)),
                 body: lead.clone(),
                 several: bodies.clone(),
                 from: at(from),
@@ -606,7 +689,10 @@ mod tests {
         let centre = at(c);
         let from = lead.position + Vec3::new(40.0 * corner.x, 10.0 * corner.y, 15.0);
         let twice = Drag {
-            grip: Grip::Handle(Handle::ScaleCorner(5), frame(Tool::Scale, &lead, &bounds)),
+            grip: Grip::Handle(
+                Handle::ScaleCorner(5),
+                frame(Tool::Scale, &lead, &bounds, false),
+            ),
             body: lead.clone(),
             several: bodies.clone(),
             from: at(from),

@@ -17,6 +17,7 @@ mod properties;
 mod sketching;
 mod solids;
 mod tree;
+mod viewing;
 
 use super::*;
 use crate::design::body::{Body, BodyKind};
@@ -29,7 +30,7 @@ use crate::design::primitive::Primitive;
 use crate::design::scene::Scene;
 use crate::design::shape_icon::ShapeIcon;
 use crate::design::sheet::{self, Paper};
-use crate::design::snap::{Guide, Targets};
+use crate::design::snap::{self, Guide, Targets};
 use crate::design::tools::{self, Grip};
 use crate::design::view::{self, DesignView, Hit, ViewCache};
 use crate::design::workplane::{BasePlane, Face, Workplane};
@@ -40,6 +41,7 @@ use crate::geometry::Bounds;
 use crate::gizmo::{Frame, Handle, Tool};
 use crate::history::History;
 use properties::{Grouping, MeasuredFrom};
+use viewing::length_value;
 
 const HINT: &str = "Click a shape to select it · drag it or its handles to move (M), scale (S) or rotate (R) · Alt-drag to copy · drag empty space to turn the view · right-drag to pan · scroll to zoom";
 
@@ -86,6 +88,10 @@ pub(super) struct DesignTab {
     export_selected: bool,
     /// Whether to join shapes that overlap when exporting.
     export_joined: bool,
+    /// What shapes snap to, with the units of lengths.
+    grid: snap::Grid,
+    /// Whether shapes move and turn along their own axes.
+    own_axes: bool,
     /// Where the 3D view was last drawn.
     view_rect: egui::Rect,
     /// Whether notes are drawn in the view.
@@ -135,6 +141,8 @@ impl Default for DesignTab {
             grouping: None,
             export_selected: false,
             export_joined: true,
+            grid: Default::default(),
+            own_axes: false,
             view_rect: egui::Rect::ZERO,
             show_notes: true,
             paper: Paper::default(),
@@ -326,7 +334,7 @@ impl DesignTab {
     /// The handle under the mouse, and the box it is on.
     fn handle_at(&self, cam: &Camera, rect: egui::Rect, at: egui::Pos2) -> Option<(Handle, Frame)> {
         let held = self.handled()?;
-        let frame = tools::frame(self.tool, &held.body, &held.bounds);
+        let frame = tools::frame(self.tool, &held.body, &held.bounds, self.own_axes);
         let handles = tools::handles(self.tool, !held.several.is_empty());
         Some((gizmo::pick(cam, rect, &frame, &handles, at)?, frame))
     }
@@ -343,7 +351,10 @@ impl DesignTab {
             }
             let plane = self.doc.design().workplane;
             let up = plane.map_or(Vec3::new(0.0, 0.0, 1.0), |p| p.normal());
-            Grip::Body { at: hit.point, up }
+            match (self.doc.design().body(hit.body), &ids[..]) {
+                (Some(body), [_]) if self.own_axes => Grip::on_own_axes(hit.point, body),
+                _ => Grip::on_plane(hit.point, up),
+            }
         } else {
             return;
         };
@@ -376,7 +387,7 @@ impl DesignTab {
             grip,
             from: at,
             bounds: held.bounds,
-            targets: Targets::around(self.doc.design(), &self.scene, &ids, None),
+            targets: Targets::around(self.doc.design(), &self.scene, &ids, None).on_grid(self.grid),
         };
         self.drag = Some(BodyDrag {
             drag,
@@ -676,6 +687,7 @@ impl GcodeCraftApp {
             card(ui, "Workplane", |ui| self.design.workplane_fields(ui));
             card(ui, "Guides", |ui| self.design.mark_list(ui, bed));
             card(ui, "Notes", |ui| self.design.note_list(ui));
+            card(ui, "View", |ui| self.view_settings(ui));
             card(ui, "Export", |ui| self.export_buttons(ui));
         });
     }
@@ -1063,6 +1075,13 @@ impl GcodeCraftApp {
     pub(super) fn design_viewport(&mut self, ui: &mut Ui) {
         let (rect, response) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
         self.design.view_rect = rect;
+        let units = self.design.grid.units;
+        let (step, strong) = units.plate_lines();
+        let grid = view3d::PlateGrid {
+            step,
+            strong,
+            from_corner: true,
+        };
         let painter = ui.painter_at(rect);
         paint_background(&painter, rect);
         view3d::draw_plate(
@@ -1072,6 +1091,15 @@ impl GcodeCraftApp {
             self.printer.bed_x,
             self.printer.bed_y,
             self.printer.max_z,
+            Some(grid),
+        );
+        view::draw_plate_numbers(
+            &painter,
+            &self.camera,
+            rect,
+            (self.printer.bed_x, self.printer.bed_y),
+            &grid,
+            units,
         );
         view::draw_axes(
             &painter,
@@ -1219,10 +1247,10 @@ impl GcodeCraftApp {
                 Grip::Handle(handle, _) => Some(handle),
                 Grip::Body { .. } => None,
             });
-            let frame = tools::frame(tab.tool, &held.body, &held.bounds);
+            let frame = tools::frame(tab.tool, &held.body, &held.bounds, tab.own_axes);
             let handles = tools::handles(tab.tool, !held.several.is_empty());
             gizmo::draw(&painter, cam, rect, &frame, &handles, handle, active);
-            size_label(&painter, cam, rect, &held.bounds);
+            size_label(&painter, cam, rect, &held.bounds, tab.grid.units);
             if let Some(pivot) = tab.pivot() {
                 view::draw_pivot(&painter, cam, rect, pivot.pivot_point());
             }

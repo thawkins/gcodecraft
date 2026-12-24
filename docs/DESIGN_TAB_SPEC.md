@@ -617,6 +617,8 @@ Written inside the existing `.gcodecraft` JSON object (see `src/project.rs`):
 | `src/design/flat.rs` | The outline of solids from above, with true arcs and circles |
 | `src/design/sheet.rs` | 1:1 drawings with three views, sizes and a hole table, as PDF or SVG |
 | `src/design/notes.rs` | Notes pinned to a place or a body |
+| `src/design/units.rs` | Showing and reading lengths in mm, inches or fractions |
+| `src/design/settings.rs` | How a person likes the Design page, in `design.json` |
 | `src/design/lineart.rs` | Which parts of a drawing's lines can be seen |
 | `src/raster.rs` | Paints solids into a picture with a depth per pixel, so overlapping bodies hide each other correctly |
 | `src/design/outline.rs` | A body's outline as seen from the eye |
@@ -624,6 +626,7 @@ Written inside the existing `.gcodecraft` JSON object (see `src/project.rs`):
 | `src/design/view.rs` | Design-specific drawing on top of `view3d` (holes, guides, workplane) |
 | `src/app/design_ui.rs` | Design tab UI: top-bar additions, right panel, tool strip, overlays |
 | `src/app/design_ui/properties.rs` | Properties card and the actions on the selected shapes |
+| `src/app/design_ui/viewing.rs` | The View card and the length fields |
 | `src/theme.rs` | New design colours added as constants |
 | `src/app.rs` | `Mode::Design`, design state, routing in `App::ui` |
 | `src/app/prepare_ui.rs` | Tab label array gets the Design entry |

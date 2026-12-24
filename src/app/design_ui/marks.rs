@@ -154,6 +154,7 @@ impl DesignTab {
         };
         self.settle();
         let targets = Targets::around(self.doc.design(), &self.scene, &[], Some(mark.id));
+        let targets = targets.on_grid(self.grid);
         self.mark_drag = Some(MarkDrag {
             mark,
             from: at,
