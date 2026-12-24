@@ -1,0 +1,336 @@
+//! The basic shapes a body can be: their measurements, and the ranges those are kept in.
+
+use crate::geometry::Vec3;
+
+/// The smallest size of a shape, in mm.
+pub const MIN_SIZE_MM: f32 = 0.01;
+/// The largest size of a shape, and the farthest it can be placed, in mm.
+pub const MAX_SIZE_MM: f32 = 100_000.0;
+/// The fewest and most flat sides a round or many-sided shape can have.
+const SIDES: (u32, u32) = (3, 256);
+
+/// A basic shape with its measurements in mm.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Primitive {
+    Box {
+        x: f32,
+        y: f32,
+        z: f32,
+    },
+    Cylinder {
+        radius: f32,
+        height: f32,
+        sides: u32,
+    },
+    /// Either radius can be 0 for a point, but not both.
+    Cone {
+        bottom: f32,
+        top: f32,
+        height: f32,
+    },
+    Sphere {
+        radius: f32,
+    },
+    Tube {
+        outer: f32,
+        inner: f32,
+        height: f32,
+    },
+    /// A ring: `outer` is its whole radius, `tube` the radius of the ring's thickness.
+    Torus {
+        outer: f32,
+        tube: f32,
+    },
+    /// A ramp: full height along the back, none along the front.
+    Wedge {
+        x: f32,
+        y: f32,
+        z: f32,
+    },
+    /// `radius` runs from the middle to a corner.
+    Prism {
+        radius: f32,
+        sides: u32,
+        height: f32,
+    },
+    /// Like a prism, but coming to a point.
+    Pyramid {
+        radius: f32,
+        sides: u32,
+        height: f32,
+    },
+}
+
+/// `v` kept between `min` and `max`, or `fallback` when it is not a finite number.
+pub(super) fn within(v: f32, min: f32, max: f32, fallback: f32) -> f32 {
+    if v.is_finite() {
+        v.clamp(min, max)
+    } else {
+        fallback
+    }
+}
+
+/// A length, at least `min` and at most the largest size.
+fn length(v: f32, min: f32) -> f32 {
+    within(v, min, MAX_SIZE_MM, min)
+}
+
+/// A radius: at least `min`, at most half the largest size.
+fn radius(v: f32, min: f32) -> f32 {
+    within(v, min, MAX_SIZE_MM / 2.0, min)
+}
+
+impl Primitive {
+    /// The shape's name, as shown in lists.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Box { .. } => "Box",
+            Self::Cylinder { .. } => "Cylinder",
+            Self::Cone { .. } => "Cone",
+            Self::Sphere { .. } => "Sphere",
+            Self::Tube { .. } => "Tube",
+            Self::Torus { .. } => "Torus",
+            Self::Wedge { .. } => "Wedge",
+            Self::Prism { .. } => "Prism",
+            Self::Pyramid { .. } => "Pyramid",
+        }
+    }
+
+    /// The same shape with every measurement in its allowed range, and with a tube's hole
+    /// and a ring's thickness smaller than the shape around them.
+    pub fn clamped(self) -> Self {
+        let len = |v| length(v, MIN_SIZE_MM);
+        let rad = |v| radius(v, MIN_SIZE_MM);
+        let count = |n: u32| n.clamp(SIDES.0, SIDES.1);
+        match self {
+            Self::Box { x, y, z } => Self::Box {
+                x: len(x),
+                y: len(y),
+                z: len(z),
+            },
+            Self::Cylinder {
+                radius,
+                height,
+                sides,
+            } => Self::Cylinder {
+                radius: rad(radius),
+                height: len(height),
+                sides: count(sides),
+            },
+            Self::Cone {
+                bottom,
+                top,
+                height,
+            } => {
+                let top = radius(top, 0.0);
+                // The bottom may only be a point when the top is not one.
+                let least = if top < MIN_SIZE_MM { MIN_SIZE_MM } else { 0.0 };
+                Self::Cone {
+                    bottom: radius(bottom, least),
+                    top,
+                    height: len(height),
+                }
+            }
+            Self::Sphere { radius } => Self::Sphere {
+                radius: rad(radius),
+            },
+            Self::Tube {
+                outer,
+                inner,
+                height,
+            } => {
+                let outer = radius(outer, 2.0 * MIN_SIZE_MM);
+                Self::Tube {
+                    outer,
+                    inner: rad(inner).min(outer - MIN_SIZE_MM),
+                    height: len(height),
+                }
+            }
+            Self::Torus { outer, tube } => {
+                let outer = radius(outer, 4.0 * MIN_SIZE_MM);
+                Self::Torus {
+                    outer,
+                    // Leaves a hole through the middle.
+                    tube: rad(tube).min((outer - MIN_SIZE_MM) / 2.0),
+                }
+            }
+            Self::Wedge { x, y, z } => Self::Wedge {
+                x: len(x),
+                y: len(y),
+                z: len(z),
+            },
+            Self::Prism {
+                radius,
+                sides,
+                height,
+            } => Self::Prism {
+                radius: rad(radius),
+                sides: count(sides),
+                height: len(height),
+            },
+            Self::Pyramid {
+                radius,
+                sides,
+                height,
+            } => Self::Pyramid {
+                radius: rad(radius),
+                sides: count(sides),
+                height: len(height),
+            },
+        }
+    }
+
+    /// Width, depth and height of the space the shape is measured in. Round and
+    /// many-sided shapes count as their full circle, so flat sides may stop just short.
+    pub fn size(self) -> Vec3 {
+        let round = |r: f32, height: f32| Vec3::new(2.0 * r, 2.0 * r, height);
+        match self {
+            Self::Box { x, y, z } | Self::Wedge { x, y, z } => Vec3::new(x, y, z),
+            Self::Cylinder { radius, height, .. }
+            | Self::Prism { radius, height, .. }
+            | Self::Pyramid { radius, height, .. } => round(radius, height),
+            Self::Cone {
+                bottom,
+                top,
+                height,
+            } => round(bottom.max(top), height),
+            Self::Sphere { radius } => round(radius, 2.0 * radius),
+            Self::Tube { outer, height, .. } => round(outer, height),
+            Self::Torus { outer, tube } => round(outer, 2.0 * tube),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// One of each shape with every length set to `v` and every side count to `n`.
+    fn all(v: f32, n: u32) -> [Primitive; 9] {
+        [
+            Primitive::Box { x: v, y: v, z: v },
+            Primitive::Cylinder {
+                radius: v,
+                height: v,
+                sides: n,
+            },
+            Primitive::Cone {
+                bottom: v,
+                top: v,
+                height: v,
+            },
+            Primitive::Sphere { radius: v },
+            Primitive::Tube {
+                outer: v,
+                inner: v,
+                height: v,
+            },
+            Primitive::Torus { outer: v, tube: v },
+            Primitive::Wedge { x: v, y: v, z: v },
+            Primitive::Prism {
+                radius: v,
+                sides: n,
+                height: v,
+            },
+            Primitive::Pyramid {
+                radius: v,
+                sides: n,
+                height: v,
+            },
+        ]
+    }
+
+    #[test]
+    fn test_every_shape_is_brought_into_range() {
+        for v in [
+            f32::NAN,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            -5.0,
+            0.0,
+            1e-9,
+            1e9,
+        ] {
+            for shape in all(v, 0).into_iter().chain(all(v, u32::MAX)) {
+                let fixed = shape.clamped();
+                let s = fixed.size();
+                for side in [s.x, s.y, s.z] {
+                    assert!(
+                        (MIN_SIZE_MM..=MAX_SIZE_MM).contains(&side),
+                        "{shape:?} became {fixed:?}"
+                    );
+                }
+                assert_eq!(fixed, fixed.clamped(), "clamping twice changes {shape:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn test_shapes_in_range_are_left_alone() {
+        let shapes = [
+            Primitive::Box {
+                x: 20.0,
+                y: 30.0,
+                z: 0.2,
+            },
+            Primitive::Cone {
+                bottom: 0.0,
+                top: 5.0,
+                height: 9.0,
+            },
+            Primitive::Tube {
+                outer: 10.0,
+                inner: 9.5,
+                height: 4.0,
+            },
+            Primitive::Torus {
+                outer: 20.0,
+                tube: 4.0,
+            },
+            Primitive::Prism {
+                radius: 7.0,
+                sides: 6,
+                height: 3.0,
+            },
+        ];
+        for shape in shapes {
+            assert_eq!(shape, shape.clamped());
+        }
+    }
+
+    #[test]
+    fn test_holes_stay_smaller_than_the_shape_and_cones_keep_a_base() {
+        let tube = Primitive::Tube {
+            outer: 10.0,
+            inner: 50.0,
+            height: 5.0,
+        };
+        assert!(matches!(tube.clamped(), Primitive::Tube { outer, inner, .. } if inner < outer));
+        let ring = Primitive::Torus {
+            outer: 10.0,
+            tube: 50.0,
+        };
+        assert!(matches!(ring.clamped(), Primitive::Torus { outer, tube } if 2.0 * tube < outer));
+        let point = Primitive::Cone {
+            bottom: 0.0,
+            top: 0.0,
+            height: 5.0,
+        };
+        assert!(matches!(point.clamped(), Primitive::Cone { bottom, .. } if bottom > 0.0));
+    }
+
+    #[test]
+    fn test_sides_are_limited() {
+        let sides = |n| match (Primitive::Prism {
+            radius: 5.0,
+            sides: n,
+            height: 5.0,
+        })
+        .clamped()
+        {
+            Primitive::Prism { sides, .. } => sides,
+            other => panic!("a prism became {other:?}"),
+        };
+        assert_eq!((sides(0), sides(6), sides(9999)), (3, 6, 256));
+    }
+}
