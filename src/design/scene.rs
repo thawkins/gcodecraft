@@ -9,6 +9,7 @@ use super::body::Body;
 use super::check::Subject;
 use super::kernel::{is_watertight, Kernel};
 use super::outline::Edges;
+use super::paint::Paint;
 use super::{check_triangles, BodyId, Design, DesignDoc};
 use crate::geometry::Bounds;
 use crate::model::Mesh;
@@ -230,6 +231,12 @@ impl Scene {
                 })
             })
             .collect()
+    }
+
+    /// The body's painted places, where they are on its last good shape.
+    pub fn paint(&self, body: &Body) -> Vec<Paint> {
+        let made_from = self.entries.get(&body.id).map_or(body, |e| &e.recipe.0);
+        made_from.place_paint(&body.paint)
     }
 
     /// Why the body's newest shape could not be worked out, if it could not.

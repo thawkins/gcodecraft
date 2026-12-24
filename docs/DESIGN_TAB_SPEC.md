@@ -479,6 +479,14 @@ DesignDoc {
 - Each plate has its own coordinates, and the view, the Objects card, the checks and the
   exports are about the active one. Showing another plate is neither an undo step nor a
   change to save. Bodies in a group are on their group's plate.
+- Paint on a face is kept as a point on it, the way it faces and a colour, so it is found
+  again when the shape has other measurements. It does not count as part of the shape:
+  painting needs no new geometry. The design keeps the filament numbers that were chosen;
+  other colours are numbered in the order they come up.
+- A 3MF file says which filament each object and painted triangle has in three ways: as
+  materials (the standard), as `paint_color` and `Metadata/model_settings.config` for Orca
+  Slicer and Bambu Studio, and as `slic3rpe:mmu_segmentation` and
+  `Metadata/Slic3r_PE_model.config` for PrusaSlicer.
 - A body's `pivot`, the point it turns about, is kept as a share of its size, so
   it stays at its corner or middle when the body is sized.
 - A bundle (non-boolean group) is only a name: its bodies stay in the document's
@@ -597,6 +605,7 @@ Written inside the existing `.gcodecraft` JSON object (see `src/project.rs`):
 | `src/design/snap.rs` | Grid, body-edge, centre, guide snapping and hit maths |
 | `src/design/tools.rs` | Design tools: handle sets, drag maths, edge/face picking |
 | `src/design/plates.rs` | Adding, removing and filling the design's plates |
+| `src/design/paint.rs` | Colours on faces, and the filament of each colour |
 | `src/design/parts.rs` | Parametric parts: their fields, bought sizes and values |
 | `src/design/mold.rs` | The two halves of a mold around a shape |
 | `src/design/parts/` | How each family is worked out (threads, fasteners, pockets, boxes, hinges, gears, pulleys) |

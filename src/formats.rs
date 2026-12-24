@@ -366,6 +366,8 @@ pub struct Part {
     pub name: String,
     /// Red, green and blue.
     pub colour: [u8; 3],
+    /// The colour of each triangle, or empty when they all have the part's.
+    pub faces: Vec<[u8; 3]>,
     pub mesh: Mesh,
 }
 
@@ -378,8 +380,9 @@ pub fn write_stl(parts: &[Part]) -> Vec<u8> {
     .to_binary_stl()
 }
 
-/// An OBJ file with an object for each part. Every point carries its part's colour, which
-/// most programs read, so no second file is needed.
+/// An OBJ file with an object for each part. Every point carries its colour, which most
+/// programs read, so no second file is needed. Where two colours meet, the points are there
+/// twice.
 pub fn write_obj(parts: &[Part]) -> Vec<u8> {
     let mut out = String::from("# GcodeCraft design, in millimetres\n");
     let mut before = 0;
@@ -390,50 +393,81 @@ pub fn write_obj(parts: &[Part]) -> Vec<u8> {
             .map(|c| if c.is_whitespace() { '_' } else { c })
             .collect();
         out += &format!("o {name}\n");
-        let [r, g, b] = part.colour.map(|c| f32::from(c) / 255.0);
-        let (points, corners) = indexed(&part.mesh);
-        for p in points.as_chunks::<3>().0 {
-            let [x, y, z] = p.map(|c| c as f32);
-            out += &format!("v {x} {y} {z} {r:.3} {g:.3} {b:.3}\n");
+        let mut pieces: Vec<([u8; 3], Mesh)> = Vec::new();
+        for (i, triangle) in part.mesh.triangles.iter().enumerate() {
+            let colour = part.faces.get(i).copied().unwrap_or(part.colour);
+            match pieces.iter_mut().find(|(c, _)| *c == colour) {
+                Some((_, piece)) => piece.triangles.push(*triangle),
+                None => pieces.push((
+                    colour,
+                    Mesh {
+                        triangles: vec![*triangle],
+                    },
+                )),
+            }
         }
-        for t in corners.as_chunks::<3>().0 {
-            let [a, b, c] = t.map(|i| before + i as usize + 1);
-            out += &format!("f {a} {b} {c}\n");
+        for (colour, piece) in pieces {
+            let [r, g, b] = colour.map(|c| f32::from(c) / 255.0);
+            let (points, corners) = indexed(&piece);
+            for p in points.as_chunks::<3>().0 {
+                let [x, y, z] = p.map(|c| c as f32);
+                out += &format!("v {x} {y} {z} {r:.3} {g:.3} {b:.3}\n");
+            }
+            for t in corners.as_chunks::<3>().0 {
+                let [a, b, c] = t.map(|i| before + i as usize + 1);
+                out += &format!("f {a} {b} {c}\n");
+            }
+            before += points.len() / 3;
         }
-        before += points.len() / 3;
     }
     out.into_bytes()
 }
 
+/// How slicers write that a whole triangle is painted with this filament (from 1 to 16):
+/// "4", "8", "0C", "1C" and so on.
+fn painted_with(filament: u8) -> String {
+    match filament {
+        0..=2 => format!("{}", 4 * filament),
+        n => format!("{:X}C", n - 3),
+    }
+}
+
 /// A 3MF file with an object for each part, with its name and colour. Each colour is one
-/// material, in the order they first come up.
-pub fn write_3mf(parts: &[Part]) -> Result<Vec<u8>, String> {
-    let mut colours: Vec<[u8; 3]> = Vec::new();
-    for part in parts {
-        if !colours.contains(&part.colour) {
-            colours.push(part.colour);
+/// material, in the order of `filaments`, which has the number of each colour's filament.
+/// Orca Slicer, Bambu Studio and PrusaSlicer read those numbers from files of their own
+/// inside it, and painted triangles from marks on them.
+pub fn write_3mf(parts: &[Part], filaments: &[([u8; 3], u8)]) -> Result<Vec<u8>, String> {
+    let mut colours = filaments.to_vec();
+    for colour in parts.iter().flat_map(|p| p.faces.iter().chain([&p.colour])) {
+        if colours.iter().all(|(c, _)| c != colour) {
+            let next = u8::try_from(colours.len() + 1).unwrap_or(16).min(16);
+            colours.push((*colour, next));
         }
     }
+    let material = |colour: &[u8; 3]| colours.iter().position(|(c, _)| c == colour).unwrap_or(0);
     let mut xml = String::from(concat!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n",
         "<model unit=\"millimeter\" xml:lang=\"en-US\" ",
-        "xmlns=\"http://schemas.microsoft.com/3dmanufacturing/core/2015/02\">\n",
+        "xmlns=\"http://schemas.microsoft.com/3dmanufacturing/core/2015/02\" ",
+        "xmlns:slic3rpe=\"http://schemas.slic3r.org/3mf/2017/06\">\n",
         "<metadata name=\"Application\">GcodeCraft</metadata>\n",
         "<resources>\n<basematerials id=\"1\">\n",
     ));
-    for [r, g, b] in &colours {
+    for ([r, g, b], _) in &colours {
         let hex = format!("#{r:02X}{g:02X}{b:02X}");
         xml += &format!("<base name=\"{hex}\" displaycolor=\"{hex}\"/>\n");
     }
     xml += "</basematerials>\n";
     let mut items = String::new();
+    let mut orca = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<config>\n");
+    let mut prusa = orca.clone();
     for (i, part) in parts.iter().enumerate() {
         let id = i + 2;
-        let material = colours.iter().position(|c| *c == part.colour).unwrap_or(0);
+        let own = material(&part.colour);
+        let name = escape(&part.name);
         xml += &format!(
-            "<object id=\"{id}\" type=\"model\" name=\"{}\" pid=\"1\" pindex=\"{material}\">\n\
+            "<object id=\"{id}\" type=\"model\" name=\"{name}\" pid=\"1\" pindex=\"{own}\">\n\
              <mesh>\n<vertices>\n",
-            escape(&part.name)
         );
         let (points, corners) = indexed(&part.mesh);
         for p in points.as_chunks::<3>().0 {
@@ -441,12 +475,43 @@ pub fn write_3mf(parts: &[Part]) -> Result<Vec<u8>, String> {
             xml += &format!("<vertex x=\"{x}\" y=\"{y}\" z=\"{z}\"/>\n");
         }
         xml += "</vertices>\n<triangles>\n";
-        for [a, b, c] in corners.as_chunks::<3>().0 {
-            xml += &format!("<triangle v1=\"{a}\" v2=\"{b}\" v3=\"{c}\"/>\n");
+        for (i, [a, b, c]) in corners.as_chunks::<3>().0.iter().enumerate() {
+            xml += &format!("<triangle v1=\"{a}\" v2=\"{b}\" v3=\"{c}\"");
+            let painted = part.faces.get(i).filter(|c| **c != part.colour);
+            if let Some(colour) = painted {
+                let at = material(colour);
+                let mark = painted_with(colours[at].1);
+                xml += &format!(
+                    " pid=\"1\" p1=\"{at}\" paint_color=\"{mark}\" \
+                     slic3rpe:mmu_segmentation=\"{mark}\""
+                );
+            }
+            xml += "/>\n";
         }
         xml += "</triangles>\n</mesh>\n</object>\n";
         items += &format!("<item objectid=\"{id}\"/>\n");
+        let filament = colours[own].1;
+        orca += &format!(
+            "<object id=\"{id}\">\n\
+             <metadata key=\"name\" value=\"{name}\"/>\n\
+             <metadata key=\"extruder\" value=\"{filament}\"/>\n\
+             <part id=\"{id}\" subtype=\"normal_part\">\n\
+             <metadata key=\"name\" value=\"{name}\"/>\n\
+             </part>\n</object>\n"
+        );
+        // Without its volume PrusaSlicer finds the object empty.
+        let last = part.mesh.triangles.len().saturating_sub(1);
+        prusa += &format!(
+            "<object id=\"{id}\">\n\
+             <metadata type=\"object\" key=\"name\" value=\"{name}\"/>\n\
+             <metadata type=\"object\" key=\"extruder\" value=\"{filament}\"/>\n\
+             <volume firstid=\"0\" lastid=\"{last}\">\n\
+             <metadata type=\"volume\" key=\"name\" value=\"{name}\"/>\n\
+             </volume>\n</object>\n"
+        );
     }
+    orca += "</config>\n";
+    prusa += "</config>\n";
     xml += &format!("</resources>\n<build>\n{items}</build>\n</model>\n");
     let types = concat!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n",
@@ -455,6 +520,7 @@ pub fn write_3mf(parts: &[Part]) -> Result<Vec<u8>, String> {
         "ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>",
         "<Default Extension=\"model\" ",
         "ContentType=\"application/vnd.ms-package.3dmanufacturing-3dmodel+xml\"/>",
+        "<Default Extension=\"config\" ContentType=\"text/xml\"/>",
         "</Types>\n",
     );
     let links = concat!(
@@ -470,6 +536,8 @@ pub fn write_3mf(parts: &[Part]) -> Result<Vec<u8>, String> {
         ("[Content_Types].xml", types),
         ("_rels/.rels", links),
         ("3D/3dmodel.model", xml.as_str()),
+        ("Metadata/model_settings.config", orca.as_str()),
+        ("Metadata/Slic3r_PE_model.config", prusa.as_str()),
     ] {
         zip.start_file(name, options).map_err(|e| e.to_string())?;
         zip.write_all(text.as_bytes()).map_err(|e| e.to_string())?;

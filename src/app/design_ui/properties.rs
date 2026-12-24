@@ -189,7 +189,7 @@ fn array_fields(ui: &mut Ui, body: &mut Body) {
     }
 }
 
-fn colour_button(ui: &mut Ui, [r, g, b]: [u8; 3], selected: bool) -> egui::Response {
+pub(super) fn colour_button(ui: &mut Ui, [r, g, b]: [u8; 3], selected: bool) -> egui::Response {
     let ring = if selected {
         egui::Stroke::new(2.0, Color32::WHITE)
     } else {

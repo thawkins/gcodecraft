@@ -10,6 +10,7 @@ use super::cut::Stretch;
 use super::feature::Feature;
 use super::group::{Group, GroupOp, Surface};
 use super::marks::{Mark, MarkKind};
+use super::paint::Paint;
 use super::parts::{Field, Part, Values, What, SORTS};
 use super::primitive::Primitive;
 use super::sketch_file;
@@ -51,6 +52,12 @@ pub fn to_json(design: &Design) -> Value {
             }))
             .collect::<Vec<Value>>(),
     });
+    if !design.filaments.is_empty() {
+        let filaments = design.filaments.iter();
+        v["filaments"] = filaments
+            .map(|(colour, n)| json!({ "colour": colour_text(*colour), "number": n }))
+            .collect();
+    }
     if let Some(plane) = &design.workplane {
         v["workplane"] = json!({
             "base": vec3_json(plane.base),
@@ -126,16 +133,19 @@ fn vec3_json(v: Vec3) -> Value {
     json!([v.x, v.y, v.z])
 }
 
+fn colour_text([r, g, b]: [u8; 3]) -> String {
+    format!("#{r:02x}{g:02x}{b:02x}")
+}
+
 /// One body; the meshes it needs are added to `meshes`.
 fn body_json<'a>(body: &'a Body, meshes: &mut Vec<&'a Surface>) -> Value {
-    let [r, g, b] = body.colour;
     let mut v = json!({
         "id": body.id.to_string(),
         "name": body.name,
         "plate": body.plate.to_string(),
         "position": vec3_json(body.position),
         "rotation": vec3_json(body.rotation),
-        "colour": format!("#{r:02x}{g:02x}{b:02x}"),
+        "colour": colour_text(body.colour),
         "hole": body.hole,
         "visible": body.visible,
         "locked": body.locked,
@@ -145,6 +155,17 @@ fn body_json<'a>(body: &'a Body, meshes: &mut Vec<&'a Surface>) -> Value {
     }
     if !body.features.is_empty() {
         v["features"] = body.features.iter().map(feature_json).collect();
+    }
+    if !body.paint.is_empty() {
+        let paint = body.paint.iter().map(|p| {
+            json!({
+                "at": vec3_json(p.at),
+                "normal": vec3_json(p.normal),
+                "flat": p.flat,
+                "colour": colour_text(p.colour),
+            })
+        });
+        v["paint"] = paint.collect();
     }
     if let Some(bundle) = body.bundle {
         v["bundle"] = json!(bundle.to_string());
@@ -372,6 +393,16 @@ pub fn from_json(v: &Value) -> Result<Design, String> {
     design.sketches = list(v, "sketches")
         .map(sketch_file::from_json)
         .collect::<Result<_, String>>()?;
+    for f in list(v, "filaments") {
+        let colour = f
+            .get("colour")
+            .and_then(Value::as_str)
+            .and_then(colour_from);
+        let number = f.get("number").and_then(Value::as_u64);
+        if let (Some(colour), Some(number)) = (colour, number) {
+            design.set_filament(colour, u8::try_from(number).unwrap_or(u8::MAX));
+        }
+    }
     design.validate().map_err(|e| e.to_string())?;
     let mut last = design.plates.iter().map(|p| p.id.0).max().unwrap_or(0);
     for body in &design.bodies {
@@ -509,6 +540,16 @@ fn body_from(v: &Value, meshes: &[(&str, Surface)]) -> Result<Body, String> {
         colour: colour
             .and_then(colour_from)
             .unwrap_or(super::body::NEW_BODY_COLOUR),
+        paint: list(v, "paint")
+            .filter_map(|p| {
+                Some(Paint {
+                    at: vec3_from(p, "at", 0.0),
+                    normal: vec3_from(p, "normal", 0.0),
+                    flat: p.get("flat").and_then(Value::as_bool).unwrap_or(false),
+                    colour: colour_from(p.get("colour")?.as_str()?)?,
+                })
+            })
+            .collect(),
         hole: flag("hole", false),
         visible: flag("visible", true),
         locked: flag("locked", false),

@@ -112,6 +112,21 @@ pub fn draw(painter: &egui::Painter, rect: Rect, tool: Tool, color: Color32) {
             let drawn = [tip, at(-0.36, 0.14), at(-0.36, 0.36), at(0.34, 0.36)];
             painter.add(Shape::line(drawn.to_vec(), stroke));
         }
+        Tool::Paint => {
+            // A drop of paint with a shine in it.
+            let at = |x: f32, y: f32| c + Vec2::new(x, y) * s;
+            let mut drop = vec![at(0.0, -0.4)];
+            drop.extend((0..=20).map(|i| {
+                let a = -0.45 + (std::f32::consts::PI + 0.9) * i as f32 / 20.0;
+                at(0.27 * a.cos(), 0.1 + 0.27 * a.sin())
+            }));
+            painter.add(Shape::closed_line(drop, stroke));
+            let shine = (0..=8).map(|i| {
+                let a = std::f32::consts::FRAC_PI_2 * (1.0 + i as f32 / 8.0);
+                at(0.15 * a.cos(), 0.1 + 0.15 * a.sin())
+            });
+            painter.add(Shape::line(shine.collect(), stroke));
+        }
         Tool::Measure => {
             // A ruler from corner to corner, with marks along one side.
             let (along, across) = (Vec2::new(0.72, -0.7) * s, Vec2::new(0.7, 0.72) * s);
