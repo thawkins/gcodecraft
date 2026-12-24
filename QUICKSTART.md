@@ -20,7 +20,8 @@ cargo run --release -- model.stl other.3mf
 2. Drag the handles, or type its size and position on the Properties card.
 3. To make a hole, add a Cylinder, place it through the box and press `H`.
 4. Select both (Shift-click) and press `G`. The group has the hole cut out.
-5. Click **Slice plate**, or **Send to Prepare** to change print settings first.
+5. Press `Ctrl+K` to find any other tool, shape or command by its name.
+6. Click **Slice plate**, or **Send to Prepare** to change print settings first.
 
 To see a finished example, a bracket with three screw holes:
 

@@ -17,6 +17,28 @@ enum Pick {
     Face(usize),
 }
 
+/// What the Edges tool can do to a shape.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Treat {
+    Fillet,
+    Chamfer,
+    Hollow,
+    Delete,
+}
+
+impl Treat {
+    pub(super) const ALL: [Self; 4] = [Self::Fillet, Self::Chamfer, Self::Hollow, Self::Delete];
+
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            Self::Fillet => "Fillet",
+            Self::Chamfer => "Chamfer",
+            Self::Hollow => "Hollow",
+            Self::Delete => "Delete faces",
+        }
+    }
+}
+
 /// What the Edges tool works with.
 pub(super) struct Edges {
     /// The body that `parts` are of, as it was then.
@@ -115,6 +137,27 @@ impl Edges {
         }
     }
 
+    /// This done to what is picked, unless nothing is that it needs.
+    fn feature(&self, treat: Treat) -> Option<Feature> {
+        self.of.as_ref()?;
+        let (edges, faces) = self.names();
+        match treat {
+            Treat::Fillet => (!edges.is_empty()).then_some(Feature::Fillet {
+                radius: self.radius,
+                edges,
+            }),
+            Treat::Chamfer => (!edges.is_empty()).then_some(Feature::Chamfer {
+                distance: self.distance,
+                edges,
+            }),
+            Treat::Hollow => Some(Feature::Shell {
+                wall: self.wall,
+                open: faces,
+            }),
+            Treat::Delete => (!faces.is_empty()).then_some(Feature::Delete { faces }),
+        }
+    }
+
     /// The points that name the picked edges, and the picked faces.
     fn names(&self) -> (Vec<Vec3>, Vec<Vec3>) {
         let Ok(parts) = &self.parts else {
@@ -203,11 +246,46 @@ impl DesignTab {
         working
     }
 
+    /// Picks an edge of the one selected body, once its edges are known.
+    #[cfg(test)]
+    pub(super) fn pick_first_edge(&mut self) {
+        let body = self.doc.design().body(self.selection.ids()[0]).cloned();
+        while self.edges.follow(body.as_ref()) {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        self.edges.toggle(Pick::Edge(0));
+    }
+
     /// Works a feature into the selected body, as one undo step.
     fn add_feature(&mut self, feature: Feature) {
         self.settle();
         self.change_selected(|b| b.features.push(feature.clone()));
         self.settle();
+    }
+
+    /// Does this to what is picked, or takes the Edges tool to pick something first. Says
+    /// what to do then.
+    pub(super) fn treat(&mut self, treat: Treat) -> Option<String> {
+        let feature = (self.tool == Tool::Edges)
+            .then(|| self.edges.feature(treat))
+            .flatten();
+        let locked = !self.all_selected(|b| !b.locked);
+        match feature.filter(|_| !locked && self.selection.ids().len() == 1) {
+            Some(feature) => {
+                self.add_feature(feature);
+                None
+            }
+            None => {
+                self.pick_tool(Tool::Edges);
+                let what = match treat {
+                    Treat::Fillet | Treat::Chamfer => "edges",
+                    Treat::Hollow => "the faces to leave open",
+                    Treat::Delete => "the faces to delete",
+                };
+                let name = treat.label();
+                Some(format!("Select a shape and click {what}, then {name}."))
+            }
+        }
     }
 
     /// The Edges card, shown with its tool.
@@ -240,35 +318,24 @@ impl DesignTab {
                 };
                 let any = !edges.is_empty();
                 if button(ui, any, "Fillet", "Round the picked edges") {
-                    made = Some(Feature::Fillet {
-                        radius: now.radius,
-                        edges: edges.clone(),
-                    });
+                    made = now.feature(Treat::Fillet);
                 }
                 mm_value(ui, &mut now.radius, MIN_SIZE_MM);
                 ui.end_row();
                 if button(ui, any, "Chamfer", "Cut the picked edges off at a slant") {
-                    made = Some(Feature::Chamfer {
-                        distance: now.distance,
-                        edges: edges.clone(),
-                    });
+                    made = now.feature(Treat::Chamfer);
                 }
                 mm_value(ui, &mut now.distance, MIN_SIZE_MM);
                 ui.end_row();
                 let hint = "Leave only a wall this thick, open at the picked faces";
                 if button(ui, true, "Hollow", hint) {
-                    made = Some(Feature::Shell {
-                        wall: now.wall,
-                        open: faces.clone(),
-                    });
+                    made = now.feature(Treat::Hollow);
                 }
                 mm_value(ui, &mut now.wall, MIN_SIZE_MM);
                 ui.end_row();
                 let hint = "Take the picked faces away, as to fill a hole; pick all of its sides";
                 if button(ui, !faces.is_empty(), "Delete", hint) {
-                    made = Some(Feature::Delete {
-                        faces: faces.clone(),
-                    });
+                    made = now.feature(Treat::Delete);
                 }
                 ui.end_row();
             });

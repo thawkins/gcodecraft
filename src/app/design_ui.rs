@@ -3,12 +3,17 @@
 //!
 //! docs/DESIGN_TAB_PLAN.md lists what is still to come.
 
+#[cfg(test)]
+mod acceptance;
 mod checking;
+mod commands;
 mod cutting;
 mod edges;
+mod looking;
 mod marks;
 mod measuring;
 mod notes;
+mod own_shapes;
 mod painting;
 mod parts;
 mod pivot;
@@ -28,6 +33,7 @@ use crate::design::picture_file::{self, FlatFormat, Seen};
 use crate::design::place;
 use crate::design::primitive::Primitive;
 use crate::design::scene::Scene;
+use crate::design::settings::{Aid, Detail};
 use crate::design::shape_icon::ShapeIcon;
 use crate::design::sheet::{self, Paper};
 use crate::design::snap::{self, Guide, Targets};
@@ -42,6 +48,7 @@ use crate::gizmo::{Frame, Handle, Tool};
 use crate::history::History;
 use properties::{Grouping, MeasuredFrom};
 use viewing::length_value;
+pub(super) use viewing::Screen;
 
 const HINT: &str = "Click a shape to select it · drag it or its handles to move (M), scale (S) or rotate (R) · Alt-drag to copy · drag empty space to turn the view · right-drag to pan · scroll to zoom";
 
@@ -92,6 +99,13 @@ pub(super) struct DesignTab {
     grid: snap::Grid,
     /// Whether shapes move and turn along their own axes.
     own_axes: bool,
+    /// How much the view shows besides the shapes.
+    detail: Detail,
+    screen: Screen,
+    /// The command search, while it is open.
+    finder: Option<commands::Finder>,
+    /// The latest state, while an earlier one is shown.
+    looking: Option<looking::Looking>,
     /// Where the 3D view was last drawn.
     view_rect: egui::Rect,
     /// Whether notes are drawn in the view.
@@ -143,6 +157,10 @@ impl Default for DesignTab {
             export_joined: true,
             grid: Default::default(),
             own_axes: false,
+            detail: Detail::default(),
+            screen: Screen::default(),
+            finder: None,
+            looking: None,
             view_rect: egui::Rect::ZERO,
             show_notes: true,
             paper: Paper::default(),
@@ -202,18 +220,18 @@ impl DesignTab {
         if let Some((raw, _)) = &self.unread {
             return Some(raw.clone());
         }
-        let design = self.doc.design();
+        let design = self.latest().design();
         (!design.is_empty()).then(|| file::to_json(design))
     }
 
     /// Notes that the design is in the project file as it is now.
     pub(super) fn mark_saved(&mut self) {
-        self.saved = self.doc.revision();
+        self.saved = self.latest().revision();
     }
 
     /// Whether the design changed since the project was last saved or opened.
     pub(super) fn is_changed(&self) -> bool {
-        self.doc.revision() != self.saved
+        self.latest().revision() != self.saved
     }
 
     /// Fills the empty design with a demo and selects its bodies.
@@ -238,6 +256,9 @@ impl DesignTab {
 
     /// Changes the design. Changes in a row are one undo step until `settle` is called.
     fn try_change<T>(&mut self, change: impl FnOnce(&mut Design) -> T) -> Result<T, DesignError> {
+        if self.is_looking_back() {
+            return Err(DesignError::LookingBack);
+        }
         let before = self.doc.clone();
         let answer = self.doc.edit(change)?;
         self.before.get_or_insert(before);
@@ -259,7 +280,8 @@ impl DesignTab {
     }
 
     pub(super) fn can_undo(&self) -> bool {
-        self.drag.is_none()
+        self.looking.is_none()
+            && self.drag.is_none()
             && self.mark_drag.is_none()
             && !self.pivot_drag
             && !self.sketching.is_dragging()
@@ -267,7 +289,8 @@ impl DesignTab {
     }
 
     pub(super) fn can_redo(&self) -> bool {
-        self.drag.is_none()
+        self.looking.is_none()
+            && self.drag.is_none()
             && self.mark_drag.is_none()
             && !self.pivot_drag
             && !self.sketching.is_dragging()
@@ -290,7 +313,12 @@ impl DesignTab {
     pub(super) fn pick_tool(&mut self, tool: Tool) {
         if tools::TOOLS.contains(&tool) {
             self.settle();
-            self.change(Design::put_sketches_away);
+            // Only when there are any, or the design would count as changed.
+            let mut tidy = self.doc.design().clone();
+            tidy.put_sketches_away();
+            if tidy.sketches.len() != self.doc.design().sketches.len() {
+                self.change(Design::put_sketches_away);
+            }
             self.settle();
             self.tool = tool;
             self.first_face = None;
@@ -636,6 +664,12 @@ impl GcodeCraftApp {
     /// The panel to the right of the Design view.
     pub(super) fn design_panel(&mut self, ui: &mut Ui) {
         egui::ScrollArea::vertical().show(ui, |ui| {
+            if self.design.is_looking_back() {
+                // Nothing here is to be changed; it can only be exported.
+                card(ui, "View", |ui| self.view_settings(ui));
+                card(ui, "Export", |ui| self.export_buttons(ui));
+                return;
+            }
             card(ui, "Objects", |ui| self.design.object_list(ui));
             let bed = (self.printer.bed_x, self.printer.bed_y);
             if self.design.unread().is_some() {
@@ -671,6 +705,7 @@ impl GcodeCraftApp {
                     self.status = why;
                 }
             });
+            card(ui, "My shapes", |ui| self.own_shapes_card(ui));
             card(ui, "Print check", |ui| {
                 let printing = checking::Printing {
                     limits: Limits {
@@ -1073,6 +1108,9 @@ impl GcodeCraftApp {
     /// Prepare and turns, pans and zooms the same way, but never shows or touches
     /// Prepare's models.
     pub(super) fn design_viewport(&mut self, ui: &mut Ui) {
+        if self.design.screen == Screen::Presentation {
+            return self.present(ui);
+        }
         let (rect, response) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
         self.design.view_rect = rect;
         let units = self.design.grid.units;
@@ -1091,23 +1129,27 @@ impl GcodeCraftApp {
             self.printer.bed_x,
             self.printer.bed_y,
             self.printer.max_z,
-            Some(grid),
+            self.design.shows(Aid::Grid).then_some(grid),
         );
-        view::draw_plate_numbers(
-            &painter,
-            &self.camera,
-            rect,
-            (self.printer.bed_x, self.printer.bed_y),
-            &grid,
-            units,
-        );
-        view::draw_axes(
-            &painter,
-            &self.camera,
-            rect,
-            self.printer.bed_x,
-            self.printer.bed_y,
-        );
+        if self.design.shows(Aid::Labels) {
+            view::draw_plate_numbers(
+                &painter,
+                &self.camera,
+                rect,
+                (self.printer.bed_x, self.printer.bed_y),
+                &grid,
+                units,
+            );
+        }
+        if self.design.shows(Aid::Axes) {
+            view::draw_axes(
+                &painter,
+                &self.camera,
+                rect,
+                self.printer.bed_x,
+                self.printer.bed_y,
+            );
+        }
         let pointer = response.interact_pointer_pos().or(response.hover_pos());
         let keys = ui.input(|i| i.modifiers);
         let refused = self.design.take_group();
@@ -1123,7 +1165,10 @@ impl GcodeCraftApp {
                 tab.begin_point_drag(cam, rect, at);
             }
             if let Some(at) = at.filter(|_| tab.picks_shapes()) {
-                if !tab.begin_pivot_drag(cam, rect, at) && !tab.begin_mark_drag(cam, rect, at) {
+                let mark = tab.shows(Aid::Guides);
+                if !tab.begin_pivot_drag(cam, rect, at)
+                    && !(mark && tab.begin_mark_drag(cam, rect, at))
+                {
                     tab.begin_drag(cam, rect, at, keys.alt);
                 }
             }
@@ -1210,13 +1255,18 @@ impl GcodeCraftApp {
             hatch: tab.checking.hatch.then_some(self.settings.support_angle),
         };
         view::draw(&painter, cam, rect, &shown, &mut tab.view_cache);
-        if let Some(plane) = &tab.doc.design().workplane {
+        let plane = tab.doc.design().workplane.as_ref();
+        if let Some(plane) = plane.filter(|_| tab.shows(Aid::Guides)) {
             view::draw_workplane(&painter, cam, rect, plane);
         }
         tab.draw_finding(&painter, cam, rect);
         tab.draw_cut_plane(&painter, cam, rect);
-        tab.draw_marks(&painter, cam, rect);
-        tab.draw_notes(&painter, cam, rect);
+        if tab.shows(Aid::Guides) {
+            tab.draw_marks(&painter, cam, rect);
+        }
+        if tab.shows(Aid::Notes) {
+            tab.draw_notes(&painter, cam, rect);
+        }
         let first = tab.first_face().map(|(_, face)| face);
         for face in face.iter().map(|(_, face)| face).chain(first) {
             view::draw_face(&painter, cam, rect, &face.triangles, true);
@@ -1250,7 +1300,9 @@ impl GcodeCraftApp {
             let frame = tools::frame(tab.tool, &held.body, &held.bounds, tab.own_axes);
             let handles = tools::handles(tab.tool, !held.several.is_empty());
             gizmo::draw(&painter, cam, rect, &frame, &handles, handle, active);
-            size_label(&painter, cam, rect, &held.bounds, tab.grid.units);
+            if tab.shows(Aid::Sizes) {
+                size_label(&painter, cam, rect, &held.bounds, tab.grid.units);
+            }
             if let Some(pivot) = tab.pivot() {
                 view::draw_pivot(&painter, cam, rect, pivot.pivot_point());
             }
@@ -1265,7 +1317,9 @@ impl GcodeCraftApp {
             }
         }
         self.view_buttons(ui, rect, 0.0);
-        self.design_plate_tabs(ui, rect);
+        if !self.design.is_looking_back() {
+            self.design_plate_tabs(ui, rect);
+        }
         let several = self.design.doc.design().plates.len() > 1;
         let high = if several { 134.0 } else { 90.0 };
         let buttons = egui::Rect::from_min_size(
@@ -1307,6 +1361,8 @@ impl GcodeCraftApp {
         if let Some(tool) = tool_strip(ui, strip, &tools::TOOLS, self.design.tool, hint) {
             self.design.pick_tool(tool);
         }
+        self.design.looking_bar(ui, rect);
+        self.show_finder(ui.ctx());
     }
 }
 

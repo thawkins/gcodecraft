@@ -21,6 +21,7 @@ pub mod group;
 pub mod handoff;
 pub mod io;
 pub mod kernel;
+pub mod library;
 pub mod lineart;
 pub mod marks;
 pub mod measure;
@@ -40,6 +41,7 @@ pub mod section;
 pub mod settings;
 pub mod shape_icon;
 pub mod sheet;
+pub mod shortcut;
 pub mod sketch;
 mod sketch_file;
 pub mod snap;
@@ -126,6 +128,8 @@ pub enum DesignError {
     GroupsTooDeep(BodyId),
     /// A shape came out with this many triangles, more than `MAX_TRIANGLES`.
     TooManyTriangles(usize),
+    /// An earlier state is being looked at, which is not to be changed.
+    LookingBack,
 }
 
 impl fmt::Display for DesignError {
@@ -143,6 +147,9 @@ impl fmt::Display for DesignError {
                 f,
                 "Group {id} is nested too deeply; the most allowed is {MAX_GROUP_DEPTH} groups."
             ),
+            Self::LookingBack => {
+                write!(f, "This is an earlier state. Go on from here to change it.")
+            }
             Self::TooManyTriangles(count) => write!(
                 f,
                 "The shape has {count} triangles; the most allowed is {MAX_TRIANGLES}."

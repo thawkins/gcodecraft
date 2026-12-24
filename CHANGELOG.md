@@ -15,7 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Added OpenCASCADE, the geometry library for rounding, bevelling and hollowing shapes in
   the Design tab, after comparing three. It is under the LGPL-2.1, whose text and a notice
   come with the downloads.
-- A Design tab before Prepare, for building models from basic shapes. It is unfinished:
+- A Design tab before Prepare, for building models from basic shapes:
   nine shapes can be added with one click, and moved, sized, turned and copied with the
   mouse or by typing exact numbers in the Properties card, which also has the name,
   colour, hole, hide and lock settings. Dragged shapes and sides snap to the grid and to
@@ -63,11 +63,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   few faces can be made exact, so that it can be rounded and hollowed. Notes can be pinned
   to shapes and places. Lengths can be shown and typed in inches, with decimals or
   fractions, and a turned shape can be moved and turned along its own axes.
+  Ctrl+K finds any command by name; there its keys can be changed, and a star puts it
+  beside the menus. Shapes can be saved under My shapes and added to any design. Earlier
+  states can be looked at, exported and gone on from. Aids in the view can be hidden step
+  by step, and the panels too, for more room (F11) or to show the design (F5).
   `--design` opens the program on it, and `--design-fixture box` or `bracket` with a
   demo in it, also for `--screenshot`; adding `--preview` slices the demo. The program still starts on Prepare.
 
 ### Fixed
 
+- Picking a tool on the Design tab no longer counts as an unsaved change.
 - The README licence link now opens the project's `LICENSE` file.
 
 ## [0.0.1-alpha.6] - 2026-12-24

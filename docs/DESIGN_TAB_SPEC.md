@@ -1,6 +1,6 @@
 # GcodeCraft Design tab specification
 
-Status: draft, 2026-12-24. Baseline: GcodeCraft `0.0.1-alpha.5`.
+Status: built, 2026-12-24 (M0 to M7). Baseline: GcodeCraft `0.0.1-alpha.5`.
 
 This document specifies a top-level **Design** tab for GcodeCraft that adds
 model creation and editing, matching the functional scope of the Layerling CAD
@@ -618,6 +618,8 @@ Written inside the existing `.gcodecraft` JSON object (see `src/project.rs`):
 | `src/design/sheet.rs` | 1:1 drawings with three views, sizes and a hole table, as PDF or SVG |
 | `src/design/notes.rs` | Notes pinned to a place or a body |
 | `src/design/units.rs` | Showing and reading lengths in mm, inches or fractions |
+| `src/design/shortcut.rs` | Keys that run a command |
+| `src/design/library.rs` | Saved shapes, each a file in the `shapes` settings folder |
 | `src/design/settings.rs` | How a person likes the Design page, in `design.json` |
 | `src/design/lineart.rs` | Which parts of a drawing's lines can be seen |
 | `src/raster.rs` | Paints solids into a picture with a depth per pixel, so overlapping bodies hide each other correctly |
@@ -626,7 +628,10 @@ Written inside the existing `.gcodecraft` JSON object (see `src/project.rs`):
 | `src/design/view.rs` | Design-specific drawing on top of `view3d` (holes, guides, workplane) |
 | `src/app/design_ui.rs` | Design tab UI: top-bar additions, right panel, tool strip, overlays |
 | `src/app/design_ui/properties.rs` | Properties card and the actions on the selected shapes |
-| `src/app/design_ui/viewing.rs` | The View card and the length fields |
+| `src/app/design_ui/viewing.rs` | The View card, the length fields, focus and presentation |
+| `src/app/design_ui/commands.rs` | All commands by name: search, keys and favourites |
+| `src/app/design_ui/looking.rs` | Looking back at earlier states |
+| `src/app/design_ui/own_shapes.rs` | The My shapes card |
 | `src/theme.rs` | New design colours added as constants |
 | `src/app.rs` | `Mode::Design`, design state, routing in `App::ui` |
 | `src/app/prepare_ui.rs` | Tab label array gets the Design entry |
@@ -856,19 +861,19 @@ would not have been possible.
 Source: Layerling public README and user guide feature list (accessed
 2026-12-24). "Out" means not planned in this specification.
 
-| Layerling capability group | Examples | Phase |
-|---|---|---|
-| Build plate and scene | plate, grid, handles, exact position/size, axis arrows, pivot, lighting, fast mode | M0/M1/M2 |
-| Shapes and editing | 100+ shapes, holes, group/ungroup/bundle, Alt-drag copy, align, snap, set down on faces, workplanes, mirror, array, hide/lock, folders | M1/M2 |
-| Edge finishing | fillet, chamfer, concave, edit/remove later | M3 |
-| Sketch and body ops | exact sketch, extrude, revolve, sweep, loft, image trace, hollow, split, stretch, offset, punch, hull, adapter, intersect, delete face | M3/M4 |
-| Fitting parts | threads (metric, UNC/UNF, G, NPT), screws, nuts, inserts, magnets, lids, hinges, cable chain, gears, pulleys, clearance check, support rib | M5 |
-| Ready-made helpers | Gridfinity, Raspberry Pi cut-outs, fans, springs, vases, hole patterns, textures, molds, cookie cutters, flexi figures, name tags, text, pattern plates | M5 |
-| Print preparation | plates, overhangs, print check, print analysis, colour painting, filament estimate | M5/M6 |
-| Import/export | STL/OBJ/3MF/SVG/DXF/STEP in; STL/3MF/OBJ/STEP/SVG/DXF/PNG/PDF out; make exact; simplify mesh | M1/M3/M4/M6 |
-| Measurement and guides | reference points, guide lines, tape measure, protractor, pinned sizes | M2 |
-| Workflow niceties | history view, command search, custom shortcuts, ribbon, favourites, units, detail level, focus and presentation modes, interactive help, notes | M6/M7 |
-| Not planned | AI/MCP bridge, shared server/browser storage, start-page folders/backup, 28 languages, 3D mouse/tablet, embedding postMessage protocol, update notice | Out |
+| Layerling capability group | Examples | Phase | Status 2026-12-24 |
+|---|---|---|---|
+| Build plate and scene | plate, grid, handles, exact position/size, axis arrows, pivot, lighting, fast mode | M0/M1/M2 | Done, except lighting choices and a fast mode |
+| Shapes and editing | 100+ shapes, holes, group/ungroup/bundle, Alt-drag copy, align, snap, set down on faces, workplanes, mirror, array, hide/lock, folders | M1/M2 | Done with 9 basic shapes and the ready-made parts, not 100+; bundles take the place of folders |
+| Edge finishing | fillet, chamfer, concave, edit/remove later | M3 | Done; inner edges are rounded and bevelled as outer ones are |
+| Sketch and body ops | exact sketch, extrude, revolve, sweep, loft, image trace, hollow, split, stretch, offset, punch, hull, adapter, intersect, delete face | M3/M4 | Done |
+| Fitting parts | threads (metric, UNC/UNF, G, NPT), screws, nuts, inserts, magnets, lids, hinges, cable chain, gears, pulleys, clearance check, support rib | M5 | Done |
+| Ready-made helpers | Gridfinity, Raspberry Pi cut-outs, fans, springs, vases, hole patterns, textures, molds, cookie cutters, flexi figures, name tags, text, pattern plates | M5 | Done, except Raspberry Pi cut-outs, surface textures and flexi figures |
+| Print preparation | plates, overhangs, print check, print analysis, colour painting, filament estimate | M5/M6 | Done; painted colours go into files, but GcodeCraft's own slicer does not print them |
+| Import/export | STL/OBJ/3MF/SVG/DXF/STEP in; STL/3MF/OBJ/STEP/SVG/DXF/PNG/PDF out; make exact; simplify mesh | M1/M3/M4/M6 | Done |
+| Measurement and guides | reference points, guide lines, tape measure, protractor, pinned sizes | M2 | Done; a measured size is not pinned to the shape |
+| Workflow niceties | history view, command search, custom shortcuts, ribbon, favourites, units, detail level, focus and presentation modes, interactive help, notes | M6/M7 | Done, except interactive help; the tool strip takes the place of a ribbon |
+| Not planned | AI/MCP bridge, shared server/browser storage, start-page folders/backup, 28 languages, 3D mouse/tablet, embedding postMessage protocol, update notice | Out | Not planned |
 
 ## 12. Open questions
 

@@ -604,6 +604,14 @@ impl DesignTab {
         self.sketching.take_pen(pen);
     }
 
+    /// Draws with this pen, in the sketch that is open or in a new one.
+    pub(super) fn pick_pen(&mut self, pen: Pen) {
+        if self.tool != Tool::Sketch {
+            self.pick_tool(Tool::Sketch);
+        }
+        self.sketching.take_pen(pen);
+    }
+
     /// The pens, and what goes with the one in use.
     fn pen_fields(&mut self, ui: &mut Ui, cam: &mut Camera) {
         let sketch = self.sketch();

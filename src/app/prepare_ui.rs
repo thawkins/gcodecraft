@@ -46,6 +46,12 @@ impl GcodeCraftApp {
             // File menu (New / Open / Save project), as in the original's top-left corner.
             self.file_menu(ui);
             self.edit_menu(ui);
+            if self.mode == Mode::Design {
+                let room = full.center().x - TABS_WIDTH / 2.0 - ui.cursor().left() - 10.0;
+                ui.allocate_ui(egui::vec2(room.max(0.0), full.height()), |ui| {
+                    self.favourites_bar(ui);
+                });
+            }
             if let Some(name) = self.device.locating_name() {
                 ui.add_space(10.0);
                 ui.spinner();

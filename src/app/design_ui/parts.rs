@@ -27,7 +27,7 @@ impl DesignTab {
     }
 
     /// Adds a part as one undo step and selects it.
-    fn add_part(&mut self, sort: &'static Sort) -> Result<(), String> {
+    pub(super) fn add_part(&mut self, sort: &'static Sort) -> Result<(), String> {
         self.settle();
         let added = self.try_change(|d| d.add_part(sort));
         self.settle();
