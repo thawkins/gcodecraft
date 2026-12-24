@@ -24,6 +24,10 @@ pub struct Evaluated {
     /// For drawing its outline.
     pub edges: Edges,
     /// Cubic millimetres.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "for the measurements the plan has after M1")
+    )]
     pub volume: f64,
 }
 

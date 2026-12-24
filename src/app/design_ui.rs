@@ -8,6 +8,7 @@ mod properties;
 use super::*;
 use crate::design::body::{Body, BodyKind};
 use crate::design::fixture::Build;
+use crate::design::io;
 use crate::design::primitive::Primitive;
 use crate::design::scene::Scene;
 use crate::design::shape_icon::ShapeIcon;
@@ -48,6 +49,10 @@ pub(super) struct DesignTab {
     /// Whether mirroring adds a copy.
     mirror_copy: bool,
     grouping: Option<Grouping>,
+    /// Whether to export only what is selected.
+    export_selected: bool,
+    /// Whether to join shapes that overlap when exporting.
+    export_joined: bool,
     tool: Tool,
     drag: Option<BodyDrag>,
     /// The Shapes card's buttons.
@@ -69,6 +74,8 @@ impl Default for DesignTab {
             measured_from: MeasuredFrom::default(),
             mirror_copy: false,
             grouping: None,
+            export_selected: false,
+            export_joined: true,
             tool: Tool::default(),
             drag: None,
             shapes: Primitive::DEFAULTS.map(|shape| (shape, ShapeIcon::of(shape))),
@@ -431,7 +438,102 @@ impl GcodeCraftApp {
                     self.add_shape(shape);
                 }
             });
+            card(ui, "Export", |ui| self.export_buttons(ui));
         });
+    }
+
+    /// The Export card: what to write, and a button for each kind of file.
+    fn export_buttons(&mut self, ui: &mut Ui) {
+        let tab = &mut self.design;
+        ui.checkbox(&mut tab.export_selected, "Only what is selected");
+        ui.checkbox(&mut tab.export_joined, "Join shapes that overlap");
+        ui.horizontal(|ui| {
+            for format in io::Format::ALL {
+                let hint = match format {
+                    io::Format::Stl => "The shapes only",
+                    io::Format::Obj | io::Format::ThreeMf => "With names and colours",
+                };
+                if ui.button(format.label()).on_hover_text(hint).clicked() {
+                    self.export_design(format);
+                }
+            }
+        });
+    }
+
+    /// Asks where to write the design's solids, then writes them there.
+    fn export_design(&mut self, format: io::Format) {
+        if self.screenshot.is_some() {
+            return;
+        }
+        let tab = &mut self.design;
+        tab.settle();
+        tab.scene.update(&tab.doc);
+        let only = tab.export_selected.then_some(&tab.selection);
+        let parts = match io::parts(&tab.doc, &tab.scene, only) {
+            Ok(parts) => parts,
+            Err(why) => {
+                self.status = why;
+                return;
+            }
+        };
+        let joined = tab.export_joined;
+        let name = parts.first().map_or("design", |p| &p.name);
+        let name = format!("{name}.{}", format.extension());
+        // Files have the plate's front left corner at zero, as slicers do.
+        let origin = Vec3::new(self.printer.bed_x / 2.0, self.printer.bed_y / 2.0, 0.0);
+        self.ask_file(move || {
+            let path = rfd::FileDialog::new()
+                .add_filter(format.label(), &[format.extension()])
+                .set_file_name(name)
+                .save_file()?;
+            let parts = if joined {
+                io::join_overlapping(parts)
+            } else {
+                Ok(parts)
+            };
+            Some(match parts.and_then(|p| io::write(format, p, origin)) {
+                Ok(bytes) => dialogs::Picked::Export {
+                    path,
+                    bytes,
+                    notes: Vec::new(),
+                },
+                Err(why) => dialogs::Picked::Failed(format!("Could not export: {why}")),
+            })
+        });
+    }
+
+    /// Adds models read from files to the design, as one undo step, and selects them.
+    pub(super) fn add_imported(&mut self, mut imported: io::Imported) {
+        let repaired = std::mem::take(&mut imported.repaired);
+        let problems = std::mem::take(&mut imported.problems);
+        let tab = &mut self.design;
+        if tab.unread.is_some() {
+            self.status = "Start a new design first: this one could not be read.".into();
+            return;
+        }
+        tab.settle();
+        let added = match tab.try_change(|d| d.add_imported(imported)) {
+            Ok(ids) => ids,
+            Err(why) => {
+                self.status = why.to_string();
+                return;
+            }
+        };
+        tab.settle();
+        let mut status = Vec::new();
+        if !added.is_empty() {
+            let s = if added.len() == 1 { "" } else { "s" };
+            status.push(format!("Added {} object{s} to the design.", added.len()));
+            tab.selection.set(None);
+            added.into_iter().for_each(|id| tab.selection.toggle(id));
+        }
+        if !repaired.is_empty() {
+            status.push(format!("Repaired {}.", repaired.join("; ")));
+        }
+        if !problems.is_empty() {
+            status.push(format!("Could not use {}", problems.join("; ")));
+        }
+        self.status = status.join(" ");
     }
 
     /// Adds a shape to the design, or says why it can't be.
@@ -997,5 +1099,33 @@ mod tests {
         // The copy made in Prepare stays; the object itself is not added twice.
         let names: Vec<&str> = app.objects.iter().map(|o| o.name.as_str()).collect();
         assert_eq!(names, ["Box", "Box copy"]);
+    }
+    #[test]
+    fn test_models_dropped_on_the_design_page_become_one_undo_step() {
+        let part = crate::formats::Part {
+            name: "Lid".into(),
+            colour: [0; 3],
+            mesh: Primitive::DEFAULTS[0].mesh(),
+        };
+        let file = TempProject::new("dropped");
+        let path = file.0.with_extension("3mf");
+        let bytes = crate::formats::write_3mf(&[part.clone(), part]).expect("a file");
+        std::fs::write(&path, bytes).expect("written");
+        let mut app = GcodeCraftApp::for_tests();
+        app.mode = Mode::Design;
+        app.load_paths(std::slice::from_ref(&path));
+        let start = std::time::Instant::now();
+        while app.file_dialog.is_some() {
+            app.poll_file_dialog();
+            assert!(start.elapsed().as_secs() < 20, "still reading");
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        std::fs::remove_file(&path).expect("deleted");
+        assert!(app.objects.is_empty() && app.mode == Mode::Design);
+        assert_eq!(app.status, "Added 2 objects to the design.");
+        assert_eq!(app.design.selection.ids().len(), 2);
+        assert_eq!(app.design.undo_name().as_deref(), Some("Added 2 objects"));
+        app.design.undo();
+        assert!(app.design.doc.design().bodies.is_empty());
     }
 }

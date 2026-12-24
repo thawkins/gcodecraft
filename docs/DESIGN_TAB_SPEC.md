@@ -559,7 +559,7 @@ Written inside the existing `.gcodecraft` JSON object (see `src/project.rs`):
 | `src/design/tools.rs` | Design tools: handle sets, drag maths, edge/face picking |
 | `src/design/parts.rs` | Parametric generators (threads, gears, pulleys, lids, helpers) |
 | `src/design/check.rs` | Print check, print analysis, overhang classification, estimates |
-| `src/design/io.rs` | Design import/export (STL/OBJ/3MF/SVG/DXF/STEP/PNG/PDF) |
+| `src/design/io.rs` | Design import/export (STL/OBJ/3MF; later SVG/DXF/STEP/PNG/PDF); the file formats themselves are in `src/formats.rs` |
 | `src/raster.rs` | Paints solids into a picture with a depth per pixel, so overlapping bodies hide each other correctly |
 | `src/design/outline.rs` | A body's outline as seen from the eye |
 | `src/design/shape_icon.rs` | Line drawings of the shapes for the Shapes card |

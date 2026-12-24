@@ -95,7 +95,12 @@ impl GcodeCraftApp {
                 }
                 if ui
                     .button("Open model")
-                    .on_hover_text("Add STL, OBJ or 3MF files to the plate (Ctrl+O)")
+                    .on_hover_text(match self.mode {
+                        Mode::Design => "Add STL, OBJ or 3MF files to the design (Ctrl+O)",
+                        Mode::Prepare | Mode::Preview | Mode::Printer => {
+                            "Add STL, OBJ or 3MF files to the plate (Ctrl+O)"
+                        }
+                    })
                     .clicked()
                 {
                     self.open_dialog();

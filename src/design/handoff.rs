@@ -1,6 +1,7 @@
 //! Sending a design to Prepare: its finished solids as objects on the build plate.
 
-use super::scene::Scene;
+use super::body::Body;
+use super::scene::{Evaluated, Scene};
 use super::{BodyId, DesignDoc, PlateId};
 use crate::model::{Mesh, PlacedObject};
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -23,28 +24,44 @@ pub struct Sent {
     pub lowered: usize,
 }
 
-/// The visible solids of the active plate as objects, standing where they are in the
-/// design. Gives the reason when there are none, or when one is not finished.
-pub fn objects(doc: &DesignDoc, scene: &Scene) -> Result<Sent, String> {
-    let design = doc.design();
+/// The visible solids of the active plate that `wanted` picks, with their finished shapes.
+/// Gives the reason when there are none, or when one is not finished.
+pub fn solids<'a>(
+    doc: &'a DesignDoc,
+    scene: &'a Scene,
+    wanted: impl Fn(&Body) -> bool,
+) -> Result<Vec<(&'a Body, &'a Evaluated)>, String> {
     if !scene.is_current(doc) {
         return Err("The design is still being worked out. Try again in a moment.".into());
     }
-    let mut sent = Sent {
-        objects: Vec::new(),
-        lowered: 0,
-    };
-    let solids = design
-        .bodies
-        .iter()
-        .filter(|b| b.visible && !b.hole && b.plate == design.active_plate);
-    for body in solids {
+    let design = doc.design();
+    let mut solids = Vec::new();
+    for body in &design.bodies {
+        if !body.visible || body.hole || body.plate != design.active_plate || !wanted(body) {
+            continue;
+        }
         if let Some(why) = scene.error(body.id) {
-            return Err(format!("\"{}\" can't be sent: {why}", body.title()));
+            return Err(format!("\"{}\" can't be used: {why}", body.title()));
         }
         let Some(done) = scene.body(body.id) else {
             return Err(format!("\"{}\" has no finished shape.", body.title()));
         };
+        solids.push((body, done));
+    }
+    if solids.is_empty() {
+        return Err("There is no visible solid to use.".into());
+    }
+    Ok(solids)
+}
+
+/// The visible solids of the active plate as objects, standing where they are in the
+/// design. Gives the reason when there are none, or when one is not finished.
+pub fn objects(doc: &DesignDoc, scene: &Scene) -> Result<Sent, String> {
+    let mut sent = Sent {
+        objects: Vec::new(),
+        lowered: 0,
+    };
+    for (body, done) in solids(doc, scene, |_| true)? {
         let mut object = PlacedObject::new(body.title(), done.mesh.clone());
         let middle = done.bounds.center();
         (object.x, object.y) = (middle.x, middle.y);
@@ -55,9 +72,6 @@ pub fn objects(doc: &DesignDoc, scene: &Scene) -> Result<Sent, String> {
         });
         sent.lowered += usize::from(done.bounds.min.z.abs() > 0.01);
         sent.objects.push(object);
-    }
-    if sent.objects.is_empty() {
-        return Err("The design has no visible solid to send.".into());
     }
     Ok(sent)
 }
