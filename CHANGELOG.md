@@ -15,6 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A Design tab before Prepare, showing an empty plate and empty cards; nothing can be
   built in it yet. `--design` opens the program on it. The program still starts on
   Prepare.
+- The Design tab's data model (plates, bodies, groups and basic shapes) with its checks
+  and limits. Nothing in the program uses it yet.
 
 ### Fixed
 
