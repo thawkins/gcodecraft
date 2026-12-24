@@ -12,7 +12,7 @@ use crate::view3d::Camera;
 use eframe::egui::{Modifiers, Pos2, Rect};
 
 /// The tools the Design view has so far.
-pub const TOOLS: [Tool; 10] = [
+pub const TOOLS: [Tool; 11] = [
     Tool::Move,
     Tool::Scale,
     Tool::Rotate,
@@ -21,6 +21,7 @@ pub const TOOLS: [Tool; 10] = [
     Tool::Align,
     Tool::Measure,
     Tool::Edges,
+    Tool::Draw,
     Tool::Sketch,
     Tool::Paint,
 ];
@@ -42,7 +43,8 @@ pub fn handles(tool: Tool, several: bool) -> Vec<Handle> {
         | Tool::Measure
         | Tool::Edges
         | Tool::Sketch
-        | Tool::Paint => {}
+        | Tool::Paint
+        | Tool::Draw => {}
     }
     handles
 }
@@ -65,7 +67,8 @@ pub fn frame(tool: Tool, body: &Body, bounds: &Bounds, own_axes: bool) -> Frame 
         | Tool::Measure
         | Tool::Edges
         | Tool::Sketch
-        | Tool::Paint => Frame::from(bounds),
+        | Tool::Paint
+        | Tool::Draw => Frame::from(bounds),
     }
 }
 

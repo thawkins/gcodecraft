@@ -19,7 +19,8 @@ mod writing;
 use super::body::{Body, BodyKind};
 use super::check_triangles;
 use super::group::Surface;
-use super::kernel::is_watertight;
+use super::kernel::{is_watertight, Kernel, RustManifold};
+use super::sketch::Vec2;
 use super::{BodyId, Design};
 use crate::geometry::Vec3;
 use crate::model::Mesh;
@@ -154,6 +155,12 @@ pub static SORTS: &[&Sort] = &[
     &decor::CUTTER,
 ];
 
+/// The flat shapes, which can be dragged out on the plate.
+pub fn flat_sorts() -> impl Iterator<Item = &'static Sort> {
+    let flat = |s: &&Sort| s.family == profiles::FAMILY;
+    SORTS.iter().copied().filter(flat)
+}
+
 /// The measurements of one part, in the order of its sort's fields.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Values {
@@ -230,6 +237,13 @@ impl Values {
         if let Some((_, now)) = field {
             *now = value;
         }
+    }
+
+    /// The outline of a flat shape, around the middle of its numbers.
+    pub fn outline(&self) -> Result<Vec<Vec<Vec2>>, String> {
+        let mesh = (self.sort.build)(self)?;
+        let middle = f64::from(mesh.bounds().center().z);
+        Ok(RustManifold::from_mesh(&mesh)?.section(middle).outlines())
     }
 
     /// Takes over a size that can be bought.
@@ -355,6 +369,31 @@ impl Body {
 }
 
 impl Design {
+    /// Adds a part with its foot at this place on the workplane, or on the plate when there
+    /// is none, turned by so many degrees there.
+    pub fn add_part_at(
+        &mut self,
+        values: Values,
+        foot: Vec3,
+        degrees: f32,
+        hole: bool,
+    ) -> Result<BodyId, String> {
+        let part = Part::of(values, false)?;
+        let rotation = Vec3::new(0.0, 0.0, degrees);
+        let middle = foot + part.middle.turned(rotation);
+        let label = part.values.sort.label;
+        let id = self.add_body(label.into(), BodyKind::Part(part), middle);
+        let plane = self.workplane;
+        if let Some(body) = self.body_mut(id) {
+            body.rotation = rotation;
+            body.hole = hole;
+            if let Some(plane) = plane {
+                plane.place(body);
+            }
+        }
+        Ok(id)
+    }
+
     /// Adds a new part standing on the workplane, or at the middle of the active plate.
     pub fn add_part(&mut self, sort: &'static Sort) -> Result<BodyId, String> {
         let part = Part::of(Values::new(sort), false)?;
@@ -380,7 +419,6 @@ impl Design {
 
 #[cfg(test)]
 mod tests {
-    use super::super::kernel::{Kernel, RustManifold};
     use super::super::{file, DesignDoc};
     use super::*;
 

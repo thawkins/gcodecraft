@@ -179,6 +179,7 @@ fn tool_strip(
     ui: &mut Ui,
     at: egui::Pos2,
     tools: &[gizmo::Tool],
+    columns: usize,
     current: gizmo::Tool,
     hint: impl Fn(gizmo::Tool) -> &'static str,
 ) -> Option<gizmo::Tool> {
@@ -191,37 +192,40 @@ fn tool_strip(
             .corner_radius(8)
             .inner_margin(egui::Margin::same(6))
             .show(ui, |ui| {
+                let mut button = |ui: &mut Ui, t: gizmo::Tool| {
+                    let selected = current == t;
+                    let b =
+                        egui::Button::selectable(selected, "").min_size(egui::vec2(BUTTON, BUTTON));
+                    let response = ui.add(b);
+                    let painter = ui.painter();
+                    let r = response.rect;
+                    let color = if selected || response.hovered() {
+                        Color32::WHITE
+                    } else {
+                        theme::TEXT
+                    };
+                    crate::tool_icons::draw(
+                        painter,
+                        r.shrink(5.0).translate(egui::vec2(-1.0, -1.0)),
+                        t,
+                        color,
+                    );
+                    // The keyboard shortcut, small in the corner.
+                    painter.text(
+                        r.right_bottom() + egui::vec2(-4.0, -2.0),
+                        egui::Align2::RIGHT_BOTTOM,
+                        t.key(),
+                        egui::FontId::proportional(10.0),
+                        theme::TEXT_DIM,
+                    );
+                    let tip = format!("{} ({})\n{}", t.label(), t.key(), hint(t));
+                    if response.on_hover_text(tip).clicked() {
+                        clicked = Some(t);
+                    }
+                };
                 ui.vertical(|ui| {
-                    for &t in tools {
-                        let selected = current == t;
-                        let b = egui::Button::selectable(selected, "")
-                            .min_size(egui::vec2(BUTTON, BUTTON));
-                        let response = ui.add(b);
-                        let painter = ui.painter();
-                        let r = response.rect;
-                        let color = if selected || response.hovered() {
-                            Color32::WHITE
-                        } else {
-                            theme::TEXT
-                        };
-                        crate::tool_icons::draw(
-                            painter,
-                            r.shrink(5.0).translate(egui::vec2(-1.0, -1.0)),
-                            t,
-                            color,
-                        );
-                        // The keyboard shortcut, small in the corner.
-                        painter.text(
-                            r.right_bottom() + egui::vec2(-4.0, -2.0),
-                            egui::Align2::RIGHT_BOTTOM,
-                            t.key(),
-                            egui::FontId::proportional(10.0),
-                            theme::TEXT_DIM,
-                        );
-                        let tip = format!("{} ({})\n{}", t.label(), t.key(), hint(t));
-                        if response.on_hover_text(tip).clicked() {
-                            clicked = Some(t);
-                        }
+                    for row in tools.chunks(columns) {
+                        ui.horizontal(|ui| row.iter().for_each(|t| button(ui, *t)));
                     }
                 });
             });
@@ -1695,9 +1699,10 @@ impl GcodeCraftApp {
             | gizmo::Tool::Measure
             | gizmo::Tool::Edges
             | gizmo::Tool::Sketch
-            | gizmo::Tool::Paint => "",
+            | gizmo::Tool::Paint
+            | gizmo::Tool::Draw => "",
         };
-        if let Some(t) = tool_strip(ui, at, &gizmo::Tool::PREPARE, self.tool, hint) {
+        if let Some(t) = tool_strip(ui, at, &gizmo::Tool::PREPARE, 1, self.tool, hint) {
             self.tool = t;
         }
     }

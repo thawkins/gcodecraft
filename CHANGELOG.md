@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   line, triangle and polygon, each with a height, an offset and Keep original to leave
   only a wall; rectangles, triangles and polygons can have round or chamfered corners.
   Sizing one in the view changes its own numbers.
+- A Draw tool (D) in the Design tab that drags those flat shapes out on the plate or the
+  workplane, as a solid or as a pocket cut out of the solid under it.
 - Sprockets for the usual roller chains, timing pulleys with simple teeth, L- and
   U-brackets, and a list of standard modules for gears in the Design tab.
 - Text and name tags in the Design tab can use any installed font, bold and italic, and

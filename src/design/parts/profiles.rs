@@ -12,7 +12,7 @@ use std::f64::consts::TAU;
 
 /// Sorts under this heading follow a size given in the view with their own numbers: see
 /// `sized`.
-const FAMILY: &str = "Flat shapes";
+pub(super) const FAMILY: &str = "Flat shapes";
 /// No chord is further from its curve than this, in mm.
 const WITHIN: f64 = 0.01;
 /// Corners that turn this much or more are rounded or bevelled: 15 degrees, with room for

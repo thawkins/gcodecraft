@@ -8,6 +8,7 @@ mod acceptance;
 mod checking;
 mod commands;
 mod cutting;
+mod drawing;
 mod edges;
 mod looking;
 mod marks;
@@ -51,6 +52,7 @@ use viewing::length_value;
 pub(super) use viewing::Screen;
 
 const HINT: &str = "Click a shape to select it · drag it or its handles to move (M), scale (S) or rotate (R) · Alt-drag to copy · drag empty space to turn the view · right-drag to pan · scroll to zoom";
+const DRAW_HINT: &str = "Drag to draw a shape · Shift for equal sides · Alt to leave out the grid · right-drag to pan · scroll to zoom · pick another tool to turn the view";
 
 /// Bodies being moved, sized or turned with the mouse.
 struct BodyDrag {
@@ -128,6 +130,7 @@ pub(super) struct DesignTab {
     sketching: sketching::Sketching,
     solids: solids::Solids,
     painting: painting::Painting,
+    drawing: drawing::Drawing,
     /// Where the right-click menu was opened.
     clicked: Option<marks::Clicked>,
     /// The gap the Align tool leaves, in mm, and whether it brings the middles together.
@@ -176,6 +179,7 @@ impl Default for DesignTab {
             sketching: Default::default(),
             solids: Default::default(),
             painting: Default::default(),
+            drawing: Default::default(),
             clicked: None,
             align_gap: 0.0,
             align_centred: true,
@@ -285,6 +289,7 @@ impl DesignTab {
             && self.mark_drag.is_none()
             && !self.pivot_drag
             && !self.sketching.is_dragging()
+            && !self.drawing.is_dragging()
             && (self.before.is_some() || self.history.can_undo())
     }
 
@@ -294,6 +299,7 @@ impl DesignTab {
             && self.mark_drag.is_none()
             && !self.pivot_drag
             && !self.sketching.is_dragging()
+            && !self.drawing.is_dragging()
             && self.history.can_redo()
     }
 
@@ -683,6 +689,9 @@ impl GcodeCraftApp {
             }
             if self.design.tool == Tool::Paint {
                 card(ui, "Paint", |ui| self.design.paint_card(ui));
+            }
+            if self.design.tool == Tool::Draw {
+                card(ui, "Draw", |ui| self.design.draw_card(ui));
             }
             if self.design.shows_sketches() {
                 let cam = &mut self.camera;
@@ -1163,6 +1172,7 @@ impl GcodeCraftApp {
             let at = ui.input(|i| i.pointer.press_origin());
             if let Some(at) = at {
                 tab.begin_point_drag(cam, rect, at);
+                tab.begin_drawing(cam, rect, at, keys);
             }
             if let Some(at) = at.filter(|_| tab.picks_shapes()) {
                 let mark = tab.shows(Aid::Guides);
@@ -1197,6 +1207,15 @@ impl GcodeCraftApp {
             }
             if !response.dragged() {
                 tab.end_point_drag();
+            }
+        } else if tab.drawing.is_dragging() {
+            if let Some(at) = pointer {
+                tab.draw_to(cam, rect, at, keys);
+            }
+            if !response.dragged() {
+                if let Some(said) = tab.end_drawing() {
+                    self.status = said;
+                }
             }
         } else if tab.mark_drag.is_some() {
             if let Some(at) = pointer {
@@ -1274,6 +1293,7 @@ impl GcodeCraftApp {
         if let Some(drag) = &tab.drag {
             view::draw_guides(&painter, cam, rect, &drag.guides);
         }
+        tab.draw_drawing(&painter, cam, rect, pointer);
         let measured = tab.measure_in_view(&painter, cam, rect, free, response.clicked(), keys);
         if tab.edges_in_view(&painter, cam, rect, free, response.clicked()) {
             ui.ctx().request_repaint();
@@ -1329,10 +1349,20 @@ impl GcodeCraftApp {
         ui.scope_builder(egui::UiBuilder::new().max_rect(buttons), |ui| {
             self.design_buttons(ui);
         });
-        view_hint(ui, rect, buttons.left() - 16.0, HINT);
+        let hint = if self.design.tool == Tool::Draw {
+            DRAW_HINT
+        } else {
+            HINT
+        };
+        view_hint(ui, rect, buttons.left() - 16.0, hint);
         // As high above the middle of the view as below it.
         const ROOM_FOR_ONE: f32 = 50.0;
-        let above = tools::TOOLS.len() as f32 * ROOM_FOR_ONE / 2.0;
+        // The plate tabs above it, the hint below it, and as much again at the other end.
+        const ROOM_AROUND: f32 = 90.0;
+        let count = tools::TOOLS.len();
+        let fits = count as f32 * ROOM_FOR_ONE + ROOM_AROUND <= rect.height();
+        let columns = if fits { 1 } else { 2 };
+        let above = count.div_ceil(columns) as f32 * ROOM_FOR_ONE / 2.0;
         let strip = egui::pos2(rect.left() + 10.0, rect.center().y - above);
         let hint = |t| match t {
             Tool::Move => {
@@ -1357,8 +1387,11 @@ impl GcodeCraftApp {
             }
             Tool::Sketch => "Draw lines and curves on the plate or the workplane",
             Tool::Paint => "Click faces to give them a colour",
+            Tool::Draw => {
+                "Drag out a rectangle, circle or other flat shape on the plate or the workplane"
+            }
         };
-        if let Some(tool) = tool_strip(ui, strip, &tools::TOOLS, self.design.tool, hint) {
+        if let Some(tool) = tool_strip(ui, strip, &tools::TOOLS, columns, self.design.tool, hint) {
             self.design.pick_tool(tool);
         }
         self.design.looking_bar(ui, rect);

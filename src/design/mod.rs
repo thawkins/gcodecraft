@@ -10,6 +10,7 @@ pub mod body;
 pub mod bundle;
 pub mod check;
 pub mod cut;
+pub mod draw;
 pub mod drawing;
 mod dxf;
 pub mod exact;
@@ -248,11 +249,15 @@ impl Design {
         id
     }
 
+    /// The workplane, or the plate when there is none.
+    pub fn sheet(&self) -> Workplane {
+        self.workplane.unwrap_or(BasePlane::Plate.into())
+    }
+
     /// An empty sketch on the workplane, or on the plate when there is none. It is not in the
     /// design until it is put there.
     pub fn blank_sketch(&self) -> Sketch {
-        let plane = self.workplane.unwrap_or(BasePlane::Plate.into());
-        let mut sketch = Sketch::new(SketchId(self.next_id), self.active_plate, plane);
+        let mut sketch = Sketch::new(SketchId(self.next_id), self.active_plate, self.sheet());
         sketch.name = format!("Sketch {}", self.sketches.len() + 1);
         sketch
     }
