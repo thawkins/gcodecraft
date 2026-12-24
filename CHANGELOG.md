@@ -19,9 +19,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   intersected, merged and mirrored. Every step can be undone, and the Edit menu says
   what it was. The design is saved in the project, and New, Open and closing ask about
   unsaved changes to it. A project with a design has format version 3; other projects
-  are written as before. A design can't be printed yet. `--design` opens the program on it,
-  and `--design-fixture box` with a demo box in it, also for `--screenshot`. The
-  program still starts on Prepare.
+  are written as before. "Send to Prepare" puts the solids on the plate, and sending
+  again replaces them but keeps their print settings; "Slice plate" also slices.
+  `--design` opens the program on it, and `--design-fixture box` with a demo box in it,
+  also for `--screenshot`. The program still starts on Prepare.
 
 ### Fixed
 

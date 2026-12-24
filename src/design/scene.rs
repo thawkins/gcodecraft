@@ -239,6 +239,11 @@ impl Scene {
             .map(|j| f32::from_bits(j.progress.load(Ordering::Relaxed)))
     }
 
+    /// Whether everything in `doc` has been worked out, or found impossible.
+    pub fn is_current(&self, doc: &DesignDoc) -> bool {
+        self.job.is_none() && self.seen == Some(doc.revision())
+    }
+
     /// Goes up whenever any finished shape changes, for telling when to redraw.
     pub fn version(&self) -> u64 {
         self.version

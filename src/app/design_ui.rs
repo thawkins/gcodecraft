@@ -13,7 +13,7 @@ use crate::design::scene::Scene;
 use crate::design::shape_icon::ShapeIcon;
 use crate::design::tools::{self, Grip};
 use crate::design::view::{self, DesignView, ViewCache};
-use crate::design::{file, steps, BodyId, Design, DesignDoc, DesignError, Selection};
+use crate::design::{file, handoff, steps, BodyId, Design, DesignDoc, DesignError, Selection};
 use crate::geometry::Bounds;
 use crate::gizmo::{Frame, Handle, Tool};
 use crate::history::History;
@@ -442,6 +442,88 @@ impl GcodeCraftApp {
         };
     }
 
+    /// Puts the design's solids on Prepare's plate as one undo step there, replacing what
+    /// was sent before. Whether it did; the status bar says why not.
+    pub(super) fn send_design(&mut self) -> bool {
+        let tab = &mut self.design;
+        tab.settle();
+        tab.scene.update(&tab.doc);
+        let sent = if tab.is_working() {
+            Err("The design is still being worked out. Try again in a moment.".into())
+        } else {
+            handoff::objects(&tab.doc, &tab.scene)
+        };
+        let sent = match sent {
+            Ok(sent) => sent,
+            Err(why) => {
+                self.status = why;
+                return false;
+            }
+        };
+        let design = tab.doc.design();
+        let plate = design.active_plate;
+        // The first design plate goes to the first plate in Prepare, and so on.
+        let index = design.plates.iter().position(|p| p.id == plate);
+        let index = index.unwrap_or(0);
+        while self.plates.len() <= index {
+            self.plates.push(plates_ui::StoredPlate::default());
+        }
+        self.switch_plate(index);
+        self.note_changes(true);
+        self.cancel_slice();
+        let count = sent.objects.len();
+        handoff::replace(plate, &mut self.objects, sent.objects);
+        self.selected = None;
+        self.drag = Drag::None;
+        self.face_hover = None;
+        self.refresh_plate();
+        self.note_changes(true);
+        self.mode = Mode::Prepare;
+        let objects = |n: usize| match n {
+            1 => "1 object".to_string(),
+            n => format!("{n} objects"),
+        };
+        let mut status = format!("Sent {} to Prepare.", objects(count));
+        if sent.lowered > 0 {
+            status += &format!(
+                " {} set down on the plate; group shapes that belong together.",
+                objects(sent.lowered)
+            );
+        }
+        if let Some(i) = (0..self.objects.len()).find(|&i| !self.fits_on_plate(i)) {
+            status += &format!(" \"{}\" doesn't fit on the plate.", self.objects[i].name);
+        }
+        self.status = status;
+        true
+    }
+
+    /// "Slice plate" and "Send to Prepare", where Prepare has its own buttons.
+    fn design_buttons(&mut self, ui: &mut Ui) {
+        ui.spacing_mut().item_spacing.y = 8.0;
+        let size = egui::vec2(220.0, 36.0);
+        let ready = self.job.is_none() && !self.design.doc.design().bodies.is_empty();
+        let label = |text: &str| RichText::new(text).size(15.0).strong();
+        ui.add_enabled_ui(ready, |ui| {
+            let slice = egui::Button::new(label("Slice plate").color(Color32::WHITE))
+                .fill(theme::ACCENT_DARK);
+            let slice = ui.add_sized(size, slice);
+            if slice
+                .on_hover_text("Send the design to Prepare and slice the plate")
+                .clicked()
+                && self.send_design()
+            {
+                self.start_slice();
+            }
+            let send = ui.add_sized(size, egui::Button::new(label("Send to Prepare")));
+            if send
+                .on_hover_text("Put the design's solids on the plate, replacing those sent before")
+                .clicked()
+            {
+                self.send_design();
+            }
+        });
+    }
+
     /// The Design 3D view: the plate and the design's bodies. It shares the camera with
     /// Prepare and turns, pans and zooms the same way, but never shows or touches
     /// Prepare's models.
@@ -531,7 +613,14 @@ impl GcodeCraftApp {
             }
         }
         self.view_buttons(ui, rect, 0.0);
-        view_hint(ui, rect, rect.right(), HINT);
+        let buttons = egui::Rect::from_min_size(
+            egui::pos2(rect.right() - 240.0, rect.bottom() - 96.0),
+            egui::vec2(222.0, 90.0),
+        );
+        ui.scope_builder(egui::UiBuilder::new().max_rect(buttons), |ui| {
+            self.design_buttons(ui);
+        });
+        view_hint(ui, rect, buttons.left() - 16.0, HINT);
         let strip = egui::pos2(
             rect.left() + 10.0,
             rect.center().y - TOOL_STRIP_ABOVE_CENTRE,
@@ -795,5 +884,118 @@ mod tests {
         assert_eq!(press(Mode::Design, egui::Key::Delete, none), (1, true));
         assert_eq!(press(Mode::Design, egui::Key::Z, ctrl), (2, true));
         assert_eq!(press(Mode::Design, egui::Key::Y, ctrl), (1, true));
+    }
+    /// Waits for the design's shapes, as the page does while it is shown.
+    fn work_out(app: &mut GcodeCraftApp) {
+        app.design.settle();
+        app.design.scene.settle(&app.design.doc);
+    }
+
+    fn finish_slice(app: &mut GcodeCraftApp) {
+        let start = std::time::Instant::now();
+        while app.job.is_some() {
+            app.poll_slice(&egui::Context::default());
+            assert!(start.elapsed().as_secs() < 60, "still slicing");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
+    /// The specification's scenario A1: a box with a hole through it, sent and sliced.
+    #[test]
+    fn test_a_drilled_box_is_sent_and_sliced() {
+        use crate::design::group::{combine, GroupOp};
+        let mut app = GcodeCraftApp::for_tests();
+        app.add_shape(Primitive::DEFAULTS[0]);
+        app.add_shape(Primitive::DEFAULTS[1]);
+        app.design.toggle_hole();
+        app.design.change(|d| {
+            d.bodies[0].resize(Vec3::new(40.0, 40.0, 20.0));
+            let made = combine(GroupOp::Join, &d.bodies).expect("a shape");
+            let ids: Vec<BodyId> = d.bodies.iter().map(|b| b.id).collect();
+            d.group(&ids, made);
+        });
+        assert!(!app.send_design(), "not worked out yet");
+        assert!(app.objects.is_empty());
+        work_out(&mut app);
+        assert!(app.send_design(), "{}", app.status);
+        assert_eq!((app.mode, app.objects.len()), (Mode::Prepare, 1));
+        app.start_slice();
+        finish_slice(&mut app);
+        assert!(app.slice_is_current(), "{}", app.status);
+        let sliced = app.sliced.as_ref().expect("a slice");
+        assert!(sliced.gcode.estimate.layers > 50);
+        assert!(sliced.shared_text.contains("G1"));
+        // Nothing is printed inside the hole, which is 10 mm in radius.
+        let centre = (app.printer.bed_x / 2.0, app.printer.bed_y / 2.0);
+        let printed = |l: &str| {
+            let at = |axis: char| {
+                let mut words = l.split(' ');
+                words
+                    .find_map(|w| w.strip_prefix(axis))?
+                    .parse::<f32>()
+                    .ok()
+            };
+            let forward = l.starts_with("G1") && at('E')? > 0.0;
+            forward.then_some((at('X')? - centre.0, at('Y')? - centre.1))
+        };
+        let from_centre: Vec<f32> = sliced
+            .shared_text
+            .lines()
+            .filter_map(printed)
+            .map(|(x, y)| x.hypot(y))
+            .collect();
+        assert!(from_centre.len() > 1000);
+        let nearest = from_centre.iter().copied().fold(f32::MAX, f32::min);
+        assert!((9.9..11.0).contains(&nearest), "{nearest}");
+    }
+
+    #[test]
+    fn test_sending_is_one_undo_step_and_outdates_the_slice() {
+        let mut app = GcodeCraftApp::for_tests();
+        app.add_shape(Primitive::DEFAULTS[0]);
+        work_out(&mut app);
+        assert!(app.send_design());
+        app.start_slice();
+        finish_slice(&mut app);
+        assert!(app.slice_is_current());
+        // The same design again changes nothing.
+        assert!(app.send_design());
+        assert!(app.slice_is_current());
+        // A new shape with as many triangles and the same place does.
+        app.design
+            .change(|d| d.bodies[0].resize(Vec3::new(12.0, 12.0, 12.0)));
+        work_out(&mut app);
+        app.sliced.as_mut().expect("a slice").fingerprint.clear();
+        app.start_slice();
+        assert!(app.job.is_some());
+        assert!(app.send_design());
+        assert!(app.job.is_none(), "the running slice is dropped");
+        assert!(!app.slice_is_current() && app.sliced.is_some());
+        let width = |app: &GcodeCraftApp| app.objects[0].world_bounds().size().x.round();
+        assert_eq!(width(&app), 12.0);
+        app.undo();
+        assert_eq!(width(&app), 20.0);
+        app.undo();
+        assert!(app.objects.is_empty());
+        assert_eq!(app.design.doc.design().bodies.len(), 1, "the design stays");
+    }
+
+    #[test]
+    fn test_sent_objects_are_found_again_after_saving() {
+        let mut app = GcodeCraftApp::for_tests();
+        app.add_shape(Primitive::DEFAULTS[0]);
+        work_out(&mut app);
+        assert!(app.send_design());
+        app.selected = Some(0);
+        app.duplicate_selected();
+        let file = TempProject::new("sent");
+        app.save_to(&file.0);
+        let mut app = GcodeCraftApp::for_tests();
+        app.open_project(&file.0);
+        work_out(&mut app);
+        assert!(app.send_design());
+        // The copy made in Prepare stays; the object itself is not added twice.
+        let names: Vec<&str> = app.objects.iter().map(|o| o.name.as_str()).collect();
+        assert_eq!(names, ["Box", "Box copy"]);
     }
 }

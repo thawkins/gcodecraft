@@ -10,6 +10,7 @@
 //! window can warn that it may use features this version doesn't support.
 
 use crate::codec::base64_decode;
+use crate::design::handoff::Source;
 use crate::geometry::Vec3;
 use crate::layer_events::{LayerEvent, LayerEventKind};
 use crate::model::{Mesh, PlacedObject, Triangle};
@@ -99,6 +100,10 @@ fn objects_json(objects: &[PlacedObject]) -> Vec<Value> {
             }
             if !o.modifiers.is_empty() {
                 v["modifiers"] = o.modifiers.iter().map(|m| m.to_json()).collect();
+            }
+            if let Some(s) = o.source {
+                v["source_design"] =
+                    json!({ "plate": s.plate.to_string(), "body": s.body.to_string() });
             }
             v
         })
@@ -387,6 +392,13 @@ fn project_from(v: &Value) -> Result<Project, String> {
                 .flatten()
                 .filter_map(crate::modifier::Modifier::from_json)
                 .collect();
+            obj.source = o.get("source_design").and_then(|s| {
+                Some(Source {
+                    plate: text_of(s, "plate")?.parse().ok()?,
+                    body: text_of(s, "body")?.parse().ok()?,
+                    shape: 0,
+                })
+            });
             objects.push(obj);
         }
         Ok(objects)

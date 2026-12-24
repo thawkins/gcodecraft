@@ -13,6 +13,7 @@ pub mod body;
 pub mod file;
 pub mod fixture;
 pub mod group;
+pub mod handoff;
 pub mod kernel;
 pub mod outline;
 pub mod primitive;
@@ -44,6 +45,19 @@ macro_rules! id_type {
         impl fmt::Display for $name {
             fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
                 write!(f, concat!($letter, "{}"), self.0)
+            }
+        }
+
+        impl std::str::FromStr for $name {
+            type Err = String;
+
+            fn from_str(id: &str) -> Result<Self, String> {
+                let number = id.strip_prefix($letter).and_then(|n| n.parse().ok());
+                // Leaves room for new ids.
+                number
+                    .filter(|n| *n < u32::MAX / 2)
+                    .map(Self)
+                    .ok_or_else(|| format!("\"{id}\" is not a valid id."))
             }
         }
     };

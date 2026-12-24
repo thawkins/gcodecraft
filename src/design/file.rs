@@ -6,7 +6,7 @@
 use super::body::{Body, BodyKind};
 use super::group::{Group, GroupOp, Surface};
 use super::primitive::{Primitive, MIN_SIZE_MM};
-use super::{check_triangles, BodyId, Design, Plate, PlateId};
+use super::{check_triangles, Design, Plate};
 use crate::codec::{base64, base64_decode};
 use crate::geometry::Vec3;
 use crate::model::Mesh;
@@ -149,12 +149,12 @@ pub fn from_json(v: &Value) -> Result<Design, String> {
     design.plates = list(v, "plates")
         .map(|p| {
             Ok(Plate {
-                id: PlateId(number(text(p, "id")?, 'p')?),
+                id: text(p, "id")?.parse()?,
                 name: text(p, "name")?.into(),
             })
         })
         .collect::<Result<_, String>>()?;
-    design.active_plate = PlateId(number(text(v, "active_plate")?, 'p')?);
+    design.active_plate = text(v, "active_plate")?.parse()?;
     design.bodies = list(v, "bodies")
         .map(|b| body_from(b, &meshes))
         .collect::<Result<_, String>>()?;
@@ -174,15 +174,6 @@ fn list<'a>(v: &'a Value, key: &str) -> impl Iterator<Item = &'a Value> {
 fn text<'a>(v: &'a Value, key: &str) -> Result<&'a str, String> {
     let found = v.get(key).and_then(Value::as_str);
     found.ok_or_else(|| format!("Something in it has no \"{key}\"."))
-}
-
-/// The number in an id such as "b12".
-fn number(id: &str, letter: char) -> Result<u32, String> {
-    let number = id.strip_prefix(letter).and_then(|n| n.parse().ok());
-    // Leaves room for new ids.
-    number
-        .filter(|n| *n < u32::MAX / 2)
-        .ok_or_else(|| format!("\"{id}\" is not a valid id."))
 }
 
 fn vec3_from(v: &Value, key: &str, default: f32) -> Vec3 {
@@ -216,7 +207,7 @@ fn surface_from(m: &Value) -> Result<Surface, String> {
 }
 
 fn body_from(v: &Value, meshes: &[(&str, Surface)]) -> Result<Body, String> {
-    let id = BodyId(number(text(v, "id")?, 'b')?);
+    let id = text(v, "id")?.parse()?;
     let kind = match text(v, "kind")? {
         "primitive" => BodyKind::Primitive(shape_from(v)?),
         "mesh" => {
@@ -247,7 +238,7 @@ fn body_from(v: &Value, meshes: &[(&str, Surface)]) -> Result<Body, String> {
             .and_then(Value::as_str)
             .unwrap_or_default()
             .into(),
-        plate: PlateId(number(text(v, "plate")?, 'p')?),
+        plate: text(v, "plate")?.parse()?,
         kind,
         position: vec3_from(v, "position", 0.0),
         rotation: vec3_from(v, "rotation", 0.0),
@@ -332,7 +323,7 @@ fn shape_from(v: &Value) -> Result<Primitive, String> {
 mod tests {
     use super::super::group::combine;
     use super::super::scene::Scene;
-    use super::super::DesignDoc;
+    use super::super::{BodyId, DesignDoc};
     use super::*;
 
     /// One of each shape, a drilled and stretched group in a group, and a mesh used by
