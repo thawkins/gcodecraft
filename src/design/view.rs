@@ -3,6 +3,7 @@
 use super::body::Body;
 use super::scene::{Evaluated, Scene};
 use super::snap::Guide;
+use super::workplane::{Face, Workplane};
 use super::{BodyId, DesignDoc, Selection};
 use crate::geometry::{Bounds, Vec3};
 use crate::gizmo;
@@ -29,15 +30,17 @@ pub struct DesignView<'a> {
     pub hovered: Option<BodyId>,
 }
 
-/// The front-most body under `at`, or else the front-most one within a few points of it,
-/// with the point of it that was hit.
-pub fn pick(
-    cam: &Camera,
-    rect: Rect,
-    doc: &DesignDoc,
-    scene: &Scene,
-    at: Pos2,
-) -> Option<(BodyId, Vec3)> {
+/// What the mouse is on.
+#[derive(Clone, Copy, Debug)]
+pub struct Hit {
+    pub body: BodyId,
+    pub point: Vec3,
+    /// The triangle of the body's finished shape.
+    pub triangle: usize,
+}
+
+/// The front-most body under `at`, or else the front-most one within a few points of it.
+pub fn pick(cam: &Camera, rect: Rect, doc: &DesignDoc, scene: &Scene, at: Pos2) -> Option<Hit> {
     let front_most = |at: Pos2| {
         let (eye, dir) = cam.ray(at, rect);
         scene
@@ -45,9 +48,20 @@ pub fn pick(
             .filter(|(_, shape)| meets(&shape.bounds, eye, dir))
             .filter_map(|(body, shape)| {
                 let hit = PlacedObject::face_hit_triangles(&shape.mesh.triangles, eye, dir);
-                hit.map(|(_, along)| (body.id, eye + dir * along, along))
+                hit.map(|(triangle, along)| {
+                    let point = eye + dir * along;
+                    let body = body.id;
+                    (
+                        Hit {
+                            body,
+                            point,
+                            triangle,
+                        },
+                        along,
+                    )
+                })
             })
-            .min_by(|a, b| a.2.total_cmp(&b.2))
+            .min_by(|a, b| a.1.total_cmp(&b.1))
     };
     let around = |radius: f32| {
         (0..8)
@@ -55,12 +69,12 @@ pub fn pick(
                 let turn = std::f32::consts::FRAC_PI_4 * i as f32;
                 front_most(at + Vec2::angled(turn) * radius)
             })
-            .min_by(|a, b| a.2.total_cmp(&b.2))
+            .min_by(|a, b| a.1.total_cmp(&b.1))
     };
     front_most(at)
         .or_else(|| around(PICK_TOLERANCE / 2.0))
         .or_else(|| around(PICK_TOLERANCE))
-        .map(|(id, point, _)| (id, point))
+        .map(|(hit, _)| hit)
 }
 
 /// Whether a ray passes through a box, which is quicker to tell than through a mesh.
@@ -186,6 +200,53 @@ pub fn draw(
     }
 }
 
+/// Draws the workplane as a sheet of 10 mm squares, with an arrow the way it faces.
+pub fn draw_workplane(painter: &egui::Painter, cam: &Camera, rect: Rect, plane: &Workplane) {
+    const SQUARES: i32 = 5;
+    const SQUARE_MM: f32 = 10.0;
+    let view = View::new(cam, rect);
+    let on_screen = |x: f32, y: f32, z: f32| {
+        let p = plane.point(Vec3::new(x, y, z) * SQUARE_MM);
+        view.project(p).map(|(at, _)| at)
+    };
+    let line = |from: Option<Pos2>, to: Option<Pos2>, stroke: Stroke| {
+        if let (Some(from), Some(to)) = (from, to) {
+            painter.line_segment([from, to], stroke);
+        }
+    };
+    let end = SQUARES as f32;
+    for i in -SQUARES..=SQUARES {
+        let edge = i.abs() == SQUARES;
+        let color = theme::DESIGN_WORKPLANE;
+        let stroke = match edge {
+            true => Stroke::new(1.5, color),
+            false => Stroke::new(1.0, color.gamma_multiply(0.4)),
+        };
+        let at = i as f32;
+        line(on_screen(at, -end, 0.0), on_screen(at, end, 0.0), stroke);
+        line(on_screen(-end, at, 0.0), on_screen(end, at, 0.0), stroke);
+    }
+    if let (Some(from), Some(to)) = (on_screen(0.0, 0.0, 0.0), on_screen(0.0, 0.0, 1.5)) {
+        let stroke = Stroke::new(2.0, theme::DESIGN_WORKPLANE);
+        painter.arrow(from, to - from, stroke);
+    }
+}
+
+/// Fills in a face under the mouse.
+pub fn draw_face(painter: &egui::Painter, cam: &Camera, rect: Rect, face: &Face) {
+    let view = View::new(cam, rect);
+    for t in &face.triangles {
+        if let [Some(a), Some(b), Some(c)] = t.map(|p| view.project(p)) {
+            let fill = theme::DESIGN_WORKPLANE.gamma_multiply(0.6);
+            painter.add(Shape::convex_polygon(
+                vec![a.0, b.0, c.0],
+                fill,
+                Stroke::NONE,
+            ));
+        }
+    }
+}
+
 /// Draws dashed lines through what a dragged body snapped to.
 pub fn draw_guides(painter: &egui::Painter, cam: &Camera, rect: Rect, guides: &[Guide]) {
     let view = View::new(cam, rect);
@@ -279,7 +340,7 @@ mod tests {
 
     fn picked(doc: &DesignDoc, scene: &Scene, at: Pos2) -> Option<BodyId> {
         let (cam, rect) = view();
-        pick(&cam, rect, doc, scene, at).map(|(id, _)| id)
+        pick(&cam, rect, doc, scene, at).map(|hit| hit.body)
     }
 
     #[test]

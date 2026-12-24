@@ -6,6 +6,7 @@
 use super::body::{Body, BodyKind};
 use super::group::{Group, GroupOp, Surface};
 use super::primitive::Primitive;
+use super::workplane::Workplane;
 use super::{Design, Plate};
 use crate::codec::{base64, base64_decode};
 use crate::geometry::Vec3;
@@ -25,7 +26,7 @@ pub fn to_json(design: &Design) -> Value {
         .map(|b| body_json(b, &mut meshes))
         .collect();
     let plates = design.plates.iter();
-    json!({
+    let mut v = json!({
         "version": VERSION,
         "name": design.name,
         "units": "mm",
@@ -42,7 +43,15 @@ pub fn to_json(design: &Design) -> Value {
                 "mesh": base64(&mesh_bytes(&s.mesh().triangles)),
             }))
             .collect::<Vec<Value>>(),
-    })
+    });
+    if let Some(plane) = &design.workplane {
+        v["workplane"] = json!({
+            "base": vec3_json(plane.base),
+            "offset": plane.offset,
+            "rotation": vec3_json(plane.rotation),
+        });
+    }
+    v
 }
 
 fn mesh_id(index: usize) -> String {
@@ -158,6 +167,16 @@ pub fn from_json(v: &Value) -> Result<Design, String> {
     design.bodies = list(v, "bodies")
         .map(|b| body_from(b, &meshes))
         .collect::<Result<_, String>>()?;
+    design.workplane = v.get("workplane").map(|w| {
+        let offset = w.get("offset").and_then(Value::as_f64);
+        let mut plane = Workplane {
+            base: vec3_from(w, "base", 0.0),
+            offset: offset.unwrap_or(0.0) as f32,
+            rotation: vec3_from(w, "rotation", 0.0),
+        };
+        plane.clamp();
+        plane
+    });
     design.validate().map_err(|e| e.to_string())?;
     let mut last = design.plates.iter().map(|p| p.id.0).max().unwrap_or(0);
     for body in &design.bodies {
@@ -348,6 +367,11 @@ mod tests {
         let baked = d.duplicate(outer).expect("a copy");
         d.bake(baked);
         d.duplicate(baked).expect("a copy");
+        let slope = Vec3::new(0.3, -0.5, 0.8);
+        d.workplane = Some(Workplane {
+            offset: 2.5,
+            ..Workplane::facing(Vec3::new(3.0, 4.0, 5.0), slope)
+        });
         d
     }
 

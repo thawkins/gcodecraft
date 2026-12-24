@@ -17,10 +17,13 @@ pub enum Tool {
     Rotate,
     /// Lay the part flat on the face clicked (no handles).
     Face,
+    /// Put the Design view's workplane on the face clicked (no handles).
+    Workplane,
 }
 
 impl Tool {
-    pub const ALL: [Tool; 4] = [Self::Move, Self::Scale, Self::Rotate, Self::Face];
+    /// The tools Prepare has.
+    pub const PREPARE: [Tool; 4] = [Self::Move, Self::Scale, Self::Rotate, Self::Face];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -28,6 +31,7 @@ impl Tool {
             Self::Scale => "Scale",
             Self::Rotate => "Rotate",
             Self::Face => "Face",
+            Self::Workplane => "Workplane",
         }
     }
 
@@ -37,6 +41,7 @@ impl Tool {
             Self::Scale => "S",
             Self::Rotate => "R",
             Self::Face => "F",
+            Self::Workplane => "W",
         }
     }
 }
@@ -189,7 +194,7 @@ pub fn handles(tool: Tool) -> Vec<Handle> {
         Tool::Move => vec![Handle::MoveX, Handle::MoveY],
         Tool::Scale => (0..8).map(Handle::ScaleCorner).collect(),
         Tool::Rotate => vec![Handle::RotateX, Handle::RotateY, Handle::RotateZ],
-        Tool::Face => Vec::new(),
+        Tool::Face | Tool::Workplane => Vec::new(),
     }
 }
 

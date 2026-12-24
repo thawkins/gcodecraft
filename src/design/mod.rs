@@ -19,12 +19,14 @@ pub mod snap;
 pub mod steps;
 pub mod tools;
 pub mod view;
+pub mod workplane;
 
 use crate::geometry::Vec3;
 use body::{Body, BodyKind};
 use std::collections::HashSet;
 use std::fmt;
 use std::sync::atomic::{AtomicU64, Ordering};
+use workplane::Workplane;
 
 /// The most bodies a design may hold, counting those in groups.
 pub const MAX_BODIES: usize = 2000;
@@ -127,6 +129,8 @@ pub struct Design {
     pub plates: Vec<Plate>,
     /// Those in a group are held by the group.
     pub bodies: Vec<Body>,
+    /// Where new shapes go; on the plate when there is none.
+    pub workplane: Option<Workplane>,
     /// The number for the next id. It only goes up, so a deleted item's id never comes
     /// back as something else.
     next_id: u32,
@@ -144,6 +148,7 @@ impl Default for Design {
                 name: "Plate 1".into(),
             }],
             bodies: Vec::new(),
+            workplane: None,
             next_id: 2,
         }
     }
@@ -156,11 +161,15 @@ impl Design {
         id
     }
 
-    /// Adds a body of this shape at the middle of the active plate, standing on it, and
-    /// returns its id.
+    /// Adds a body of this shape at the middle of the workplane, or else of the active
+    /// plate, standing on it, and returns its id.
     pub fn add_primitive(&mut self, shape: primitive::Primitive) -> BodyId {
         let id = BodyId(self.take_id());
-        self.bodies.push(Body::new(id, self.active_plate, shape));
+        let mut body = Body::new(id, self.active_plate, shape);
+        if let Some(plane) = &self.workplane {
+            plane.place(&mut body);
+        }
+        self.bodies.push(body);
         id
     }
 
@@ -300,6 +309,7 @@ impl DesignDoc {
         let mut design = self.design.clone();
         let answer = change(&mut design);
         design.bodies.iter_mut().for_each(Body::clamp);
+        design.workplane.iter_mut().for_each(Workplane::clamp);
         design.validate()?;
         self.design = design;
         self.revision = next_revision();

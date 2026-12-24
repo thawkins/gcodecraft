@@ -3,13 +3,14 @@
 
 use super::body::Body;
 use super::snap::{Axis, Guide, Targets};
+use super::workplane::Workplane;
 use crate::geometry::{Bounds, Vec3};
 use crate::gizmo::{self, Frame, Handle, Tool};
 use crate::view3d::Camera;
 use eframe::egui::{Modifiers, Pos2, Rect};
 
 /// The tools the Design view has so far.
-pub const TOOLS: [Tool; 3] = [Tool::Move, Tool::Scale, Tool::Rotate];
+pub const TOOLS: [Tool; 4] = [Tool::Move, Tool::Scale, Tool::Rotate, Tool::Workplane];
 /// A ring turns a body in steps of this many degrees.
 const TURN_STEP: f32 = 15.0;
 /// Sizes that do not snap change in steps of this many mm.
@@ -22,7 +23,7 @@ pub fn handles(tool: Tool) -> Vec<Handle> {
     match tool {
         Tool::Move => handles.push(Handle::MoveZ),
         Tool::Scale => handles.extend((0..6).map(Handle::ScaleSide)),
-        Tool::Rotate | Tool::Face => {}
+        Tool::Rotate | Tool::Face | Tool::Workplane => {}
     }
     handles
 }
@@ -32,7 +33,7 @@ pub fn handles(tool: Tool) -> Vec<Handle> {
 pub fn frame(tool: Tool, body: &Body, bounds: &Bounds) -> Frame {
     match tool {
         Tool::Scale => own_frame(body),
-        Tool::Move | Tool::Rotate | Tool::Face => Frame::from(bounds),
+        Tool::Move | Tool::Rotate | Tool::Face | Tool::Workplane => Frame::from(bounds),
     }
 }
 
@@ -47,8 +48,9 @@ fn own_frame(body: &Body) -> Frame {
 /// What the mouse took hold of.
 #[derive(Clone, Copy, Debug)]
 pub enum Grip {
-    /// The body itself, at this height above the plate: it slides level.
-    Body { height: f32 },
+    /// The body itself, at this point of it. It slides along the workplane or the plate,
+    /// whose upper side faces `up`.
+    Body { at: Vec3, up: Vec3 },
     /// A handle of the box shown around the body.
     Handle(Handle, Frame),
 }
@@ -119,13 +121,20 @@ impl Drag {
         };
         let mut body = self.body.clone();
         let (handle, frame) = match self.grip {
-            Grip::Body { height } => {
-                let on_level = |p: Pos2| cam.level_point(p, rect, height);
-                let mut by = on_level(at)? - on_level(self.from)?;
+            Grip::Body { at: held, up } => {
+                let on_plane = |p: Pos2| gizmo::plane_point(cam, rect, held, up, p);
+                let by = on_plane(at)? - on_plane(self.from)?;
+                let plane = Workplane::facing(held, up);
+                let (x, y) = (plane.axis(0), plane.axis(1));
+                let (mut across, mut along) = (by.dot(x), by.dot(y));
                 if keys.shift {
-                    keep_larger(&mut by.x, &mut by.y);
+                    keep_larger(&mut across, &mut along);
                 }
-                let (by, guides) = snapped(Vec3::new(by.x, by.y, 0.0));
+                // On a slope, lining up with something level would leave the slope.
+                let (by, guides) = match Axis::along(up) {
+                    Some(_) => snapped(x * across + y * along),
+                    None => (x * step(across) + y * step(along), Vec::new()),
+                };
                 body.position = body.position + by;
                 return Some(Dragged { body, guides });
             }
@@ -215,6 +224,8 @@ mod tests {
     use super::*;
     use eframe::egui::vec2;
 
+    const UP: Vec3 = Vec3::new(0.0, 0.0, 1.0);
+
     fn view() -> (Camera, Rect) {
         let rect = Rect::from_min_size(Pos2::ZERO, vec2(1200.0, 800.0));
         (Camera::for_plate(220.0, 220.0), rect)
@@ -270,7 +281,7 @@ mod tests {
         let start = Vec3::new(3.0, -10.0, 15.0);
         let drag = Drag {
             body: block(),
-            grip: Grip::Body { height: 15.0 },
+            grip: Grip::Body { at: start, up: UP },
             from: at(start),
             bounds: block().bounds(),
             targets: Targets::default(),
@@ -381,7 +392,10 @@ mod tests {
         let frame = own_frame(&body);
         let (grip, start) = match handle {
             Some(handle) => (Grip::Handle(handle, frame), frame.point(handle.direction())),
-            None => (Grip::Body { height: 20.0 }, Vec3::new(0.0, 0.0, 20.0)),
+            None => {
+                let top = Vec3::new(0.0, 0.0, 20.0);
+                (Grip::Body { at: top, up: UP }, top)
+            }
         };
         let drag = Drag {
             bounds: body.bounds(),
@@ -404,6 +418,29 @@ mod tests {
         assert!(free.guides.is_empty());
         let locked = drag_beside(None, by, Modifiers::SHIFT);
         assert!(near(locked.body.position, Vec3::new(20.0, 0.0, 10.0)));
+    }
+
+    #[test]
+    fn test_a_dragged_body_slides_along_the_workplane() {
+        let (cam, rect) = view();
+        let at = |p: Vec3| cam.project(p, rect).expect("in view").0;
+        let start = Vec3::new(0.0, -10.0, 10.0);
+        // An upright plane facing the front, and one that slopes up to the back.
+        for (up, by) in [
+            (Vec3::new(0.0, -1.0, 0.0), Vec3::new(12.0, 0.0, 8.0)),
+            (Vec3::new(0.0, -0.6, 0.8), Vec3::new(5.0, 8.0, 6.0)),
+        ] {
+            let drag = Drag {
+                body: block(),
+                grip: Grip::Body { at: start, up },
+                from: at(start),
+                bounds: block().bounds(),
+                targets: Targets::default(),
+            };
+            let moved = drag.to(&cam, rect, at(start + by), Modifiers::NONE);
+            let moved = moved.expect("a result").body.position - block().position;
+            assert!(near(moved, by), "{moved:?}");
+        }
     }
 
     #[test]

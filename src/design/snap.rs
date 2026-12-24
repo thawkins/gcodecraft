@@ -125,7 +125,10 @@ impl Targets {
     pub fn shift(&self, bounds: &Bounds, by: Vec3, mm_per_point: f32) -> (Vec3, Vec<Guide>) {
         let mut shift = by;
         let mut hits: Vec<&Target> = Vec::new();
-        for axis in Axis::ALL.into_iter().filter(|a| a.of(by) != 0.0) {
+        for axis in Axis::ALL
+            .into_iter()
+            .filter(|a| a.of(by).abs() > SAME_PLACE)
+        {
             let low = axis.of(bounds.min) + axis.of(by);
             let size = axis.of(bounds.size());
             let parts = [(low, false), (low + size, false), (low + size / 2.0, true)];
