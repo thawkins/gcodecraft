@@ -14,6 +14,12 @@ Projects use the `.gcodecraft` JSON format. A project stores model meshes, plate
 printer and filament settings, process settings, layer events, and the selected
 printer device without passwords.
 
+A top-level Design tab, placed before Prepare, adds native model creation with the
+functional scope of the Layerling CAD package (implemented in Rust, no Layerling code);
+finished designs are saved in the project and sent to Prepare as plate objects. Its
+specification is [docs/DESIGN_TAB_SPEC.md](docs/DESIGN_TAB_SPEC.md) and its plan is
+[docs/DESIGN_TAB_PLAN.md](docs/DESIGN_TAB_PLAN.md).
+
 Pushing a `v<version>` tag matching `Cargo.toml` builds Linux x86_64 packages and
 archive, a macOS arm64 archive, and Windows x86_64 packages and archive, then
 publishes them as a GitHub Release.
