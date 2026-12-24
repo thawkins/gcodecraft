@@ -3,17 +3,13 @@
 //!
 //! A `DesignDoc` can only be changed through `DesignDoc::edit`, which tidies the numbers,
 //! checks the result and refuses the whole edit when it breaks a rule.
-//!
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "used by the shapes and groups of milestone M1")
-)]
 
 pub mod body;
 pub mod file;
 pub mod fixture;
 pub mod group;
 pub mod handoff;
+pub mod io;
 pub mod kernel;
 pub mod outline;
 pub mod primitive;
@@ -23,6 +19,7 @@ pub mod steps;
 pub mod tools;
 pub mod view;
 
+use crate::geometry::Vec3;
 use body::{Body, BodyKind};
 use std::collections::HashSet;
 use std::fmt;
@@ -163,6 +160,20 @@ impl Design {
     pub fn add_primitive(&mut self, shape: primitive::Primitive) -> BodyId {
         let id = BodyId(self.take_id());
         self.bodies.push(Body::new(id, self.active_plate, shape));
+        id
+    }
+
+    /// Adds a solid body with its middle at `position` on the active plate, and returns its
+    /// id.
+    fn add_body(&mut self, name: String, kind: BodyKind, position: Vec3) -> BodyId {
+        let id = BodyId(self.take_id());
+        let shape = primitive::Primitive::DEFAULTS[0];
+        self.bodies.push(Body {
+            name,
+            kind,
+            position,
+            ..Body::new(id, self.active_plate, shape)
+        });
         id
     }
 

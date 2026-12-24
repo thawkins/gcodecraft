@@ -5,8 +5,8 @@
 
 use super::body::{Body, BodyKind};
 use super::group::{Group, GroupOp, Surface};
-use super::primitive::{Primitive, MIN_SIZE_MM};
-use super::{check_triangles, Design, Plate};
+use super::primitive::Primitive;
+use super::{Design, Plate};
 use crate::codec::{base64, base64_decode};
 use crate::geometry::Vec3;
 use crate::model::Mesh;
@@ -192,18 +192,8 @@ fn colour_from(text: &str) -> Option<[u8; 3]> {
 
 fn surface_from(m: &Value) -> Result<Surface, String> {
     let bytes = base64_decode(text(m, "mesh")?);
-    let mesh = bytes
-        .and_then(|b| mesh_from_bytes(&b))
-        .map(|triangles| Mesh { triangles })
-        .filter(|m| m.is_finite() && !m.triangles.is_empty())
-        .ok_or("A mesh in it is damaged.")?;
-    check_triangles(mesh.triangles.len()).map_err(|e| e.to_string())?;
-    let (surface, _) = Surface::centred(mesh);
-    let size = surface.size();
-    if size.x.min(size.y).min(size.z) < MIN_SIZE_MM {
-        return Err("A mesh in it is flat.".into());
-    }
-    Ok(surface)
+    let triangles = bytes.and_then(|b| mesh_from_bytes(&b)).unwrap_or_default();
+    Surface::checked(Mesh { triangles }).map(|(surface, _)| surface)
 }
 
 fn body_from(v: &Value, meshes: &[(&str, Surface)]) -> Result<Body, String> {
@@ -322,6 +312,7 @@ fn shape_from(v: &Value) -> Result<Primitive, String> {
 #[cfg(test)]
 mod tests {
     use super::super::group::combine;
+    use super::super::primitive::MIN_SIZE_MM;
     use super::super::scene::Scene;
     use super::super::{BodyId, DesignDoc};
     use super::*;

@@ -132,8 +132,7 @@ impl Mesh {
         Ok(Mesh { triangles })
     }
 
-    /// Writes the mesh as a binary STL (tests only).
-    #[cfg(test)]
+    /// The mesh as a binary STL file.
     pub fn to_binary_stl(&self) -> Vec<u8> {
         let mut out = vec![0u8; 80];
         out.extend_from_slice(&(self.triangles.len() as u32).to_le_bytes());

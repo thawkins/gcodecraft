@@ -21,6 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   unsaved changes to it. A project with a design has format version 3; other projects
   are written as before. "Send to Prepare" puts the solids on the plate, and sending
   again replaces them but keeps their print settings; "Slice plate" also slices.
+  STL, OBJ and 3MF files opened or dropped on the Design page become shapes, and the
+  design can be exported as STL, OBJ or 3MF.
   `--design` opens the program on it, and `--design-fixture box` with a demo box in it,
   also for `--screenshot`. The program still starts on Prepare.
 

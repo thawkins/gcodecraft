@@ -41,6 +41,23 @@ impl Surface {
         (surface, middle)
     }
 
+    /// Takes in a mesh from a file, as `centred` does, if it can be used.
+    pub(super) fn checked(mesh: Mesh) -> Result<(Self, Vec3), String> {
+        if !mesh.is_finite() || mesh.triangles.is_empty() {
+            return Err("The mesh is damaged.".into());
+        }
+        check_triangles(mesh.triangles.len()).map_err(|e| e.to_string())?;
+        let (surface, middle) = Self::centred(mesh);
+        let size = surface.size;
+        if size.x.min(size.y).min(size.z) < MIN_SIZE_MM {
+            return Err("The mesh is flat.".into());
+        }
+        if size.x.max(size.y).max(size.z) > MAX_SIZE_MM {
+            return Err("The mesh is too large.".into());
+        }
+        Ok((surface, middle))
+    }
+
     /// The triangles.
     pub fn mesh(&self) -> &Mesh {
         &self.mesh

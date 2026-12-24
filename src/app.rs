@@ -11,6 +11,7 @@ mod project_ui;
 mod settings_ui;
 
 use crate::design::group::GroupOp;
+use crate::design::io::import;
 use crate::device_ui::{DevicePage, PrintJob};
 use crate::gcode::GcodeOutput;
 use crate::geometry::Vec3;
@@ -481,6 +482,14 @@ impl GcodeCraftApp {
         if let Some(p) = paths.iter().find(|p| crate::project::is_project(p)) {
             self.request(project_ui::ProjectAction::Open(Some(p.clone())));
         }
+        if self.mode == Mode::Design {
+            let models = paths.iter().filter(|p| !crate::project::is_project(p));
+            let models: Vec<PathBuf> = models.cloned().collect();
+            if !models.is_empty() {
+                self.ask_file(move || Some(dialogs::Picked::DesignModels(import(&models))));
+            }
+            return;
+        }
         for path in paths.iter().filter(|p| !crate::project::is_project(p)) {
             match Mesh::load(path) {
                 Ok(mesh) => {
@@ -511,18 +520,24 @@ impl GcodeCraftApp {
         }
     }
 
+    /// Asks for models to add: to the design on the Design page, to the plate otherwise.
     fn open_dialog(&mut self) {
         if self.screenshot.is_some() {
             return;
         }
-        self.ask_file(|| {
-            rfd::FileDialog::new()
+        let to_design = self.mode == Mode::Design;
+        self.ask_file(move || {
+            let paths = rfd::FileDialog::new()
                 .add_filter(
                     "3D models (STL, OBJ, 3MF)",
                     &["stl", "STL", "obj", "OBJ", "3mf", "3MF"],
                 )
-                .pick_files()
-                .map(dialogs::Picked::Models)
+                .pick_files()?;
+            Some(if to_design {
+                dialogs::Picked::DesignModels(import(&paths))
+            } else {
+                dialogs::Picked::Models(paths)
+            })
         });
     }
 
