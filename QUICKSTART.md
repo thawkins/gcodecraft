@@ -23,6 +23,9 @@ cargo run --release -- model.stl other.3mf
 5. Press `Ctrl+K` to find any other tool, shape or command by its name.
 6. Click **Slice plate**, or **Send to Prepare** to change print settings first.
 
+The [design, slice and print manual](docs/DESIGN_MANUAL.md) has six worked examples with
+screenshots.
+
 To see a finished example, a bracket with three screw holes:
 
 ```bash
