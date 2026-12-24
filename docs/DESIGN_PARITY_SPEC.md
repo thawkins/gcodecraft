@@ -73,11 +73,11 @@ gives every outline a height, so that the result is a printable solid.
 | Line | Flat line with a line width | P2, done |
 | Polyline / Path | Sketch, extruded; an open line is swept | Main |
 | Text | Text | Main; installed fonts, bold, italic and lines in P4 |
-| Gear | Gear, from 6 teeth | Main; list of modules in P3 |
-| Sprocket | Sprocket: pitch, teeth, roller, width, bore | P3 |
-| Timing pulley | GT2 pulley | Main; the other belts in P3 |
+| Gear | Gear, from 6 teeth | Main; list of modules in P3, done |
+| Sprocket | Sprocket: pitch, teeth, roller, width, bore | P3, done |
+| Timing pulley | GT2 pulley | Main; the other belts in P3, done |
 | Slot | Rectangle with Slot | P2, done |
-| L-bracket, U-bracket | Ready-made parts | P3 |
+| L-bracket, U-bracket | Ready-made parts | P3, done |
 | Raster image | Relief | P12, section 7.1 |
 | Image mask | Intersect a relief with a shape | Main, once P12 is there |
 | Shade | Hatch, made from a sketch | P13, section 7.3 |
@@ -101,7 +101,7 @@ because main covers them; the plan lists each one with its place in main.
 | FR-17.7 | The Draw tool's options say what new shapes get: Solid or Pocket, height (10 mm at first) and line width (2 mm at first). | P6 |
 | FR-17.8 | A pocket drawn over exactly one visible, unlocked solid is grouped with it in the same undo step, tops level. Otherwise it is added alone, and the status bar says that it cuts nothing until it is grouped. | P6 |
 | FR-18.4 | With several shapes selected, position acts on their common box, a typed turn goes about its middle, and a value that differs shows `---`. A change applies to all of them in one undo step, and to the shapes it was typed for. | P7 |
-| FR-18.6 | Standard gear modules, chains and belts are offered as lists. Other values can be typed. | P3 |
+| FR-18.6 | Standard gear modules, chains and belts are offered as lists. Other values can be typed. | P3, done |
 | FR-18.7 | X and Y can be locked to each other while a size is typed. | P7 |
 | FR-19.5 | Cut, Copy and Paste. Paste puts the copies' middle on the point that was right-clicked, or 10 mm to the right and back when the keyboard is used. | P9 |
 | FR-19.6 | Turn by 45 and 90 (each way) and 180 degrees from the right-click menu, about the upright line through the selection's middle. | P9 |
@@ -136,9 +136,9 @@ because main covers them; the plan lists each one with its place in main.
 | Path | Corners and closing are changed in the sketch | Main |
 | Text | Content, font, letter height in mm instead of points | Main; bold, italic, installed fonts and lines in P4 |
 | Polygon | Sides, 3 to 256 | P2, done |
-| Gear | Module, teeth, pressure angle, bore | Main; list of modules in P3 |
-| Sprocket | Chain list, pitch, teeth (3 to 500), roller diameter, width, bore | P3 |
-| Timing pulley | Belt list, pitch, teeth (6 to 500), belt width, bore | P3 |
+| Gear | Module, teeth, pressure angle, bore | Main; list of modules in P3, done |
+| Sprocket | Chain list, pitch, teeth (3 to 500), roller diameter, width, bore | P3, done |
+| Timing pulley | Belt list, pitch, teeth (6 to 500), belt width, bore | P3, done |
 
 A chain from the list sets both the pitch and the roller diameter. gcodekit6 keeps a second table
 for a typed pitch that disagrees with its own list, so a typed pitch leaves the roller alone here.
@@ -199,7 +199,7 @@ Rules at handoff:
 | Rectangle, Circle, Line, Ellipse, Triangle, Polygon | One click adds the shape; the Draw tool drags it out | P2, done, and P6 |
 | Polyline | Sketch tool (K) | Main |
 | Text, Gear | One click adds it | Main |
-| Sprocket | One click adds it | P3 |
+| Sprocket | One click adds it | P3, done |
 | Shape Gallery | Buttons with size lists, command search, My shapes | Main |
 | Laser 2D / CNC 3D | None (section 2) | - |
 | Tool settings, Stock settings | Options of the Draw tool; the printer sets the plate | P6 |

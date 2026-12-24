@@ -20,7 +20,7 @@ P3 to P16 were compared with the code at `c18a11d` (main `0c2ebef` merged). What
 |---|---|
 | P1 Outlines and extrusion | Replaced by main |
 | P2 Flat shapes | Done |
-| P3 Sprocket, timing belts, brackets | Smaller: gears and GT2 pulleys dropped |
+| P3 Sprocket, timing belts, brackets | Done |
 | P4 Text | Smaller: only installed fonts, bold, italic and lines |
 | P5 Profile bodies and project file | **Dropped** |
 | P6 Drawing tools | Smaller: only dragging out a flat shape |
@@ -88,7 +88,7 @@ P3 to P16 were compared with the code at `c18a11d` (main `0c2ebef` merged). What
 ## Order
 
 The tasks do not depend on each other and can be done in any order, one at a time, except that
-P16 is last. They are listed by number. P3, P9 and P11 are the smallest.
+P16 is last. They are listed by number. P9 and P11 are the smallest.
 
 ---
 
@@ -205,6 +205,8 @@ Rules:
 
 ### Task P3: Sprocket, timing belts and brackets
 
+Done 2026-12-24. The bracket holes run along the height of the walls, as in gcodekit6's flat outline.
+
 **Files:**
 - Create: `src/design/parts/brackets.rs`
 - Modify: `src/design/parts/gears.rs`, `src/design/parts/pulleys.rs`, `src/design/parts.rs` (`mod`, `SORTS`)
@@ -227,7 +229,7 @@ Both new wheels use main's 5 mm bore, as gcodekit6's 10 mm does not fit the MXL 
 Port the outlines from gcodekit6 `parametric_shapes.rs`, without `lyon`. The timing teeth are
 gcodekit6's approximation, 1.27 mm deep for every belt; the label says so.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 | Test | Asserts |
 |---|---|
@@ -241,10 +243,10 @@ gcodekit6's approximation, 1.27 mm deep for every belt; the label says so.
 
 `test_every_part_is_closed_in_every_size_and_comes_back_from_the_file` covers closed solids and saving.
 
-- [ ] **Step 2:** Run `cargo nextest run -E 'test(design::parts)'`. Expected: fails to compile.
-- [ ] **Step 3:** Implement.
-- [ ] **Step 4:** Run again. Expected: PASS. Look at a `--design --screenshot` picture of the buttons.
-- [ ] **Step 5:** Commit: `feat: add sprocket, timing pulley and brackets to the Design tab`.
+- [x] **Step 2:** Run `cargo nextest run -E 'test(design::parts)'`. Expected: fails to compile.
+- [x] **Step 3:** Implement.
+- [x] **Step 4:** Run again. Expected: PASS. Look at a `--design --screenshot` picture of the buttons.
+- [x] **Step 5:** Commit: `feat: add sprocket, timing pulley and brackets to the Design tab`.
 
 ---
 
