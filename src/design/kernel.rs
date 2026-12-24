@@ -1,14 +1,44 @@
-//! The geometry kernel behind the Design tab: joins, cuts and intersects closed solids.
+//! The geometry kernel behind the Design tab: joins, cuts and intersects closed solids,
+//! works on flat shapes and extrudes them.
 //!
 //! Everything else works through the `Kernel` trait, so the library doing the geometry
 //! can be replaced without touching the rest of the design code.
 
+use crate::design::flat::{arc_steps, Contour, Outline, P2};
 use crate::geometry::Vec3;
 use crate::model::Mesh;
+use manifold_rust::cross_section::CrossSection;
+use manifold_rust::linalg::Vec2;
 use std::collections::HashMap;
+
+/// A flat shape held by a geometry library.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "Task P2 puts these shapes to use")
+)]
+pub trait Flat: Sized {
+    /// Takes the closed contours, wound as `Outline::even_odd` leaves them.
+    fn from_outline(outline: &Outline) -> Self;
+    /// The shape's contours.
+    fn to_outline(&self) -> Outline;
+    /// Both shapes as one.
+    fn union(&self, other: &Self) -> Self;
+    /// This shape with `other` cut out of it.
+    fn difference(&self, other: &Self) -> Self;
+    /// Only the area both shapes share.
+    fn intersection(&self, other: &Self) -> Self;
+    /// Grown outwards with round corners, or shrunk for a negative distance.
+    fn offset(&self, distance: f64) -> Self;
+    /// A line drawn `width` wide, with round ends and joins.
+    fn stroke(points: &[P2], width: f64) -> Self;
+    /// Whether nothing is left.
+    fn is_empty(&self) -> bool;
+}
 
 /// A closed solid held by a geometry library.
 pub trait Kernel: Sized {
+    /// The flat shapes this kernel works with.
+    type Flat: Flat;
     /// Takes a closed mesh in; a mesh that is open or not a solid gives an error.
     fn from_mesh(mesh: &Mesh) -> Result<Self, String>;
     /// The solid's surface as triangles.
@@ -21,6 +51,19 @@ pub trait Kernel: Sized {
     fn difference(&self, other: &Self) -> Self;
     /// Only the space both solids share.
     fn intersection(&self, other: &Self) -> Self;
+    /// A solid standing on z = 0; an empty shape or a height that is not above
+    /// zero gives an error.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "Task P2 puts these shapes to use")
+    )]
+    fn extrude(flat: &Self::Flat, height: f64) -> Result<Self, String>;
+    /// The area the solid covers seen from above.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "Task P2 puts these shapes to use")
+    )]
+    fn shadow(&self) -> Self::Flat;
 }
 
 /// Turns loose triangles into shared points (x, y, z in a row) and three point numbers
@@ -50,8 +93,12 @@ fn soup(points: &[f64], stride: usize, corners: impl Iterator<Item = usize>) -> 
             Vec3::new(p[0] as f32, p[1] as f32, p[2] as f32)
         })
         .collect();
+    // A triangle with a repeated corner has no area, and would read as an open edge.
+    let triangles = corners.as_chunks::<3>().0.iter().copied();
     Mesh {
-        triangles: corners.as_chunks::<3>().0.to_vec(),
+        triangles: triangles
+            .filter(|[a, b, c]| a != b && b != c && c != a)
+            .collect(),
     }
 }
 
@@ -69,10 +116,101 @@ pub fn is_watertight(mesh: &Mesh) -> bool {
     !edges.is_empty() && edges.values().all(|n| *n == 0)
 }
 
+/// How many sides `manifold-rust` should give a circle of this radius. A multiple
+/// of four puts points on both axes, so bounds come out exact.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "Task P2 puts these shapes to use")
+)]
+fn circle_sides(radius: f64) -> i32 {
+    arc_steps(radius, 360.0).next_multiple_of(4) as i32
+}
+
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "Task P2 puts these shapes to use")
+)]
+fn finite(p: &P2) -> bool {
+    p[0].is_finite() && p[1].is_finite()
+}
+
+/// A flat shape in `manifold-rust`.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "Task P2 puts these shapes to use")
+)]
+pub struct RustFlat(CrossSection);
+
+impl Flat for RustFlat {
+    fn from_outline(outline: &Outline) -> Self {
+        let polygons = outline
+            .contours
+            .iter()
+            .filter(|c| c.closed && c.points.len() >= 3 && c.points.iter().all(finite))
+            .map(|c| c.points.iter().map(|p| Vec2::new(p[0], p[1])).collect())
+            .collect();
+        Self(CrossSection::new(polygons))
+    }
+
+    fn to_outline(&self) -> Outline {
+        let contours = self
+            .0
+            .to_polygons()
+            .into_iter()
+            .map(|polygon| Contour {
+                points: polygon.into_iter().map(|p| [p.x, p.y]).collect(),
+                closed: true,
+            })
+            .collect();
+        Outline { contours }
+    }
+
+    fn union(&self, other: &Self) -> Self {
+        Self(self.0.union(&other.0))
+    }
+
+    fn difference(&self, other: &Self) -> Self {
+        Self(self.0.difference(&other.0))
+    }
+
+    fn intersection(&self, other: &Self) -> Self {
+        Self(self.0.intersection(&other.0))
+    }
+
+    fn offset(&self, distance: f64) -> Self {
+        if !distance.is_finite() {
+            return Self(CrossSection::default());
+        }
+        // 1 is round joins; the mitre limit (2.0) is not used by them.
+        let sides = circle_sides(distance);
+        Self(self.0.offset_with_params(distance, 1, 2.0, sides))
+    }
+
+    fn stroke(points: &[P2], width: f64) -> Self {
+        let radius = width / 2.0;
+        if !radius.is_finite() || radius <= 0.0 || !points.iter().all(finite) {
+            return Self(CrossSection::default());
+        }
+        let dot = CrossSection::circle(radius, circle_sides(radius));
+        let at = |p: P2| dot.translate(Vec2::new(p[0], p[1]));
+        let pieces: Vec<CrossSection> = points
+            .windows(2)
+            .map(|w| CrossSection::hull_cross_sections(&[at(w[0]), at(w[1])]))
+            .collect();
+        Self(CrossSection::compose(&pieces))
+    }
+
+    fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
 /// `manifold-rust`: the Manifold kernel ported to Rust.
 pub struct RustManifold(manifold_rust::manifold::Manifold);
 
 impl Kernel for RustManifold {
+    type Flat = RustFlat;
+
     fn from_mesh(mesh: &Mesh) -> Result<Self, String> {
         let (vert_properties, tri_verts) = indexed(mesh);
         let solid =
@@ -112,12 +250,38 @@ impl Kernel for RustManifold {
     fn intersection(&self, other: &Self) -> Self {
         Self(self.0.intersection(&other.0))
     }
+
+    fn extrude(flat: &RustFlat, height: f64) -> Result<Self, String> {
+        if flat.is_empty() {
+            return Err("There is no area to raise into a solid.".into());
+        }
+        if !height.is_finite() || height <= 0.0 {
+            return Err("The height must be more than zero.".into());
+        }
+        let raised = manifold_rust::constructors::extrude(
+            &flat.0.to_polygons(),
+            height,
+            0,
+            0.0,
+            Vec2::new(1.0, 1.0),
+        );
+        let solid = manifold_rust::manifold::Manifold::from_impl(raised);
+        match solid.status() {
+            manifold_rust::types::Error::NoError if !solid.is_empty() => Ok(Self(solid)),
+            e => Err(format!("The outline cannot be made into a solid ({e:?}).")),
+        }
+    }
+
+    fn shadow(&self) -> RustFlat {
+        RustFlat(self.0.project())
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::f64::consts::TAU;
+    use crate::design::flat::tests::{circle, outline, rect};
+    use std::f64::consts::{PI, TAU};
     use std::time::Instant;
 
     /// A mesh moved by (x, y, z).
@@ -307,6 +471,138 @@ mod tests {
             plate = plate.difference(&solid(at(hole, 5.0 + 10.0 * x, 5.0 + 10.0 * y, -1.0)));
         }
         assert_solid(&plate, 40000.0 - 100.0 * prism_volume(3.0, 4.0, 24.0));
+    }
+
+    fn flat(contours: Vec<Contour>) -> RustFlat {
+        RustFlat::from_outline(&outline(contours).even_odd())
+    }
+
+    fn extruded(flat: &RustFlat, height: f64) -> RustManifold {
+        RustManifold::extrude(flat, height).expect("a solid")
+    }
+
+    /// Checks a solid is watertight and within 0.1 % of the expected volume.
+    fn assert_near(solid: &RustManifold, expected: f64) {
+        assert_watertight(&solid.to_mesh());
+        assert_close(solid.volume(), expected);
+    }
+
+    fn assert_close(value: f64, expected: f64) {
+        assert!(
+            (value - expected).abs() <= 1e-3 * expected,
+            "got {value}, expected {expected}"
+        );
+    }
+
+    fn assert_bounds(flat: &RustFlat, min: P2, max: P2) {
+        let (lo, hi) = flat.to_outline().bounds().expect("points");
+        for (got, want) in lo.into_iter().chain(hi).zip(min.into_iter().chain(max)) {
+            assert!((got - want).abs() <= 0.01, "bounds {lo:?} {hi:?}");
+        }
+    }
+
+    #[test]
+    fn test_plate_with_a_hole() {
+        let plate = flat(vec![rect(0.0, 0.0, 20.0, 10.0), circle(10.0, 5.0, 3.0)]);
+        assert_near(&extruded(&plate, 5.0), 5.0 * (200.0 - 9.0 * PI));
+    }
+
+    #[test]
+    fn test_offset_grows_with_round_corners() {
+        let grown = flat(vec![rect(0.0, 0.0, 20.0, 10.0)]).offset(1.0);
+        assert_bounds(&grown, [-1.0, -1.0], [21.0, 11.0]);
+        assert_close(grown.to_outline().area(), 260.0 + PI);
+    }
+
+    #[test]
+    fn test_offset_past_the_middle_is_empty() {
+        let gone = flat(vec![rect(0.0, 0.0, 20.0, 10.0)]).offset(-6.0);
+        assert!(gone.is_empty());
+        assert!(RustManifold::extrude(&gone, 5.0).is_err());
+    }
+
+    #[test]
+    fn test_stroke_has_round_ends_and_joins() {
+        let line = RustFlat::stroke(&[[0.0, 0.0], [10.0, 0.0], [10.0, 10.0]], 2.0);
+        assert_eq!(line.to_outline().contours.len(), 1);
+        assert_bounds(&line, [-1.0, -1.0], [11.0, 11.0]);
+    }
+
+    #[test]
+    fn test_blind_pocket_flush_with_the_top() {
+        let block = extruded(&flat(vec![rect(0.0, 0.0, 20.0, 10.0)]), 5.0);
+        let pocket = extruded(&flat(vec![circle(10.0, 5.0, 3.0)]), 2.0);
+        let pocket = solid(at(pocket.to_mesh(), 0.0, 0.0, 3.0));
+        assert_near(&block.difference(&pocket), 1000.0 - 18.0 * PI);
+    }
+
+    #[test]
+    fn test_crossing_polyline_is_solid_or_refused() {
+        let bowtie = flat(vec![Contour {
+            points: vec![[0.0, 0.0], [10.0, 10.0], [10.0, 0.0], [0.0, 10.0]],
+            closed: true,
+        }]);
+        if let Ok(solid) = RustManifold::extrude(&bowtie, 5.0) {
+            assert_watertight(&solid.to_mesh());
+        }
+    }
+
+    /// A contour that visits a point twice makes zero-area triangles there.
+    #[test]
+    fn test_pinched_contour_is_solid() {
+        let pinched = flat(vec![Contour {
+            points: vec![
+                [0.0, 1.0],
+                [2.0, 1.0],
+                [2.0, 2.0],
+                [0.0, 1.0],
+                [0.0, 0.0],
+                [3.0, 0.0],
+            ],
+            closed: true,
+        }]);
+        assert_watertight(&extruded(&pinched, 2.0).to_mesh());
+    }
+
+    #[test]
+    fn test_shadow_of_a_block() {
+        let block: RustManifold = solid(block(0.0, 0.0, 0.0, [20.0, 10.0, 5.0]));
+        assert_close(block.shadow().to_outline().area(), 200.0);
+    }
+
+    #[test]
+    fn test_set_operations_on_flats() {
+        let a = flat(vec![rect(0.0, 0.0, 20.0, 10.0)]);
+        let b = flat(vec![rect(10.0, 0.0, 20.0, 10.0)]);
+        assert_close(a.union(&b).to_outline().area(), 300.0);
+        assert_close(a.difference(&b).to_outline().area(), 100.0);
+        assert_close(a.intersection(&b).to_outline().area(), 100.0);
+    }
+
+    #[test]
+    fn test_unusable_input_is_dropped_or_refused() {
+        let bad = flat(vec![
+            Contour {
+                points: vec![[0.0, 0.0], [1.0, 0.0]],
+                closed: true,
+            },
+            Contour {
+                points: vec![[0.0, 0.0], [f64::NAN, 0.0], [1.0, f64::INFINITY]],
+                closed: true,
+            },
+            Contour {
+                points: vec![[0.0, 0.0], [5.0, 0.0], [5.0, 5.0]],
+                closed: false,
+            },
+        ]);
+        assert!(bad.is_empty());
+        assert!(RustFlat::stroke(&[[0.0, 0.0], [f64::NAN, 1.0]], 2.0).is_empty());
+        assert!(RustFlat::stroke(&[[0.0, 0.0], [1.0, 1.0]], f64::NAN).is_empty());
+        let square = flat(vec![rect(0.0, 0.0, 10.0, 10.0)]);
+        assert!(square.offset(f64::NAN).is_empty());
+        for height in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+            assert!(RustManifold::extrude(&square, height).is_err(), "{height}");
+        }
     }
 
     /// Runs the 12 cases of the Design tab specification (section 9.1) on one kernel.

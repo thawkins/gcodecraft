@@ -9,6 +9,7 @@ pub mod body;
 pub mod bundle;
 pub mod file;
 pub mod fixture;
+pub mod flat;
 pub mod group;
 pub mod handoff;
 pub mod io;
