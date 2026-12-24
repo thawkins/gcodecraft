@@ -6,7 +6,9 @@ use super::body::BodyKind;
 use super::group::Surface;
 use super::handoff;
 use super::kernel::{Kernel, RustManifold};
+use super::pieces::{self, Piece, DRAWINGS};
 use super::scene::Scene;
+use super::underlay::Picture;
 use super::{BodyId, Design, DesignDoc, Selection};
 use crate::formats::{self, Part};
 use crate::geometry::{Bounds, Vec3};
@@ -30,17 +32,51 @@ struct Loaded {
 pub struct Imported {
     /// The objects of each file that had any.
     files: Vec<Vec<Loaded>>,
+    /// The pictures to draw over, each with its file's name.
+    pub pictures: Vec<(String, Picture)>,
+    /// The lines of drawings, each with its file's name.
+    pub drawings: Vec<(String, Vec<Piece>)>,
     /// What was repaired, for each object that needed it.
     pub repaired: Vec<String>,
     /// Why files or objects in them can't be used.
     pub problems: Vec<String>,
 }
 
-/// Reads and repairs model files. Each object in a 3MF file stays separate.
+/// The endings of picture files.
+pub const PICTURES: [&str; 3] = ["png", "jpg", "jpeg"];
+
+fn has_extension(path: &Path, any: &[&str]) -> bool {
+    let extension = path.extension().unwrap_or_default();
+    any.iter().any(|e| extension.eq_ignore_ascii_case(e))
+}
+
+/// Reads and repairs model files, and reads drawings and pictures. Each object in a 3MF file stays
+/// separate.
 pub fn import(paths: &[PathBuf]) -> Imported {
     let mut imported = Imported::default();
     for path in paths {
         let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+        if has_extension(path, &PICTURES) {
+            match Picture::read(path) {
+                Ok(picture) => imported.pictures.push((stem.into(), picture)),
+                Err(why) => imported.problems.push(format!("{stem}: {why}")),
+            }
+            continue;
+        }
+        if has_extension(path, &DRAWINGS) {
+            match pieces::read(path) {
+                Ok(drawing) => {
+                    if !drawing.skipped.is_empty() {
+                        let skipped: Vec<String> = drawing.skipped.into_iter().collect();
+                        let why = format!("{stem}: its {}", skipped.join(", "));
+                        imported.problems.push(why);
+                    }
+                    imported.drawings.push((stem.into(), drawing.pieces));
+                }
+                Err(why) => imported.problems.push(format!("{stem}: {why}")),
+            }
+            continue;
+        }
         let objects = match objects_in(path) {
             Ok(objects) => objects,
             Err(why) => {
@@ -80,10 +116,7 @@ pub fn import(paths: &[PathBuf]) -> Imported {
 }
 
 fn objects_in(path: &Path) -> Result<Vec<(String, Mesh)>, String> {
-    let is_3mf = path
-        .extension()
-        .is_some_and(|e| e.eq_ignore_ascii_case("3mf"));
-    if is_3mf {
+    if has_extension(path, &["3mf"]) {
         formats::load_3mf_objects(path)
     } else {
         Mesh::load(path).map(|mesh| vec![(String::new(), mesh)])
@@ -291,6 +324,8 @@ mod tests {
     fn opened(path: PathBuf) -> (DesignDoc, Imported) {
         let mut imported = import(&[path]);
         let rest = Imported {
+            pictures: Vec::new(),
+            drawings: Vec::new(),
             files: Vec::new(),
             repaired: std::mem::take(&mut imported.repaired),
             problems: std::mem::take(&mut imported.problems),

@@ -3,7 +3,9 @@
 use super::file::{list, number, text, vec3_from};
 use super::sketch::{Curve, Form, Rule, Sketch, Vec2};
 use super::solid::{Making, SketchSolid, Spindle};
+use super::underlay::{Picture, Underlay};
 use super::workplane::Workplane;
+use crate::codec::{base64, base64_decode};
 use crate::geometry::Vec3;
 use serde_json::{json, Value};
 
@@ -12,6 +14,14 @@ pub fn to_json(sketch: &Sketch) -> Value {
     let mut v = json!({});
     if let Some(solid) = sketch.solid {
         v["solid"] = solid.to_string().into();
+    }
+    if let Some(underlay) = &sketch.underlay {
+        v["underlay"] = json!({
+            "png": base64(underlay.picture.png()),
+            "middle": [underlay.middle.x, underlay.middle.y],
+            "width": underlay.width,
+            "opacity": underlay.opacity,
+        });
     }
     let points = sketch.points.iter().map(|p| json!([p.x, p.y]));
     let own = json!({
@@ -58,7 +68,6 @@ fn rule_json(rule: &Rule) -> Value {
             let of: Vec<usize> = std::iter::once(*line).chain(*from).collect();
             json!({ "kind": "angle", "of": of, "degrees": degrees })
         }
-        Rule::Together { points } => json!({ "kind": "together", "of": points }),
         Rule::Equal { curves } => json!({ "kind": "equal", "of": curves }),
     }
 }
@@ -78,18 +87,14 @@ pub fn from_json(v: &Value) -> Result<Sketch, String> {
             Some(_) => Some(text(v, "solid")?.parse()?),
             None => None,
         },
-        points: list(v, "points")
-            .map(|p| {
-                let at = |i: usize| p.get(i).and_then(Value::as_f64).unwrap_or_default();
-                Vec2::new(at(0), at(1))
-            })
-            .collect(),
+        points: list(v, "points").map(place).collect(),
         curves: list(v, "curves")
             .map(curve_from)
             .collect::<Result<_, String>>()?,
         rules: list(v, "rules")
             .map(rule_from)
             .collect::<Result<_, String>>()?,
+        underlay: v.get("underlay").map(underlay_from).transpose()?,
     };
     sketch.clamp();
     Ok(sketch)
@@ -160,6 +165,21 @@ pub fn solid_from(v: &Value) -> Result<SketchSolid, String> {
     SketchSolid::of(from_json(part("sketch")?)?, made, scale)
 }
 
+fn place(v: &Value) -> Vec2 {
+    let at = |i: usize| v.get(i).and_then(Value::as_f64).unwrap_or_default();
+    Vec2::new(at(0), at(1))
+}
+
+fn underlay_from(v: &Value) -> Result<Underlay, String> {
+    let png = base64_decode(text(v, "png")?).ok_or("A picture in it is damaged.")?;
+    let mut underlay = Underlay::new(Picture::from_png(png)?);
+    underlay.middle = v.get("middle").map(place).unwrap_or_default();
+    let number = |key: &str| v.get(key).and_then(Value::as_f64);
+    underlay.width = number("width").unwrap_or(underlay.width);
+    underlay.opacity = number("opacity").map_or(underlay.opacity, |o| o as f32);
+    Ok(underlay)
+}
+
 /// The numbers of points or curves in a list.
 fn numbers(v: &Value, key: &str) -> Vec<usize> {
     list(v, key)
@@ -196,7 +216,6 @@ fn rule_from(v: &Value) -> Result<Rule, String> {
             from: from.first().copied(),
             degrees: value("degrees"),
         },
-        ("together", &[a, b]) => Rule::Together { points: [a, b] },
         ("equal", &[a, b]) => Rule::Equal { curves: [a, b] },
         (kind, _) => return Err(format!("A sketch in it has an unknown rule, \"{kind}\".")),
     })
@@ -204,6 +223,7 @@ fn rule_from(v: &Value) -> Result<Rule, String> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::underlay::tests::picture;
     use super::super::workplane::BasePlane;
     use super::super::{file, Design};
     use super::*;
@@ -239,13 +259,15 @@ mod tests {
                 from: Some(lines[2]),
                 degrees: 90.0,
             },
-            Rule::Together {
-                points: [middle, to],
-            },
             Rule::Equal {
                 curves: [arc, circle],
             },
         ];
+        let mut underlay = Underlay::new(picture());
+        underlay.middle = Vec2::new(1.0 / 3.0, 2.0);
+        underlay.width = 33.3;
+        underlay.opacity = 0.7;
+        sketch.underlay = Some(underlay);
         design.put_sketch(sketch);
         let text = file::to_json(&design).to_string();
         let mut v = serde_json::from_str(&text).expect("valid JSON");
@@ -254,5 +276,8 @@ mod tests {
         assert_ne!(back.blank_sketch().id, design.sketches[0].id);
         v["sketches"][0]["curves"][0]["kind"] = "knot".into();
         assert!(file::from_json(&v).is_err_and(|e| e.contains("knot")));
+        v["sketches"][0]["curves"][0]["kind"] = "line".into();
+        v["sketches"][0]["underlay"]["png"] = "AAAA".into();
+        assert!(file::from_json(&v).is_err_and(|e| e.contains("picture")));
     }
 }

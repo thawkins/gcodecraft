@@ -483,8 +483,10 @@ DesignDoc {
   order, and stay adjustable. Each names its edges or faces by a point on them, kept as a
   share of the body's size, so they are found again when the body is sized.
 - A sketch keeps the plane it was drawn on. Its curves name points of the sketch, so
-  curves that share a point are joined there. Rectangles and polygons are lines. Its
-  rules (sizes, angles, equal, together) are kept but not yet followed (M4.5).
+  curves that share a point are joined there. Rectangles and polygons are lines, whose
+  angles are fixed. When something changes, its rules (sizes, angles, equal) are solved
+  again with as little movement as possible; a change they don't allow is refused.
+  A picture under it (`underlay`) is saved as a PNG of at most 1024 pixels each way.
 - A body made from sketches holds them, with how it was made (`Making`: extrude, revolve,
   sweep, loft); they leave the document's list. To change one, a copy goes back to the list
   with the body's id as its `solid`, and the body follows it while its outline is closed.

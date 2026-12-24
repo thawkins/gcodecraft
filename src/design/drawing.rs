@@ -440,7 +440,7 @@ pub fn trim(sketch: &mut Sketch, curve: usize, at: Vec2) -> Result<(), String> {
     let sized = |rule: &Rule| match rule {
         Rule::Size { curve: c, .. } => *c == curve,
         Rule::Equal { curves } => curves.contains(&curve),
-        Rule::Angle { .. } | Rule::Together { .. } => false,
+        Rule::Angle { .. } => false,
     };
     sketch.rules.retain(|rule| !sized(rule));
     let left: Vec<Form> = match form {
@@ -480,6 +480,21 @@ pub fn trim(sketch: &mut Sketch, curve: usize, at: Vec2) -> Result<(), String> {
     sketch.curves[curve].form = first;
     for form in left {
         let added = sketch.add(form);
+        // The other end of a line keeps its direction as well.
+        let way = |rule: &Rule| match rule {
+            Rule::Angle {
+                line,
+                from,
+                degrees,
+            } if *line == curve => Some(Rule::Angle {
+                line: added,
+                from: *from,
+                degrees: *degrees,
+            }),
+            Rule::Angle { .. } | Rule::Size { .. } | Rule::Equal { .. } => None,
+        };
+        let ways: Vec<Rule> = sketch.rules.iter().filter_map(way).collect();
+        sketch.rules.extend(ways);
         sketch.curves[added].guide = guide;
     }
     // Lets go of points that nothing has any more.

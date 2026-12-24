@@ -5,6 +5,7 @@
 //! be measured from and moved like any other.
 
 use super::primitive::MAX_SIZE_MM;
+use super::underlay::Underlay;
 use super::workplane::Workplane;
 use super::{BodyId, PlateId, SketchId};
 use crate::geometry::Vec3;
@@ -111,7 +112,7 @@ impl Form {
     }
 
     /// The same, to change.
-    fn points_mut(&mut self) -> Vec<&mut usize> {
+    pub(super) fn points_mut(&mut self) -> Vec<&mut usize> {
         match self {
             Self::Line { from, to } => vec![from, to],
             Self::Arc { middle, from, to } => vec![middle, from, to],
@@ -150,8 +151,6 @@ pub enum Rule {
         from: Option<usize>,
         degrees: f64,
     },
-    /// Two points in one place.
-    Together { points: [usize; 2] },
     /// Two lines of one length, or two arcs or circles of one radius.
     Equal { curves: [usize; 2] },
 }
@@ -169,6 +168,8 @@ pub struct Sketch {
     pub points: Vec<Vec2>,
     pub curves: Vec<Curve>,
     pub rules: Vec<Rule>,
+    /// A picture to draw over.
+    pub underlay: Option<Underlay>,
 }
 
 /// A closed outline: curves one after the other, each with whether it is walked from its
@@ -193,6 +194,7 @@ impl Sketch {
             points: Vec::new(),
             curves: Vec::new(),
             rules: Vec::new(),
+            underlay: None,
         }
     }
 
@@ -224,18 +226,38 @@ impl Sketch {
             .collect()
     }
 
-    /// Adds a rectangle between two opposite corners.
+    /// Adds a rectangle between two opposite corners. Its sides stay level and upright.
     pub fn add_rectangle(&mut self, a: Vec2, b: Vec2) -> Vec<usize> {
         let corners = [a, Vec2::new(b.x, a.y), b, Vec2::new(a.x, b.y)];
-        self.add_path(&corners, true)
+        let sides = self.add_path(&corners, true);
+        for line in &sides {
+            let degrees = self.angle_of(*line, None).unwrap_or(0.0);
+            self.rules.push(Rule::Angle {
+                line: *line,
+                from: None,
+                degrees: (degrees / 90.0).round() * 90.0,
+            });
+        }
+        sides
     }
 
-    /// Adds a polygon with all sides equal, and one corner at `corner`.
+    /// Adds a polygon with one corner at `corner`. Its sides stay equal, and its angles too.
     pub fn add_polygon(&mut self, middle: Vec2, corner: Vec2, sides: u32) -> Vec<usize> {
         let to = corner - middle;
         let turn = |i: u32| to.angle() + TAU * f64::from(i) / f64::from(sides);
         let at = |i| middle + Vec2::polar(to.length(), turn(i));
-        self.add_path(&(0..sides).map(at).collect::<Vec<_>>(), true)
+        let lines = self.add_path(&(0..sides).map(at).collect::<Vec<_>>(), true);
+        let equal = lines.iter().skip(1).map(|line| Rule::Equal {
+            curves: [lines[0], *line],
+        });
+        // The last three follow from the others.
+        let turned = lines.windows(2).rev().skip(2).map(|two| Rule::Angle {
+            line: two[1],
+            from: Some(two[0]),
+            degrees: 360.0 / f64::from(sides),
+        });
+        self.rules.extend(equal.chain(turned));
+        lines
     }
 
     /// Where a place on the sheet is in the design.
@@ -489,6 +511,10 @@ impl Sketch {
                 *mm *= by;
             }
         }
+        if let Some(underlay) = &mut self.underlay {
+            underlay.width *= by;
+            underlay.middle = underlay.middle * by;
+        }
     }
 
     /// Turns it into its mirror image, left to right.
@@ -505,6 +531,25 @@ impl Sketch {
                 *degrees = straight - *degrees;
             }
         }
+        if let Some(underlay) = &mut self.underlay {
+            underlay.mirror();
+        }
+    }
+
+    /// Makes a point one with another in the same place, so that what ends there is joined.
+    pub fn weld(&mut self, point: usize) {
+        let place = self.points[point];
+        let same = |i: &usize| *i != point && (self.points[*i] - place).length() < SAME_MM;
+        let Some(other) = (0..self.points.len()).find(same) else {
+            return;
+        };
+        let both = |c: &Curve| [point, other].iter().all(|p| c.form.points().contains(p));
+        if self.curves.iter().any(both) {
+            return;
+        }
+        let ends = self.curves.iter_mut().flat_map(|c| c.form.points_mut());
+        ends.filter(|p| **p == point).for_each(|p| *p = other);
+        self.remove(&[]);
     }
 
     /// Takes curves out, with the points and rules that only they had.
@@ -521,16 +566,6 @@ impl Sketch {
                 *point = numbers[*point].unwrap_or(0);
             }
         }
-        self.rules.retain_mut(|rule| match rule {
-            Rule::Together { points } => match points.map(|p| numbers[p]) {
-                [Some(a), Some(b)] => {
-                    *points = [a, b];
-                    true
-                }
-                _ => false,
-            },
-            Rule::Size { .. } | Rule::Angle { .. } | Rule::Equal { .. } => true,
-        });
     }
 
     /// Keeps only some of the curves, and of the rules those that still have theirs.
@@ -554,7 +589,6 @@ impl Sketch {
         self.rules.retain_mut(|rule| match rule {
             Rule::Size { curve, .. } => numbered(curve),
             Rule::Angle { line, from, .. } => numbered(line) && from.as_mut().is_none_or(&numbered),
-            Rule::Together { .. } => true,
             Rule::Equal { curves: [a, b] } => numbered(a) && numbered(b),
         });
     }
@@ -586,6 +620,11 @@ impl Sketch {
                 *radius = size(*radius);
             }
         }
+        if let Some(underlay) = &mut self.underlay {
+            underlay.width = size(underlay.width);
+            underlay.middle = Vec2::new(tidy(underlay.middle.x), tidy(underlay.middle.y));
+            underlay.opacity = underlay.opacity.clamp(0.0, 1.0);
+        }
         self.rules.truncate(MAX_PARTS);
         self.rules.retain_mut(|rule| match rule {
             Rule::Size { mm, .. } => {
@@ -596,7 +635,6 @@ impl Sketch {
                 *degrees = tidy(*degrees) % 360.0;
                 true
             }
-            Rule::Together { points: both } => both.iter().all(|p| *p < points),
             Rule::Equal { .. } => true,
         });
     }
@@ -825,7 +863,6 @@ mod tests {
                 mm: 10.0,
             },
             Rule::Size { curve: 0, mm: 5.0 },
-            Rule::Together { points: [0, 99] },
         ];
         s.clamp();
         assert_eq!(s.curves.len(), lines.len());
@@ -839,11 +876,7 @@ mod tests {
         let lines = s.add_rectangle(at(0.0, 0.0), at(10.0, 5.0));
         circle(&mut s, at(3.0, 3.0), 1.0);
         let size = |curve, mm| Rule::Size { curve, mm };
-        s.rules = vec![
-            size(lines[0], 10.0),
-            size(4, 1.0),
-            Rule::Together { points: [0, 4] },
-        ];
+        s.rules = vec![size(lines[0], 10.0), size(4, 1.0)];
         s.remove(&lines);
         assert_eq!(s.points, [at(3.0, 3.0)]);
         assert_eq!(s.curves[0].form.points(), [0]);
