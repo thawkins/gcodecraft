@@ -47,14 +47,14 @@ The Design tab is GcodeCraft's own. How it was built is in
 | Screws, nuts and threads | **Yes (new)**: threaded rods, threaded holes, hex, socket and countersunk screws and nuts, in metric, UNC, UNF, G and NPT sizes, with an adjustable gap |
 | Inserts and magnets | **Yes (new)**: holes for heat-set inserts and round magnets in the usual sizes |
 | Lids, hinges, cable chain | **Yes (new)**: a box and a lid that snaps, latches or takes a gasket; a hinge and a cable chain that are printed in one go |
-| Gears and pulleys | **Yes (new)**: gears, worms with their hollowed wheel, and pulleys for GT2 belts, V-belts and rope, with an optional bearing seat |
+| Gears and pulleys | **Yes (new)**: gears in the standard modules, worms with their hollowed wheel, sprockets for 12 roller chains, and pulleys for GT2 belts, V-belts and rope, with an optional bearing seat; pulleys with simple teeth for 8 other belts, for mock-ups |
 | Print check | **Yes (new)**: finds thin walls, overhangs, parts that start in the air, tall parts with a small foot, parts off the plate and shapes that don't close; a click opens the view at that height with the place in red. Overhangs can be hatched, seen from below too |
 | Clearance and support rib | **Yes (new)**: the smallest gap between selected shapes, or where they collide; right-click a face that hangs over to put a rib under it |
 | Volume, mass and filament | **Yes (new)**: for the selection and the whole design, as solid plastic |
 | Several design plates | **Yes (new)**: tabs above the Design view, arranging over as many plates as needed, and "Send all plates" |
 | Colour painting | **Yes (new)**: the Design tab's Paint tool colours faces and shapes; 3MF files carry the colours with filament numbers for other slicers. GcodeCraft's own slicer does not print painted faces yet |
 | Text | **Yes (new)**: solid text in a line or around a circle, and name tags, in two fonts. No Thai or Chinese letters yet |
-| Ready-made helpers | **Yes (new)**: Gridfinity bins and baseplates, hole patterns, pattern plates, fan grilles and ducts, springs, vases, cookie cutters, and a mold around a shape |
+| Ready-made helpers | **Yes (new)**: Gridfinity bins and baseplates, hole patterns, pattern plates, fan grilles and ducts, springs, vases, cookie cutters, L- and U-brackets, and a mold around a shape |
 
 ## Preparing models
 

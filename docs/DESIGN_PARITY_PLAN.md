@@ -215,14 +215,15 @@ Rules:
 
 | Sort | Id | Fields (new value) | Presets |
 |---|---|---|---|
-| `gears::SPROCKET` | `sprocket` | `pitch` 12.7, `teeth` 3 to 500 (15), `roller` 7.95, `width` 7, `bore` 0 | the 12 chains of gcodekit6 `standards.rs`, setting pitch and roller |
-| `pulleys::TIMING` "Timing pulley (simple teeth)" | `timing-pulley` | `pitch` 5.08, `teeth` 6 to 500 (20), `width` 9.4, `bore` 10 | the 8 belts of `standards.rs` other than GT2, setting the pitch |
+| `gears::SPROCKET` | `sprocket` | `pitch` 12.7, `teeth` 3 to 500 (15), `roller` 7.95, `width` 7, `bore` 5 | the 12 chains of gcodekit6 `standards.rs`, setting pitch and roller |
+| `pulleys::TIMING` "Timing pulley (simple teeth)" | `timing-pulley` | `pitch` 5.08, `teeth` 6 to 500 (20), `width` 9.4, `bore` 5 | the 8 belts of `standards.rs` other than GT2, setting the pitch |
 | `brackets::ANGLE` "L-bracket" | `l-bracket` | `x` 80, `y` 60, `thick` 5, `hole` 2.5, `spacing` 15, `height` 20 | none |
 | `brackets::CHANNEL` "U-bracket" | `u-bracket` | `x` 100, `y` 40, `thick` 5, `hole` 2.5, `spacing` 15, `height` 20 | none |
 
 - `gears::SPUR` gains presets for the 13 modules 0.5, 0.6, 0.7, 0.8, 1, 1.25, 1.5, 2, 2.5, 3, 4, 5, 6, with `preset_keys: &["module"]`.
 
 `bore` and `hole` are diameters, as in main's parts. gcodekit6 stores bore radii, so those are doubled here; its bracket holes are diameters already.
+Both new wheels use main's 5 mm bore, as gcodekit6's 10 mm does not fit the MXL preset.
 Port the outlines from gcodekit6 `parametric_shapes.rs`, without `lyon`. The timing teeth are
 gcodekit6's approximation, 1.27 mm deep for every belt; the label says so.
 
@@ -233,7 +234,7 @@ gcodekit6's approximation, 1.27 mm deep for every belt; the label says so.
 | `test_sprocket_sizes` | pitch 12.7, 15 teeth, roller 7.95: largest radius 32.93 within 0.01 |
 | `test_timing_pulley_sizes` | pitch 5.08, 20 teeth: largest radius 16.17, smallest 14.90, within 0.01 |
 | `test_a_bore_past_the_teeth_is_refused` | sprocket above with bore 70: `Err` "The bore is too wide." |
-| `test_low_tooth_counts` | sprockets of 3, 4 and 5 teeth: a closed solid, or `Err` with a reason |
+| `test_low_tooth_counts` | sprockets of 3, 4, 5, 8 and 500 teeth are closed; a roller over 0.8 x pitch is refused |
 | `test_chain_preset_sets_pitch_and_roller` | "ANSI 25" sets 6.35 and 3.30 |
 | `test_bracket_holes` | L-bracket has 3 holes, U-bracket 4 |
 | `test_module_preset_keeps_the_teeth` | 24 teeth, preset "1.5": module 1.5, teeth 24 |

@@ -39,7 +39,7 @@ const OFFSET: Field = mm("offset", "Offset", -500.0, 500.0, 0.0);
 const KEEP: Field = choice("keep", "Keep original", NO_YES);
 
 /// The flat sides for a full circle of this radius.
-fn sides(radius: f64) -> u32 {
+pub(super) fn sides(radius: f64) -> u32 {
     let half = (1.0 - (WITHIN / radius.abs()).min(1.0)).acos();
     let needed = (TAU / 2.0 / half).ceil() as u32;
     // At least 32, so that the corners of a rounded corner are not taken for sharp ones.

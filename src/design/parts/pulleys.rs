@@ -2,8 +2,9 @@
 
 use super::super::kernel::Kernel;
 use super::super::sketch::Vec2;
+use super::gears::with_bore;
 use super::shaping::{cylinder, turned, upright, Solid, ROUND};
-use super::{count, mm, Field, Sort, Values, What};
+use super::{count, mm, preset, Field, Sort, Values, What};
 use crate::model::Mesh;
 use std::f64::consts::TAU;
 
@@ -114,6 +115,57 @@ pub(super) static BELT: Sort = Sort {
     },
 };
 
+// The simple teeth and the list of belts are from gcodekit6 (crates/gcodekit6-designer/src/parametric_shapes.rs and standards.rs),
+// Copyright (c) 2024-2026 Tim Hawkins and GCodeKit Contributors, Copyright (c) 2026 feveal,
+// under the MIT licence, whose terms are those in the LICENSE file of this program.
+
+/// How deep the simple teeth are, whatever the belt.
+const SIMPLE_DEPTH: f64 = 1.27;
+
+/// The outline of a pulley with simple, straight teeth.
+fn timing(teeth: f64, pitch: f64) -> Result<Vec<Vec2>, String> {
+    let outer = teeth * pitch / TAU;
+    let inner = outer - SIMPLE_DEPTH;
+    if inner < 0.5 {
+        return Err("Take more teeth for a belt with this pitch.".into());
+    }
+    let tooth = |i: u32| {
+        let places = [(-0.25, inner), (-0.15, outer), (0.15, outer), (0.25, inner)];
+        places.map(|(along, radius)| Vec2::polar(radius, TAU * (f64::from(i) + along) / teeth))
+    };
+    Ok((0..teeth as u32).flat_map(tooth).collect())
+}
+
+pub(super) static TIMING: Sort = Sort {
+    id: "timing-pulley",
+    label: "Timing pulley (simple teeth)",
+    family: FAMILY,
+    hole: false,
+    fields: &[
+        count("teeth", "Teeth", 6, 500, 20.0),
+        mm("pitch", "Pitch", 1.0, 100.0, 5.08),
+        mm("width", "Belt width", 0.4, 500.0, 9.4),
+        BORE,
+    ],
+    preset_keys: &["pitch"],
+    presets: &[
+        preset("MXL (0.080\" - 2.032 mm)", &[2.032]),
+        preset("T2.5 (2.5 mm)", &[2.5]),
+        preset("GT3 / 3GT / HTD 3M (3 mm)", &[3.0]),
+        preset("HTD 5M / T5 (5 mm)", &[5.0]),
+        preset("XL (0.200\" - 5.08 mm)", &[5.08]),
+        preset("HTD 8M (8 mm)", &[8.0]),
+        preset("L (0.375\" - 9.525 mm)", &[9.525]),
+        preset("T10 (10 mm)", &[10.0]),
+    ],
+    tall: Some("width"),
+    build: |v| {
+        let (teeth, pitch, width) = (v.get("teeth"), v.get("pitch"), v.get("width"));
+        let made = upright(&timing(teeth, pitch)?, 0.0, width)?;
+        with_bore(made, v, teeth * pitch / TAU - SIMPLE_DEPTH, width)
+    },
+};
+
 /// Fields that the other two pulleys share.
 const DIAMETER: Field = mm("diameter", "Diameter", 5.0, 2000.0, 40.0);
 
@@ -221,6 +273,20 @@ mod tests {
         // Each groove takes about 0.8 mm2.
         let groove = (round - plain) / 7.0 / 20.0;
         assert!((0.7..0.95).contains(&groove), "{groove}");
+    }
+
+    #[test]
+    fn test_a_timing_pulley_has_its_diameters() {
+        let line = timing(20.0, 5.08).expect("a pulley");
+        let radii = || line.iter().map(|p| p.length());
+        assert!((radii().fold(0.0, f64::max) - 16.17).abs() < 0.01);
+        assert!((radii().fold(f64::MAX, f64::min) - 14.90).abs() < 0.01);
+        assert_eq!(TIMING.presets.len(), 8);
+        for (teeth, pitch) in [(6.0, 2.0), (6.0, 10.0), (500.0, 5.08)] {
+            let sizes = [("teeth", teeth), ("pitch", pitch), ("bore", 0.0)];
+            assert!(volume(&TIMING, &sizes) > 0.0);
+        }
+        assert!(timing(6.0, 1.0).is_err_and(|why| why.contains("teeth")));
     }
 
     #[test]

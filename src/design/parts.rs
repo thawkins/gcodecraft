@@ -2,6 +2,7 @@
 //! part is one table entry: its measurements, sizes to pick from, and how it is built.
 
 mod boxes;
+mod brackets;
 mod decor;
 mod fasteners;
 mod gears;
@@ -77,6 +78,10 @@ pub struct Preset {
     values: &'static [f64],
 }
 
+const fn preset(name: &'static str, values: &'static [f64]) -> Preset {
+    Preset { name, values }
+}
+
 /// One sort of part.
 #[derive(Debug)]
 pub struct Sort {
@@ -127,7 +132,9 @@ pub static SORTS: &[&Sort] = &[
     &gears::SPUR,
     &gears::WORM,
     &gears::WHEEL,
+    &gears::SPROCKET,
     &pulleys::BELT,
+    &pulleys::TIMING,
     &pulleys::V_GROOVE,
     &pulleys::ROPE,
     &plates::PATTERN_PLATE,
@@ -135,6 +142,8 @@ pub static SORTS: &[&Sort] = &[
     &plates::HOLE_RING,
     &plates::FAN_GRILLE,
     &plates::FAN_DUCT,
+    &brackets::ANGLE,
+    &brackets::CHANNEL,
     &writing::TEXT,
     &writing::NAME_TAG,
     &decor::SPRING,
