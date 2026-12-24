@@ -7,6 +7,7 @@ mod cutting;
 mod edges;
 mod marks;
 mod measuring;
+mod parts;
 mod pivot;
 mod properties;
 mod sketching;
@@ -629,6 +630,11 @@ impl GcodeCraftApp {
             card(ui, "Shapes", |ui| {
                 if let Some(shape) = self.design.shape_buttons(ui) {
                     self.add_shape(shape);
+                }
+            });
+            card(ui, "Parts", |ui| {
+                if let Some(why) = self.design.part_buttons(ui) {
+                    self.status = why;
                 }
             });
             card(ui, "Workplane", |ui| self.design.workplane_fields(ui));

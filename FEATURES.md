@@ -38,7 +38,11 @@ The Design tab is GcodeCraft's own. It is being built in steps, listed in
 | Punch, adapter, simplify | **Yes (new)**: cut one shape right through another, join two shapes one above the other by a piece from face to face (hollow between two pipes), or reduce the number of triangles within a tolerance |
 | Sketching | **Yes (new)**: with the Sketch tool (K), draw lines, arcs, circles, rectangles, polygons and smooth curves on the plate or the workplane; type exact sizes while drawing, drag points and trim lines; fix lengths, angles and radii, or keep lines and circles equal, and the rest follows. A photo (PNG, JPEG) can lie under the sketch, to draw over or to trace its dark parts into lines. SVG and DXF drawings open as sketches, with round parts kept as arcs. Closed outlines and holes are found by themselves |
 | Solids from sketches | **Yes (new)**: Extrude, Revolve, Sweep along a line in another sketch, or Loft through several. The height, angle and the sketch itself can be changed afterwards, and edges rounded |
-| Sketches, text | Not yet |
+| Screws, nuts and threads | **Yes (new)**: threaded rods, threaded holes, hex, socket and countersunk screws and nuts, in metric, UNC, UNF, G and NPT sizes, with an adjustable gap |
+| Inserts and magnets | **Yes (new)**: holes for heat-set inserts and round magnets in the usual sizes |
+| Lids, hinges, cable chain | **Yes (new)**: a box and a lid that snaps, latches or takes a gasket; a hinge and a cable chain that are printed in one go |
+| Gears and pulleys | **Yes (new)**: gears, worms with their hollowed wheel, and pulleys for GT2 belts, V-belts and rope, with an optional bearing seat |
+| Text | Not yet |
 
 ## Preparing models
 

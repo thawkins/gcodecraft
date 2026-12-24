@@ -74,8 +74,8 @@ below.
 | M1 | Core modelling and handoff | FR-1.4..1.5, FR-2.6..2.7, FR-3.1..3.3, FR-5.1..5.5, FR-6.1..6.3, FR-6.5..6.6, FR-6.8, FR-11.1..11.2, FR-12.1..12.8, FR-13.1..13.8, FR-14.1..14.3 | 20-27 days | 0.2.0 | Done 2026-12-24 |
 | M2 | Layout and precision | FR-5.6..5.8, FR-5.10, FR-6.4, FR-6.7 | 15-21 days | 0.3.0 | Done 2026-12-24 |
 | M3 | Edge treatments and body ops | FR-7.1..7.9 | 18-25 days | 0.4.0 | Done 2026-12-24 |
-| M4 | Sketches and body creation | FR-2.3 (sketch), FR-8.1..8.7 | 17-23 days | 0.5.0 | Planned |
-| M5 | Fitting parts and print checks | FR-3.4, FR-9.1..9.6, FR-10.1..10.4 | 22-29 days | 0.6.0 | Planned |
+| M4 | Sketches and body creation | FR-2.3 (sketch), FR-8.1..8.7 | 17-23 days | 0.5.0 | Done 2026-12-24 |
+| M5 | Fitting parts and print checks | FR-3.4, FR-9.1..9.6, FR-10.1..10.4 | 22-29 days | 0.6.0 | In progress |
 | M6 | Print preparation and export | FR-2.6, FR-7.10, FR-10.5..10.6, FR-11.2..11.7 | 14-19 days | 0.7.0 | Planned |
 | M7 | Polish and parity | FR-3.5, FR-5.9, FR-14.4, FR-15.1..15.4 | 11-15 days | 0.8.0 | Planned |
 
@@ -171,11 +171,11 @@ slicing (spec acceptance scenario A5).
 
 | ID | Task | Done when | Est. |
 |---|---|---|---|
-| M5.1 | **Threads, screws and nuts.** `src/design/parts.rs`: thread generator for ISO metric, UNC/UNF, G and NPT on a stud or inside a hole, with pitch/diameter presets and clearance; screw and nut presets. | Tests: thread profile pitch and depth for each standard; stud and matching nut clear by the set clearance; volume within tolerance. | 4 |
-| M5.2 | **Insert and magnet holes.** Heat-set insert and magnet hole presets (diameter/depth from table, clearance, optional bottom slot). | Tests: hole diameter/depth match preset; saved with feature params. | 1.5 |
-| M5.3 | **Lids, hinges, cable chain.** Snap, latch and gasket lids; print-in-place hinge; cable chain link generator with count. | Tests: lid fits the box opening with the set gap; hinge knuckles rotate without overlap in the clearance check; chain link count. | 3.5 |
-| M5.4 | **Gears.** Spur gear and worm with throated worm wheel from module, teeth and pressure angle; correct tooth profile and bore. | Tests: tooth count, pitch diameter and outer diameter match formulas; two meshing gears' centres equal the sum of pitch radii. | 3 |
-| M5.5 | **Pulleys.** GT2, V-groove and rope pulleys with optional thrust ring and bearing seat; tooth count or groove profile parameters. | Tests: pitch circumference matches teeth x pitch; groove dimensions; bearing seat diameter. | 2.5 |
+| M5.1 | **Threads, screws and nuts.** **Done 2026-12-24.** `src/design/parts.rs`: thread generator for ISO metric, UNC/UNF, G and NPT on a stud or inside a hole, with pitch/diameter presets and clearance; screw and nut presets. | Tests: thread profile pitch and depth for each standard; stud and matching nut clear by the set clearance; volume within tolerance. | 4 |
+| M5.2 | **Insert and magnet holes.** **Done 2026-12-24.** Heat-set insert and magnet hole presets (diameter/depth from table, clearance, optional bottom slot). | Tests: hole diameter/depth match preset; saved with feature params. | 1.5 |
+| M5.3 | **Lids, hinges, cable chain.** **Done 2026-12-24.** Snap, latch and gasket lids; print-in-place hinge; cable chain link generator with count. | Tests: lid fits the box opening with the set gap; hinge knuckles rotate without overlap in the clearance check; chain link count. | 3.5 |
+| M5.4 | **Gears.** **Done 2026-12-24.** Spur gear and worm with throated worm wheel from module, teeth and pressure angle; correct tooth profile and bore. | Tests: tooth count, pitch diameter and outer diameter match formulas; two meshing gears' centres equal the sum of pitch radii. | 3 |
+| M5.5 | **Pulleys.** **Done 2026-12-24.** GT2, V-groove and rope pulleys with optional thrust ring and bearing seat; tooth count or groove profile parameters. | Tests: pitch circumference matches teeth x pitch; groove dimensions; bearing seat diameter. | 2.5 |
 | M5.6 | **Clearance check and support rib.** Minimum gap and collision marking between selected parts; rib under a chosen lower face of a tilted part. | Tests: two boxes with a known gap report it; overlapping pair flags collision; rib bounds touch the face. | 2 |
 | M5.7 | **Helper shape library.** Gridfinity bin and baseplate, hole patterns, springs, vases, name tags, text and text along a curve, cookie cutters, molds, fan parts, pattern/stencil plates. Each is a parametric body with its Parameters card. | Tests for one representative of each family (bounds/volume or feature count); library card grouped; screenshots. | 4 |
 | M5.8 | **Print check and analysis.** `src/design/check.rs`: thin walls for nozzle diameter, floating/poorly supported parts, overhangs over the support angle, open meshes, out-of-plate parts; per-layer analysis at the current layer height; click focuses the view; findings listed in the Print check card. | Tests: thin-wall plate flagged, supported part not, floating part flagged, open mesh flagged; layer analysis order bottom-up. Screenshot of findings. | 3.5 |

@@ -22,6 +22,7 @@ pub mod kernel;
 pub mod marks;
 pub mod measure;
 pub mod outline;
+pub mod parts;
 pub mod pieces;
 pub mod place;
 pub mod primitive;

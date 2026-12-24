@@ -35,7 +35,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   photo can be put under a sketch to draw over, or its dark parts traced into lines. SVG and
   DXF drawings open as sketches. Files named after `--design` open in the design. A sketch
   can be pulled up into a solid, turned about a line, led along a path or stretched on
-  through other sketches, and the solid follows later changes to it. Shapes can be wrapped in a hull, grouped, with holes cut out, intersected,
+  through other sketches, and the solid follows later changes to it. The Parts card
+  adds threads, screws and nuts, holes for inserts and magnets, a box with a lid that
+  snaps, latches or takes a gasket, a hinge, a cable chain, gears, worms and pulleys, all
+  with adjustable measurements. Shapes can be wrapped in a hull, grouped, with holes cut out, intersected,
   merged and mirrored, or kept together as a bundle without being joined. The Objects
   card shows them as a tree, with buttons to hide and lock, and its rows can be dragged.
   Every step can be undone, and the Edit menu says what it was. The design is saved in
