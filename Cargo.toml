@@ -41,7 +41,6 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "std"
 
 [dev-dependencies]
 manifold-rust = "0.19.10"
-manifold3d = "0.5.1"
 
 # macOS only: the event-loop setting that keeps a check picture from taking focus. The
 # same winit eframe already builds with (eframe doesn't re-export it).

@@ -51,10 +51,7 @@ fn soup(points: &[f64], stride: usize, corners: impl Iterator<Item = usize>) -> 
         })
         .collect();
     Mesh {
-        triangles: corners
-            .chunks_exact(3)
-            .map(|t| [t[0], t[1], t[2]])
-            .collect(),
+        triangles: corners.as_chunks::<3>().0.to_vec(),
     }
 }
 
@@ -100,40 +97,6 @@ impl Kernel for RustManifold {
 
     fn intersection(&self, other: &Self) -> Self {
         Self(self.0.intersection(&other.0))
-    }
-}
-
-/// `manifold3d`: Rust bindings to the original C++ Manifold kernel.
-pub struct CppManifold(manifold3d::Manifold);
-
-impl Kernel for CppManifold {
-    fn from_mesh(mesh: &Mesh) -> Result<Self, String> {
-        let (points, corners) = indexed(mesh);
-        let corners: Vec<u64> = corners.into_iter().map(u64::from).collect();
-        manifold3d::Manifold::from_mesh_f64(&points, 3, &corners)
-            .map(Self)
-            .map_err(|e| format!("The shape is not a closed solid ({e})."))
-    }
-
-    fn to_mesh(&self) -> Mesh {
-        let (points, stride, corners) = self.0.to_mesh_f64();
-        soup(&points, stride, corners.into_iter().map(|i| i as usize))
-    }
-
-    fn volume(&self) -> f64 {
-        self.0.volume()
-    }
-
-    fn union(&self, other: &Self) -> Self {
-        Self(&self.0 + &other.0)
-    }
-
-    fn difference(&self, other: &Self) -> Self {
-        Self(&self.0 - &other.0)
-    }
-
-    fn intersection(&self, other: &Self) -> Self {
-        Self(&self.0 ^ &other.0)
     }
 }
 
@@ -204,7 +167,7 @@ mod tests {
         assert!(!mesh.triangles.is_empty(), "the result is empty");
         let (_, corners) = indexed(mesh);
         let mut edges: HashMap<(u32, u32), i32> = HashMap::new();
-        for t in corners.chunks_exact(3) {
+        for t in corners.as_chunks::<3>().0 {
             for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
                 *edges.entry((a.min(b), a.max(b))).or_default() += if a < b { 1 } else { -1 };
             }
@@ -364,5 +327,4 @@ mod tests {
     }
 
     suite!(rust_manifold, crate::design::kernel::RustManifold);
-    suite!(cpp_manifold, crate::design::kernel::CppManifold);
 }
