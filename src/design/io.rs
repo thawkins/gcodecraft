@@ -6,6 +6,7 @@ use super::body::BodyKind;
 use super::group::Surface;
 use super::handoff;
 use super::kernel::{Kernel, RustManifold};
+use super::pieces::{self, Piece, DRAWINGS};
 use super::scene::Scene;
 use super::underlay::Picture;
 use super::{BodyId, Design, DesignDoc, Selection};
@@ -33,6 +34,8 @@ pub struct Imported {
     files: Vec<Vec<Loaded>>,
     /// The pictures to draw over, each with its file's name.
     pub pictures: Vec<(String, Picture)>,
+    /// The lines of drawings, each with its file's name.
+    pub drawings: Vec<(String, Vec<Piece>)>,
     /// What was repaired, for each object that needed it.
     pub repaired: Vec<String>,
     /// Why files or objects in them can't be used.
@@ -47,7 +50,7 @@ fn has_extension(path: &Path, any: &[&str]) -> bool {
     any.iter().any(|e| extension.eq_ignore_ascii_case(e))
 }
 
-/// Reads and repairs model files, and reads pictures. Each object in a 3MF file stays
+/// Reads and repairs model files, and reads drawings and pictures. Each object in a 3MF file stays
 /// separate.
 pub fn import(paths: &[PathBuf]) -> Imported {
     let mut imported = Imported::default();
@@ -56,6 +59,20 @@ pub fn import(paths: &[PathBuf]) -> Imported {
         if has_extension(path, &PICTURES) {
             match Picture::read(path) {
                 Ok(picture) => imported.pictures.push((stem.into(), picture)),
+                Err(why) => imported.problems.push(format!("{stem}: {why}")),
+            }
+            continue;
+        }
+        if has_extension(path, &DRAWINGS) {
+            match pieces::read(path) {
+                Ok(drawing) => {
+                    if !drawing.skipped.is_empty() {
+                        let skipped: Vec<String> = drawing.skipped.into_iter().collect();
+                        let why = format!("{stem}: its {}", skipped.join(", "));
+                        imported.problems.push(why);
+                    }
+                    imported.drawings.push((stem.into(), drawing.pieces));
+                }
                 Err(why) => imported.problems.push(format!("{stem}: {why}")),
             }
             continue;
@@ -308,6 +325,7 @@ mod tests {
         let mut imported = import(&[path]);
         let rest = Imported {
             pictures: Vec::new(),
+            drawings: Vec::new(),
             files: Vec::new(),
             repaired: std::mem::take(&mut imported.repaired),
             problems: std::mem::take(&mut imported.problems),

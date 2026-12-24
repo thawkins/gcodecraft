@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::design::drawing::{snapped, trim, Pen, Stroke, MAX_SIDES};
+use crate::design::pieces::Piece;
 use crate::design::primitive::MAX_SIZE_MM;
 use crate::design::sketch::{Form, Rule, Sketch, Vec2};
 use crate::design::underlay::{Picture, Underlay};
@@ -361,7 +362,7 @@ impl DesignTab {
     }
 
     /// The Sketch card: what the mouse draws, sizes to type, and the design's sketches.
-    /// Whether a picture was asked for.
+    /// Whether a file was asked for.
     pub(super) fn sketch_card(&mut self, ui: &mut Ui, cam: &mut Camera) -> bool {
         if self.tool == Tool::Sketch {
             self.pen_fields(ui, cam);
@@ -405,9 +406,10 @@ impl DesignTab {
         {
             self.open_sketch(None);
         }
-        let picture = ui.button("Add picture...");
+        let picture = ui.button("Add a file...");
         picture
-            .on_hover_text("Put a photo or drawing (PNG, JPEG) under the sketch, to draw over")
+            .on_hover_text("A drawing (SVG, DXF) becomes a sketch of its own. A photo (PNG, JPEG) goes under the \
+                 open sketch, to draw over")
             .clicked()
     }
 
@@ -492,6 +494,19 @@ impl DesignTab {
         if let Some(why) = self.put_sketch(sketch) {
             self.refuse(why);
         }
+    }
+
+    /// Makes a sketch of a drawing's lines, as one undo step, and opens it.
+    pub(super) fn add_drawing(&mut self, name: &str, pieces: &[Piece]) -> Option<String> {
+        self.settle();
+        self.open_sketch(None);
+        let mut sketch = self.sketch();
+        sketch.name = name.into();
+        sketch.add_pieces(pieces);
+        let refused = self.put_sketch(sketch);
+        self.settle();
+        self.sketching.take_pen(Pen::Pick);
+        refused
     }
 
     /// Lays a picture under the open sketch, or under a new one, as one undo step.

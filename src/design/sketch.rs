@@ -112,7 +112,7 @@ impl Form {
     }
 
     /// The same, to change.
-    fn points_mut(&mut self) -> Vec<&mut usize> {
+    pub(super) fn points_mut(&mut self) -> Vec<&mut usize> {
         match self {
             Self::Line { from, to } => vec![from, to],
             Self::Arc { middle, from, to } => vec![middle, from, to],
