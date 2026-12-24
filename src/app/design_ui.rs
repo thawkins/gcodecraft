@@ -22,6 +22,7 @@ use crate::design::body::{Body, BodyKind};
 use crate::design::check::Limits;
 use crate::design::fixture::Build;
 use crate::design::io;
+use crate::design::picture_file::{self, FlatFormat, Seen};
 use crate::design::place;
 use crate::design::primitive::Primitive;
 use crate::design::scene::Scene;
@@ -83,6 +84,8 @@ pub(super) struct DesignTab {
     export_selected: bool,
     /// Whether to join shapes that overlap when exporting.
     export_joined: bool,
+    /// Where the 3D view was last drawn.
+    view_rect: egui::Rect,
     tool: Tool,
     /// With the Align tool: the face to put against the next one, and the design's
     /// revision when it was clicked.
@@ -126,6 +129,7 @@ impl Default for DesignTab {
             grouping: None,
             export_selected: false,
             export_joined: true,
+            view_rect: egui::Rect::ZERO,
             tool: Tool::default(),
             first_face: None,
             mark_drag: None,
@@ -690,24 +694,78 @@ impl GcodeCraftApp {
                 }
             }
         });
+        egui::Grid::new("flat files").show(ui, |ui| {
+            for pair in FlatFormat::ALL.chunks(2) {
+                for format in pair {
+                    let button = ui.button(format.label()).on_hover_text(format.hint());
+                    if button.clicked() {
+                        self.export_flat(*format);
+                    }
+                }
+                ui.end_row();
+            }
+        });
     }
 
-    /// Asks where to write the design's solids, then writes them there.
-    fn export_design(&mut self, format: io::Format) {
+    /// The shapes to write to a file; the reason goes to the status line if there are none.
+    fn shapes_to_export(&mut self) -> Option<Vec<io::Shape>> {
         if self.screenshot.is_some() {
-            return;
+            return None;
         }
         let tab = &mut self.design;
         tab.settle();
         tab.scene.update(&tab.doc);
         let only = tab.export_selected.then_some(&tab.selection);
-        let shapes = match io::shapes(&tab.doc, &tab.scene, only) {
-            Ok(shapes) => shapes,
+        match io::shapes(&tab.doc, &tab.scene, only) {
+            Ok(shapes) => Some(shapes),
             Err(why) => {
                 self.status = why;
-                return;
+                None
             }
+        }
+    }
+
+    /// Asks where to write a flat file of the design's solids, then writes it there.
+    fn export_flat(&mut self, format: FlatFormat) {
+        let Some(shapes) = self.shapes_to_export() else {
+            return;
         };
+        let seen = Seen {
+            camera: self.camera.clone(),
+            rect: self.design.view_rect,
+            pixels_per_point: self.egui_ctx.pixels_per_point(),
+        };
+        let joined = self.design.export_joined;
+        let name = shapes.first().map_or("design", |s| s.name());
+        let name = format!("{name}.{}", format.extension());
+        self.ask_file(move || {
+            let path = rfd::FileDialog::new()
+                .add_filter(format.label(), &[format.extension()])
+                .set_file_name(name)
+                .save_file()?;
+            // Lines are only drawn where shapes meet if they are one shape.
+            let shapes = match joined && format == FlatFormat::ViewSvg {
+                true => io::join_overlapping(shapes, false),
+                false => Ok(shapes),
+            };
+            let made = shapes.and_then(|s| picture_file::write(format, &s, &seen));
+            Some(match made {
+                Ok(bytes) => dialogs::Picked::Export {
+                    path,
+                    bytes,
+                    notes: Vec::new(),
+                },
+                Err(why) => dialogs::Picked::Failed(format!("Could not export: {why}")),
+            })
+        });
+    }
+
+    /// Asks where to write the design's solids, then writes them there.
+    fn export_design(&mut self, format: io::Format) {
+        let Some(shapes) = self.shapes_to_export() else {
+            return;
+        };
+        let tab = &self.design;
         let design = tab.doc.design();
         let filaments = design.filaments(design.active_plate);
         let joined = tab.export_joined;
@@ -934,6 +992,7 @@ impl GcodeCraftApp {
     /// Prepare's models.
     pub(super) fn design_viewport(&mut self, ui: &mut Ui) {
         let (rect, response) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
+        self.design.view_rect = rect;
         let painter = ui.painter_at(rect);
         paint_background(&painter, rect);
         view3d::draw_plate(

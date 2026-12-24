@@ -202,6 +202,18 @@ impl Shape {
         &self.name
     }
 
+    pub fn mesh(&self) -> &Mesh {
+        &self.mesh
+    }
+
+    pub fn colour(&self) -> Colour {
+        self.colour
+    }
+
+    pub fn paint(&self) -> &[Paint] {
+        &self.paint
+    }
+
     fn into_part(self) -> Part {
         let faces = match self.paint.is_empty() {
             true => Vec::new(),

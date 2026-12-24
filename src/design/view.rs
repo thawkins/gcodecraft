@@ -164,19 +164,11 @@ struct Painted {
 
 impl Painted {
     fn of(body: &Body, shape: &Evaluated, scene: &Scene) -> Self {
-        let colours = paint::colours(&shape.mesh, body.colour, &scene.paint(body));
-        let mut pieces: Vec<(Colour, Vec<Triangle>)> = Vec::new();
-        for (triangle, colour) in shape.mesh.triangles.iter().zip(colours) {
-            match pieces.iter_mut().find(|(c, _)| *c == colour) {
-                Some((_, piece)) => piece.push(*triangle),
-                None => pieces.push((colour, vec![*triangle])),
-            }
-        }
         Self {
             shapes: scene.version(),
             colour: body.colour,
             paint: body.paint.clone(),
-            pieces,
+            pieces: paint::pieces(&shape.mesh, body.colour, &scene.paint(body)),
         }
     }
 

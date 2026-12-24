@@ -1,8 +1,11 @@
 //! Reads the lines, arcs, circles and polylines of a DXF drawing (the text form). Blocks,
-//! splines, ellipses and writing are left out, and said to be.
+//! splines, ellipses and writing are left out, and said to be. Writes outlines in the
+//! form of release 12, which every program reads.
 
+use super::flat::Outline;
 use super::pieces::{Drawing, Piece};
 use super::sketch::Vec2;
+use std::fmt::Write;
 
 /// One entity: its group codes with their values.
 struct Entity<'a> {
@@ -108,6 +111,66 @@ pub fn read(text: &str) -> Result<Drawing, String> {
         }
     }
     Ok(drawing)
+}
+
+/// The outlines as a DXF file in mm.
+pub fn write(outlines: &[Outline]) -> String {
+    let mut text = String::new();
+    let mut put = |code: i32, value: &str| {
+        // INTENTIONAL: writing to a string can't fail.
+        let _ = writeln!(text, "{code}\n{value}");
+    };
+    for (code, value) in [
+        (0, "SECTION"),
+        (2, "HEADER"),
+        (9, "$ACADVER"),
+        (1, "AC1009"),
+        (9, "$INSUNITS"),
+        (70, "4"),
+        (0, "ENDSEC"),
+        (0, "SECTION"),
+        (2, "ENTITIES"),
+    ] {
+        put(code, value);
+    }
+    let number = |n: f64| format!("{n:.6}");
+    for outline in outlines {
+        match outline {
+            Outline::Circle { middle, radius } => {
+                put(0, "CIRCLE");
+                put(8, "0");
+                put(10, &number(middle.x));
+                put(20, &number(middle.y));
+                put(30, "0.0");
+                put(40, &number(*radius));
+            }
+            Outline::Corners(corners) => {
+                put(0, "POLYLINE");
+                put(8, "0");
+                // Corners follow, and the last one is joined to the first.
+                put(66, "1");
+                put(70, "1");
+                put(10, "0.0");
+                put(20, "0.0");
+                put(30, "0.0");
+                for (at, bulge) in corners {
+                    put(0, "VERTEX");
+                    put(8, "0");
+                    put(10, &number(at.x));
+                    put(20, &number(at.y));
+                    put(30, "0.0");
+                    if *bulge != 0.0 {
+                        put(42, &format!("{bulge:.9}"));
+                    }
+                }
+                put(0, "SEQEND");
+                put(8, "0");
+            }
+        }
+    }
+    put(0, "ENDSEC");
+    put(0, "EOF");
+    text
 }
 
 /// The file cut up at each group code 0.

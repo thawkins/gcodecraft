@@ -18,6 +18,14 @@ impl Section {
         Self(CrossSection::new(outlines.iter().map(outline).collect()))
     }
 
+    /// Its edges, which go anticlockwise around material and clockwise around holes.
+    pub fn outlines(&self) -> Vec<Vec<Vec2>> {
+        let line = |line: Vec<manifold_rust::linalg::Vec2>| {
+            line.iter().map(|p| Vec2::new(p.x, p.y)).collect()
+        };
+        self.0.to_polygons().into_iter().map(line).collect()
+    }
+
     /// The corners of the box around it.
     pub fn bounds(&self) -> (Vec2, Vec2) {
         let around = self.0.bounds();

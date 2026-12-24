@@ -202,6 +202,18 @@ pub fn colours(mesh: &Mesh, plain: Colour, paint: &[Paint]) -> Vec<Colour> {
     Skin::of(mesh).colours(plain, paint)
 }
 
+/// The triangles of a finished shape sorted by colour, painted as in `colours`.
+pub fn pieces(mesh: &Mesh, plain: Colour, paint: &[Paint]) -> Vec<(Colour, Vec<Triangle>)> {
+    let mut pieces: Vec<(Colour, Vec<Triangle>)> = Vec::new();
+    for (triangle, colour) in mesh.triangles.iter().zip(colours(mesh, plain, paint)) {
+        match pieces.iter_mut().find(|(c, _)| *c == colour) {
+            Some((_, piece)) => piece.push(*triangle),
+            None => pieces.push((colour, vec![*triangle])),
+        }
+    }
+    pieces
+}
+
 /// The triangles that painting at this one would colour.
 pub fn region(mesh: &Mesh, triangle: usize, flat: bool) -> Vec<Triangle> {
     let region = Skin::of(mesh).region(triangle, flat).into_iter();
