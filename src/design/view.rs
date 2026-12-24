@@ -235,16 +235,19 @@ pub fn draw_workplane(painter: &egui::Painter, cam: &Camera, rect: Rect, plane: 
 /// Fills in a face under the mouse.
 pub fn draw_face(painter: &egui::Painter, cam: &Camera, rect: Rect, face: &Face) {
     let view = View::new(cam, rect);
+    let fill = theme::DESIGN_WORKPLANE.gamma_multiply(0.6);
+    // One mesh, because polygons get softened edges, which stick out of thin triangles.
+    let mut mesh = egui::Mesh::default();
     for t in &face.triangles {
         if let [Some(a), Some(b), Some(c)] = t.map(|p| view.project(p)) {
-            let fill = theme::DESIGN_WORKPLANE.gamma_multiply(0.6);
-            painter.add(Shape::convex_polygon(
-                vec![a.0, b.0, c.0],
-                fill,
-                Stroke::NONE,
-            ));
+            let first = mesh.vertices.len() as u32;
+            for (at, _) in [a, b, c] {
+                mesh.colored_vertex(at, fill);
+            }
+            mesh.add_triangle(first, first + 1, first + 2);
         }
     }
+    painter.add(Shape::mesh(mesh));
 }
 
 /// Draws dashed lines through what a dragged body snapped to.

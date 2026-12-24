@@ -15,7 +15,8 @@ pub enum Tool {
     Move,
     Scale,
     Rotate,
-    /// Lay the part flat on the face clicked (no handles).
+    /// Lay the part flat on the face clicked; on the Design page, also put it down on
+    /// another shape's face (no handles).
     Face,
     /// Put the Design view's workplane on the face clicked (no handles).
     Workplane,

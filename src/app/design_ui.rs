@@ -9,12 +9,13 @@ use super::*;
 use crate::design::body::{Body, BodyKind};
 use crate::design::fixture::Build;
 use crate::design::io;
+use crate::design::place;
 use crate::design::primitive::Primitive;
 use crate::design::scene::Scene;
 use crate::design::shape_icon::ShapeIcon;
 use crate::design::snap::{Guide, Targets};
 use crate::design::tools::{self, Grip};
-use crate::design::view::{self, DesignView, ViewCache};
+use crate::design::view::{self, DesignView, Hit, ViewCache};
 use crate::design::workplane::{BasePlane, Face, Workplane};
 use crate::design::{file, handoff, steps, BodyId, Design, DesignDoc, DesignError, Selection};
 use crate::geometry::Bounds;
@@ -269,13 +270,58 @@ impl DesignTab {
         });
     }
 
-    /// The face under the mouse, with the tool that puts the workplane on one.
-    fn face_at(&self, cam: &Camera, rect: egui::Rect, at: egui::Pos2) -> Option<Face> {
-        if self.tool != Tool::Workplane {
+    /// Whether a click with this tool is on a face rather than on a whole shape.
+    fn picks_faces(&self) -> bool {
+        matches!(self.tool, Tool::Face | Tool::Workplane)
+    }
+
+    /// The face under the mouse, with a tool that needs one.
+    fn face_at(&self, cam: &Camera, rect: egui::Rect, at: egui::Pos2) -> Option<(Hit, Face)> {
+        if !self.picks_faces() {
             return None;
         }
         let hit = view::pick(cam, rect, &self.doc, &self.scene, at)?;
-        Face::of(&self.scene.body(hit.body)?.mesh.triangles, hit.triangle)
+        let shape = &self.scene.body(hit.body)?.mesh.triangles;
+        Some((hit, Face::of(shape, hit.triangle)?))
+    }
+
+    /// Sets the selected bodies down where another shape's face, or the plate, was
+    /// clicked; with `sink`, into it. A face of a selected body is laid on the plate
+    /// instead. One undo step, after which the Move tool is back.
+    fn set_down(&mut self, on: Option<(Hit, Face)>, plate: Option<Vec3>, sink: bool) {
+        self.settle();
+        let selected = self.selection.ids().to_vec();
+        match on {
+            Some((hit, _)) if selected.is_empty() => return self.selection.set(Some(hit.body)),
+            Some((hit, face)) if selected.contains(&hit.body) => {
+                self.change(|d| {
+                    if let Some(body) = d.body_mut(hit.body).filter(|b| !b.locked) {
+                        place::lay_down(body, face.normal);
+                    }
+                });
+            }
+            on => {
+                let up = Vec3::new(0.0, 0.0, 1.0);
+                let Some((point, normal)) = on
+                    .map(|(hit, face)| (hit.point, face.normal))
+                    .or(plate.map(|p| (p, up)))
+                else {
+                    return;
+                };
+                if !self.all_selected(|b| !b.locked) {
+                    return;
+                }
+                let shapes: Vec<&[Triangle]> = selected
+                    .iter()
+                    .filter_map(|id| Some(self.scene.body(*id)?.mesh.triangles.as_slice()))
+                    .collect();
+                if let Some(by) = place::set_down(&shapes, point, normal, sink) {
+                    self.change_selected(|b| b.position = b.position + by);
+                }
+            }
+        }
+        self.settle();
+        self.tool = Tool::Move;
     }
 
     /// Puts the workplane on a face, or back on the plate when there is none, as one undo
@@ -705,7 +751,7 @@ impl GcodeCraftApp {
         if response.drag_started_by(egui::PointerButton::Primary) {
             // Where the button went down: the mouse has moved a little since.
             let at = ui.input(|i| i.pointer.press_origin());
-            if let Some(at) = at.filter(|_| tab.tool != Tool::Workplane) {
+            if let Some(at) = at.filter(|_| !tab.picks_faces()) {
                 tab.begin_drag(cam, rect, at, keys.alt);
             }
         }
@@ -731,12 +777,15 @@ impl GcodeCraftApp {
         let free = response.hover_pos().filter(|_| !response.dragged());
         let handle = free.and_then(|at| tab.handle_at(cam, rect, at));
         let hovered = free
-            .filter(|_| handle.is_none() && tab.tool != Tool::Workplane)
+            .filter(|_| handle.is_none() && !tab.picks_faces())
             .and_then(|at| view::pick(cam, rect, &tab.doc, &tab.scene, at))
             .map(|hit| hit.body);
         let face = free.and_then(|at| tab.face_at(cam, rect, at));
         if response.clicked() && tab.tool == Tool::Workplane {
-            tab.put_workplane(face.clone());
+            tab.put_workplane(face.clone().map(|(_, face)| face));
+        } else if response.clicked() && tab.tool == Tool::Face {
+            let plate = pointer.and_then(|at| cam.plate_point(at, rect));
+            tab.set_down(face.clone(), plate, keys.shift);
         } else if response.clicked() && handle.is_none() {
             tab.click(hovered, keys.command || keys.shift);
         }
@@ -750,7 +799,7 @@ impl GcodeCraftApp {
         if let Some(plane) = &tab.doc.design().workplane {
             view::draw_workplane(&painter, cam, rect, plane);
         }
-        if let Some(face) = &face {
+        if let Some((_, face)) = &face {
             view::draw_face(&painter, cam, rect, face);
         }
         if let Some(drag) = &tab.drag {
@@ -795,7 +844,10 @@ impl GcodeCraftApp {
                 "Drag a corner to size the shape evenly, or a side for one direction (Ctrl swaps)"
             }
             Tool::Rotate => "Drag a ring to turn the shape in 15 degree steps (Ctrl: any angle)",
-            Tool::Face => "",
+            Tool::Face => {
+                "Click another shape's face, or the plate, to set the selection down there \
+                 (Shift: into it), or its own face to lay that on the plate"
+            }
             Tool::Workplane => "Click a face to work on it, or the plate to go back to that",
         };
         if let Some(tool) = tool_strip(ui, strip, &tools::TOOLS, self.design.tool, hint) {
@@ -878,6 +930,40 @@ mod tests {
     }
 
     #[test]
+    fn test_the_selection_is_set_down_on_the_face_clicked() {
+        let mut tab = DesignTab::default();
+        for shape in [Primitive::DEFAULTS[0], Primitive::DEFAULTS[1]] {
+            tab.add_shape(shape).expect("valid");
+        }
+        let place = |tab: &DesignTab, i: usize| tab.doc.design().bodies[i].position;
+        // The box stands beside the cylinder, which is selected.
+        tab.change(|d| d.bodies[0].position.x = 50.0);
+        tab.settle();
+        tab.scene.settle(&tab.doc);
+        let cam = Camera::for_plate(220.0, 220.0);
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 800.0));
+        let click = |tab: &mut DesignTab, at: Vec3, sink| {
+            tab.pick_tool(Tool::Face);
+            let at = cam.project(at, rect).expect("in view").0;
+            let face = tab.face_at(&cam, rect, at);
+            tab.set_down(face, cam.plate_point(at, rect), sink);
+            tab.scene.settle(&tab.doc);
+        };
+        let top = Vec3::new(52.0, -1.0, 20.0);
+        click(&mut tab, top, false);
+        assert!((place(&tab, 1) - Vec3::new(52.0, -1.0, 30.0)).length() < 0.01);
+        tab.undo();
+        tab.scene.settle(&tab.doc);
+        click(&mut tab, top, true);
+        assert!((place(&tab, 1) - Vec3::new(52.0, -1.0, 10.0)).length() < 0.01);
+        click(&mut tab, Vec3::new(-40.0, 5.0, 0.0), false);
+        assert!((place(&tab, 1) - Vec3::new(-40.0, 5.0, 10.0)).length() < 0.01);
+        // Its own top goes face down.
+        click(&mut tab, Vec3::new(-40.0, 5.0, 20.0), false);
+        assert!(tab.doc.design().bodies[1].rotation.x.abs() > 179.0);
+    }
+
+    #[test]
     fn test_the_workplane_goes_on_the_face_under_the_mouse() {
         let mut tab = DesignTab::default();
         tab.add_shape(Primitive::DEFAULTS[0]).expect("valid");
@@ -888,7 +974,7 @@ mod tests {
         let at = cam.project(front, rect).expect("in view").0;
         assert!(tab.face_at(&cam, rect, at).is_none(), "only with its tool");
         tab.pick_tool(Tool::Workplane);
-        let face = tab.face_at(&cam, rect, at);
+        let face = tab.face_at(&cam, rect, at).map(|(_, face)| face);
         tab.put_workplane(face);
         assert_eq!(tab.tool, Tool::Move);
         assert_eq!(tab.undo_name().as_deref(), Some("Moved the workplane"));

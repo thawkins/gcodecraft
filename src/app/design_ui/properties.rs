@@ -207,7 +207,7 @@ impl DesignTab {
     }
 
     /// Whether every selected body passes `test`.
-    fn all_selected(&self, test: impl Fn(&Body) -> bool) -> bool {
+    pub(super) fn all_selected(&self, test: impl Fn(&Body) -> bool) -> bool {
         let design = self.doc.design();
         let mut bodies = self
             .selection
@@ -403,7 +403,7 @@ impl DesignTab {
     }
 
     /// Makes a change to every selected body, as one undo step.
-    fn change_selected(&mut self, change: impl Fn(&mut Body)) {
+    pub(super) fn change_selected(&mut self, change: impl Fn(&mut Body)) {
         self.settle();
         let ids = self.selection.ids().to_vec();
         self.change(|d| {
