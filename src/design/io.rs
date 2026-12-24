@@ -185,7 +185,9 @@ pub fn parts(
     scene: &Scene,
     only: Option<&Selection>,
 ) -> Result<Vec<Part>, String> {
-    let solids = handoff::solids(doc, scene, |b| only.is_none_or(|s| s.contains(b.id)))?;
+    let solids = handoff::solids(doc, scene, doc.design().active_plate, |b| {
+        only.is_none_or(|s| s.contains(b.id))
+    })?;
     Ok(solids
         .into_iter()
         .map(|(body, done)| Part {

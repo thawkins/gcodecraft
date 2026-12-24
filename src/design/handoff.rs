@@ -24,20 +24,20 @@ pub struct Sent {
     pub lowered: usize,
 }
 
-/// The visible solids of the active plate that `wanted` picks, with their finished shapes.
+/// The visible solids of one plate that `wanted` picks, with their finished shapes.
 /// Gives the reason when there are none, or when one is not finished.
 pub fn solids<'a>(
     doc: &'a DesignDoc,
     scene: &'a Scene,
+    plate: PlateId,
     wanted: impl Fn(&Body) -> bool,
 ) -> Result<Vec<(&'a Body, &'a Evaluated)>, String> {
     if !scene.is_current(doc) {
         return Err("The design is still being worked out. Try again in a moment.".into());
     }
-    let design = doc.design();
     let mut solids = Vec::new();
-    for body in &design.bodies {
-        if !body.visible || body.hole || body.plate != design.active_plate || !wanted(body) {
+    for body in &doc.design().bodies {
+        if !body.visible || body.hole || body.plate != plate || !wanted(body) {
             continue;
         }
         if let Some(why) = scene.error(body.id) {
@@ -54,14 +54,14 @@ pub fn solids<'a>(
     Ok(solids)
 }
 
-/// The visible solids of the active plate as objects, standing where they are in the
+/// The visible solids of one plate as objects, standing where they are in the
 /// design. Gives the reason when there are none, or when one is not finished.
-pub fn objects(doc: &DesignDoc, scene: &Scene) -> Result<Sent, String> {
+pub fn objects(doc: &DesignDoc, scene: &Scene, plate: PlateId) -> Result<Sent, String> {
     let mut sent = Sent {
         objects: Vec::new(),
         lowered: 0,
     };
-    for (body, done) in solids(doc, scene, |_| true)? {
+    for (body, done) in solids(doc, scene, plate, |_| true)? {
         let mut object = PlacedObject::new(body.title(), done.mesh.clone());
         let middle = done.bounds.center();
         (object.x, object.y) = (middle.x, middle.y);
@@ -151,7 +151,7 @@ mod tests {
         })
         .expect("valid");
         let scene = settled(&doc);
-        let sent = objects(&doc, &scene).expect("sent");
+        let sent = objects(&doc, &scene, doc.design().active_plate).expect("sent");
         assert_eq!(names(&sent.objects), ["Box", "Sphere"]);
         assert_eq!(sent.lowered, 1);
         for (object, body) in sent.objects.iter().zip(&doc.design().bodies) {
@@ -169,12 +169,16 @@ mod tests {
         let stale = settled(&doc);
         doc.edit(|d| (d.bodies[0].hole, d.bodies[0].name) = (true, "Cut".into()))
             .expect("valid");
-        assert!(objects(&doc, &stale).is_err(), "not compared yet");
+        assert!(
+            objects(&doc, &stale, doc.design().active_plate).is_err(),
+            "not compared yet"
+        );
         let scene = settled(&doc);
-        let sent = objects(&doc, &scene).expect("sent");
+        let sent = objects(&doc, &scene, doc.design().active_plate).expect("sent");
         assert_eq!(names(&sent.objects), ["Sphere"]);
         doc.edit(|d| d.bodies[1].visible = false).expect("valid");
-        let why = objects(&doc, &settled(&doc)).expect_err("nothing to send");
+        let why =
+            objects(&doc, &settled(&doc), doc.design().active_plate).expect_err("nothing to send");
         assert!(why.contains("no visible solid"), "{why}");
     }
 
@@ -184,7 +188,7 @@ mod tests {
         let plate = doc.design().active_plate;
         let mut on_plate = vec![PlacedObject::new("own", Primitive::DEFAULTS[0].mesh())];
         let send = |doc: &DesignDoc, on_plate: &mut Vec<PlacedObject>| {
-            let sent = objects(doc, &settled(doc)).expect("sent");
+            let sent = objects(doc, &settled(doc), plate).expect("sent");
             replace(plate, on_plate, sent.objects);
         };
         send(&doc, &mut on_plate);

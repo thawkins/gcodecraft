@@ -45,6 +45,7 @@ The Design tab is GcodeCraft's own. It is being built in steps, listed in
 | Print check | **Yes (new)**: finds thin walls, overhangs, parts that start in the air, tall parts with a small foot, parts off the plate and shapes that don't close; a click opens the view at that height with the place in red. Overhangs can be hatched, seen from below too |
 | Clearance and support rib | **Yes (new)**: the smallest gap between selected shapes, or where they collide; right-click a face that hangs over to put a rib under it |
 | Volume, mass and filament | **Yes (new)**: for the selection and the whole design, as solid plastic |
+| Several design plates | **Yes (new)**: tabs above the Design view, arranging over as many plates as needed, and "Send all plates" |
 | Text | **Yes (new)**: solid text in a line or around a circle, and name tags, in two fonts. No Thai or Chinese letters yet |
 | Ready-made helpers | **Yes (new)**: Gridfinity bins and baseplates, hole patterns, pattern plates, fan grilles and ducts, springs, vases, cookie cutters, and a mold around a shape |
 

@@ -20,11 +20,12 @@ enum Done {
     Locked(bool),
 }
 
-/// The rows in the order of the design: each bundle followed by its bodies.
+/// The rows of the active plate in the order of the design: each bundle followed by its bodies.
 fn rows(design: &Design) -> Vec<Row> {
     let mut rows = Vec::new();
     let mut last = None;
-    for body in &design.bodies {
+    let here = |b: &&Body| b.plate == design.active_plate;
+    for body in design.bodies.iter().filter(here) {
         if let Some(bundle) = body.bundle.filter(|_| body.bundle != last) {
             rows.push(Row {
                 ids: design.bundled(bundle),
@@ -121,7 +122,7 @@ impl DesignTab {
         }
         let rows = rows(self.doc.design());
         if rows.is_empty() {
-            dim(ui, "The design has no objects.");
+            dim(ui, "The plate has no objects.");
         }
         let mut done = None;
         let mut places = Vec::new();

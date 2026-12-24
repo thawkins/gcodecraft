@@ -41,7 +41,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   with adjustable measurements. It also has Gridfinity bins and baseplates, rows and rings
   of holes, pattern plates, fan grilles and ducts, text in a line or around a circle, name
   tags, springs, vases and cookie cutters. A mold in two halves can be made around a
-  shape. A print check goes through the design layer by layer for
+  shape. A design can have several plates, shown one at a time by the tabs above the view;
+  shapes can be moved between them and arranged, on more plates when one is full, and all
+  plates sent to Prepare together. A print check goes through the design layer by layer for
   thin walls, overhangs and parts that start in the air, and shows each place; gaps between
   shapes can be measured, a rib put under a face that hangs over, and volume, mass and
   filament length read off. The view can be turned to look from below. Shapes can be wrapped in a hull, grouped, with holes cut out, intersected,

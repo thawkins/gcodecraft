@@ -88,6 +88,14 @@ fn changes(before: &Design, after: &Design) -> String {
         verbs.push(verb(was, now));
     }
     match verbs.split_first() {
+        None if before.plates != after.plates => {
+            let verb = match after.plates.len().cmp(&before.plates.len()) {
+                Ordering::Greater => "Added",
+                Ordering::Less => "Removed",
+                Ordering::Equal => "Renamed",
+            };
+            format!("{verb} a plate")
+        }
         None if before.workplane != after.workplane => "Moved the workplane".into(),
         None if before.marks != after.marks => {
             let (was, now) = (before.marks.len(), after.marks.len());
@@ -134,12 +142,18 @@ fn verb(was: &Body, now: &Body) -> &'static str {
         BodyKind::Primitive(_) | BodyKind::Mesh(_) | BodyKind::Group(_) | BodyKind::Part(_) => None,
     };
     let redrawn = sketch(was) != sketch(now);
+    let to_plate = |b: &mut Body| {
+        b.position = now.position;
+        b.each_mut(&mut |part| part.plate = now.plate);
+    };
     if merged {
         "Merged"
     } else if redrawn {
         "Reshaped"
     } else if with(&|b| b.position = now.position) {
         "Moved"
+    } else if with(&to_plate) {
+        "Moved to another plate:"
     } else if with(&|b| (b.rotation, b.position) = (now.rotation, now.position)) {
         "Turned"
     } else if with(&|b| b.pivot = now.pivot) {
