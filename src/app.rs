@@ -51,6 +51,8 @@ pub struct StartOptions {
     pub device_page: bool,
     /// Open on the Design page.
     pub design_page: bool,
+    /// Fill the design with this demo.
+    pub design_fixture: Option<crate::design::fixture::Build>,
     /// Start with this selection tool ("move", "scale" or "rotate").
     pub tool: Option<String>,
     /// Show the File menu open (for checking pictures).
@@ -263,6 +265,9 @@ impl GcodeCraftApp {
         }
         if start.design_page {
             app.mode = Mode::Design;
+        }
+        if let Some(build) = start.design_fixture {
+            app.design.open_fixture(build);
         }
         if start.device_page {
             app.mode = Mode::Printer;
@@ -2147,6 +2152,10 @@ impl GcodeCraftApp {
             return;
         };
         ctx.request_repaint();
+        // The picture should show finished shapes.
+        if self.design.is_working() {
+            return;
+        }
         task.frames += 1;
         if task.frames >= SCREENSHOT_FRAMES && !task.requested {
             task.requested = true;

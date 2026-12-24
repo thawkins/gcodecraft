@@ -1,19 +1,13 @@
 //! The Design screen's layout: the design's bodies on a plate in the 3D view, with cards
 //! for its objects, properties and shapes on the right.
 //!
-//! Nothing can be built here yet; docs/DESIGN_TAB_PLAN.md lists the steps that follow.
+//! Nothing can be added here yet; docs/DESIGN_TAB_PLAN.md lists the steps that follow.
 
 use super::*;
+use crate::design::fixture::Build;
 use crate::design::scene::Scene;
 use crate::design::view::{self, DesignView, ViewCache};
 use crate::design::{BodyId, DesignDoc, Selection};
-
-/// The right-hand cards, top to bottom, with what each says while it is empty.
-const CARDS: [(&str, &str); 3] = [
-    ("Objects", "The design has no objects."),
-    ("Properties", "Nothing is selected."),
-    ("Shapes", "There are no shapes to add yet."),
-];
 
 /// What the Design screen works with.
 #[derive(Default)]
@@ -25,6 +19,40 @@ pub(super) struct DesignTab {
 }
 
 impl DesignTab {
+    /// Fills the empty design with a demo and selects its bodies.
+    pub(super) fn open_fixture(&mut self, build: Build) {
+        if let Err(e) = self.doc.edit(build) {
+            eprintln!("Could not open the demo design: {e}");
+        }
+        for body in &self.doc.design().bodies {
+            self.selection.toggle(body.id);
+        }
+    }
+
+    /// Whether shapes are still being worked out.
+    pub(super) fn is_working(&self) -> bool {
+        self.scene.progress().is_some()
+    }
+
+    /// The objects' names, the selected ones highlighted, with any that failed marked.
+    fn object_list(&self, ui: &mut Ui) {
+        let bodies = &self.doc.design().bodies;
+        if bodies.is_empty() {
+            dim(ui, "The design has no objects.");
+        }
+        for body in bodies {
+            let name = RichText::new(&body.name);
+            ui.label(if self.selection.contains(body.id) {
+                name.strong().color(theme::OBJECT_SELECTED)
+            } else {
+                name
+            });
+            if let Some(why) = self.scene.error(body.id) {
+                ui.label(RichText::new(why).color(theme::WARNING));
+            }
+        }
+    }
+
     /// Selects the clicked body alone (or nothing); with `extend`, adds it to the
     /// selection or takes it out, and a click on nothing changes nothing.
     fn click(&mut self, body: Option<BodyId>, extend: bool) {
@@ -36,15 +64,23 @@ impl DesignTab {
     }
 }
 
+/// A card's quiet text, for when it has nothing to show.
+fn dim(ui: &mut Ui, text: &str) {
+    ui.label(RichText::new(text).color(theme::TEXT_DIM));
+}
+
 impl GcodeCraftApp {
     /// The panel to the right of the Design view.
     pub(super) fn design_panel(&mut self, ui: &mut Ui) {
         egui::ScrollArea::vertical().show(ui, |ui| {
-            for (title, empty) in CARDS {
-                card(ui, title, |ui| {
-                    ui.label(RichText::new(empty).color(theme::TEXT_DIM));
-                });
-            }
+            card(ui, "Objects", |ui| self.design.object_list(ui));
+            card(ui, "Properties", |ui| match self.design.selection.ids() {
+                [] => dim(ui, "Nothing is selected."),
+                _ => dim(ui, "There are no properties to change yet."),
+            });
+            card(ui, "Shapes", |ui| {
+                dim(ui, "There are no shapes to add yet.")
+            });
         });
     }
 
@@ -65,7 +101,7 @@ impl GcodeCraftApp {
         );
         let tab = &mut self.design;
         tab.scene.update(&tab.doc);
-        if tab.scene.progress().is_some() {
+        if tab.is_working() {
             ui.ctx().request_repaint();
         }
         let hovered = response

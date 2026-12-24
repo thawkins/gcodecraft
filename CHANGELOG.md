@@ -18,7 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The Design tab's data model (plates, bodies, groups and basic shapes) with its checks
   and limits, and the background work that turns its shapes into meshes. The
   Design view can draw bodies, holes and their outlines, and pick them with the mouse,
-  but there is no way to add one yet.
+  but there is no way to add one yet. `--design-fixture box` opens the program with a
+  demo box in it, also for `--screenshot`.
 
 ### Fixed
 

@@ -67,6 +67,7 @@ Usage:
                                               connects over USB at 115200 baud)
   gcodecraft --device                         open on the Device page (known printers)
   gcodecraft --design                         open on the Design page (an empty plate so far)
+  gcodecraft --design-fixture box             open on the Design page with a demo design
   gcodecraft --tool move|scale|rotate MODEL   start with this selection tool
   gcodecraft --file-menu                      open with the File menu showing
   gcodecraft --connect ADDRESS --camera big|max
@@ -118,6 +119,7 @@ struct Args {
     connect: Option<String>,
     device: bool,
     design: bool,
+    design_fixture: Option<design::fixture::Build>,
     tool: Option<String>,
     file_menu: bool,
     camera: Option<bool>,
@@ -165,6 +167,10 @@ fn parse_args(raw: impl Iterator<Item = String>) -> Result<Option<Args>, String>
             "--connect" => a.connect = Some(value("--connect")?),
             "--device" => a.device = true,
             "--design" => a.design = true,
+            "--design-fixture" => {
+                a.design_fixture = Some(design::fixture::named(&value("--design-fixture")?)?);
+                a.design = true;
+            }
             "--tool" => a.tool = Some(value("--tool")?),
             "--file-menu" => a.file_menu = true,
             "--camera" => {
@@ -264,6 +270,7 @@ fn run_window(args: Args) -> ExitCode {
         connect: args.connect,
         device_page: args.device,
         design_page: args.design,
+        design_fixture: args.design_fixture,
         tool: args.tool.clone(),
         file_menu: args.file_menu,
         camera: args.camera,
