@@ -1,8 +1,9 @@
 # Design tab: gcodekit6 Designer parity specification
 
-Status: approved, 2026-12-24. Baselines: GcodeCraft `0.0.1-alpha.6` plus the empty
-Design tab (commit `5cdaf97`),
-and gcodekit6 `2.0.0-alpha.11` (commit `03307142`).
+Status: approved 2026-12-24, and fitted to `main` the same day (main `0c2ebef`, gcodekit6
+`2.0.0-alpha.11` at `03307142`). Main's own Design tab does much of what this document asked
+for; where it does, main's way applies. "Main" in the tables means that it is there already, and
+P2 to P15 name the task of the plan that adds or added it.
 
 This document extends [DESIGN_TAB_SPEC.md](DESIGN_TAB_SPEC.md) so that the Design tab
 offers the object types, object properties and tools of the gcodekit6 Designer. The
@@ -40,9 +41,9 @@ gives every outline a height, so that the result is a printable solid.
 
 | # | Decision | Reason |
 |---|---|---|
-| PD1 | A gcodekit6 shape becomes a **profile body**: a 2D outline with a height, standing on a workplane | One new body kind covers all outline shapes, and the kernel already extrudes |
+| PD1 | A gcodekit6 shape becomes a **flat shape**: a ready-made part of main's table with a height. A path becomes a sketch that is extruded | Main's parts and sketches already have fields, undo, saving, groups and handoff |
 | PD2 | gcodekit6's Operation (Profile / Pocket) becomes **Solid / Pocket**, stored in the body's existing hole flag | A profile cut leaves the part inside the outline; a pocket removes material to a depth |
-| PD3 | Lines and open polylines get a **line width** and become raised or sunk strokes with round ends | An open outline has no area. The width stands for the tool or laser width that made the cut visible |
+| PD3 | A line gets a **line width** and becomes a raised or sunk stroke with round ends. An open polyline is a sketch line, which an outline is swept along | An open outline has no area. The width stands for the tool or laser width that made the cut visible |
 | PD4 | Sizes change the shape's own numbers (width, diameter, sides), not a scale factor | Same as gcodekit6; the Properties card always shows real sizes |
 | PD5 | Toolpath settings are not copied. Settings with a printing equivalent map to the per-object print settings GcodeCraft already has | `src/overrides.rs` lists ten settings a part can override; speeds are plate-wide by design |
 | PD6 | Images become **reliefs** (height maps). Shades become **hatches** (raised or sunk parallel lines) | Darkness and scan lines are what those objects put on the material; height is the printed equivalent |
@@ -53,115 +54,65 @@ gives every outline a height, so that the result is a printable solid.
 
 | gcodekit6 (2D) | Design tab (3D) |
 |---|---|
-| Canvas with X right, Y up | Active workplane: the plate, raised by an optional **Draw at Z** value. Faces follow with task M2.2 |
-| Shape outline | Outline of a profile body |
+| Canvas with X right, Y up | Active workplane: the plate, a face or an upright plane, with an offset |
+| Shape outline | Outline of a flat shape, or a sketch |
 | Material thickness | The body's height (Z) |
 | Start depth below the stock top | Distance from the top of the solid down to the top of the pocket |
 | Pocket depth | Height of the pocket body |
 | Rotation angle | Rotation about Z; X and Y rotation also exist |
 | Position X, Y (centre) and -Z | Position X, Y (centre) and Z (bottom), all in mm |
-| Drawing order | Order in the Objects card. It has no visual effect, but the first object is the one Difference cuts from |
+| Drawing order | Order in the Objects card. It has no visual effect |
 | Stock width, height, thickness | The printer's plate and maximum height |
 | Machine mode (Laser 2D / CNC 3D) | None. All objects are always available |
 
 ## 3. Object types
 
-| gcodekit6 object | Design tab object | Parameters |
+| gcodekit6 object | Design tab object | Where |
 |---|---|---|
-| Rectangle | Rectangle profile | X, Y, corner radius, slot mode |
-| Circle | Circle profile | diameter |
-| Ellipse | Ellipse profile | X, Y |
-| Line | Stroke | length, line width |
-| Triangle | Right-triangle profile | X, Y, corner that holds the right angle |
-| Polygon | Regular polygon profile | outer diameter, sides |
-| Polyline / Path | Path profile (closed) or stroke (open) | points, closed, line width when open |
-| Text | Text profile | content, font, bold, italic, size |
-| Gear | Spur gear profile | module, teeth, pressure angle, bore radius |
-| Sprocket | Sprocket profile | pitch, teeth, roller diameter, bore radius |
-| Timing pulley | Pulley profile | pitch, teeth, belt width, bore radius |
-| L-bracket, U-bracket, slot | Presets that make a path or a rectangle | section 6.5 |
-| Raster image | Relief | section 7.1 |
-| Image mask | Relief with a boundary | section 7.2 |
-| Shade | Hatch | section 7.3 |
-| Imported STL shadow | The STL itself as a mesh body, plus **Outline** to get its shadow | section 6.6 |
+| Rectangle, circle, ellipse, triangle, polygon | Flat shapes | P2, done |
+| Line | Flat line with a line width | P2, done |
+| Polyline / Path | Sketch, extruded; an open line is swept | Main |
+| Text | Text | Main; installed fonts, bold, italic and lines in P4 |
+| Gear | Gear, from 6 teeth | Main; list of modules in P3 |
+| Sprocket | Sprocket: pitch, teeth, roller, width, bore | P3 |
+| Timing pulley | GT2 pulley | Main; the other belts in P3 |
+| Slot | Rectangle with Slot | P2, done |
+| L-bracket, U-bracket | Ready-made parts | P3 |
+| Raster image | Relief | P12, section 7.1 |
+| Image mask | Intersect a relief with a shape | Main, once P12 is there |
+| Shade | Hatch, made from a sketch | P13, section 7.3 |
+| Imported STL shadow | The STL itself, plus Outline to sketch | Main, and P10 |
 
 A gcodekit6 gear and sprocket store a bore radius but their panel does not show it. The
-Design tab shows it, because a printed gear needs a bore.
+Design tab shows the bore, as a diameter, because a printed gear needs one.
 
 ## 4. Functional requirements
 
-Requirement numbers continue from DESIGN_TAB_SPEC. "Task" refers to the parity plan.
-
-### 4.1 Profile bodies (FR-16)
-
-| ID | Requirement | Task |
-|---|---|---|
-| FR-16.1 | A profile body holds one shape from section 3, a height above 0, and the corner, offset and line-width properties of section 5. It uses the transform, hole, visible, locked, colour and group fields every body has. | P5 |
-| FR-16.2 | Its solid is the outline after the corner radius or slot, then the fillet, then the chamfer, then the offset, extruded by the height. | P1, P2 |
-| FR-16.3 | Outlines may have holes and islands. Curves are divided so that no chord is more than 0.01 mm from the true curve. | P1 |
-| FR-16.4 | An open outline is widened to its line width with round ends and joins, then extruded. | P1 |
-| FR-16.5 | If the properties leave no area (for example an inward offset past the middle), the body keeps its last good mesh, shows the reason, and cannot be sent to Prepare. | P5 |
-| FR-16.6 | Rotation or mirroring never changes a profile body's own sizes, so its size fields stay editable when it is rotated. (gcodekit6 locks them.) | P5, P7 |
-| FR-16.7 | Profile bodies save, load, undo, group, act as holes and hand off to Prepare exactly as primitives do. | P5, P14 |
-
-### 4.2 Drawing (FR-17)
+Requirement numbers continue from DESIGN_TAB_SPEC. Numbers that are missing here were dropped
+because main covers them; the plan lists each one with its place in main.
 
 | ID | Requirement | Task |
 |---|---|---|
-| FR-17.1 | The tool strip has Rectangle, Circle, Ellipse, Line, Triangle, Polygon, Polyline, Text, Gear and Sprocket beside the Select tools. Exactly one tool is active, and its name is shown. | P6 |
-| FR-17.2 | Dragging on the workplane draws the shape in the dragged box, with a live outline and its size. A drag under 1 mm makes nothing. | P6 |
-| FR-17.3 | Shift makes a rectangle or ellipse equal-sided and turns a line in 45 degree steps. | P6 |
-| FR-17.4 | Polyline: clicks add points, Enter finishes it open, double-click or right-click finishes it closed, Esc cancels. | P6 |
-| FR-17.5 | Text: a click opens the Add Text dialog; Add places the text centred on the click. The font, size and style are remembered while the app runs. | P6 |
-| FR-17.6 | A drawing tool stays active until another tool or Esc is chosen. While it is active, a left drag draws; right-drag still pans, and Alt+left drag turns the view. | P6 |
-| FR-17.7 | The tool options show what new shapes get: Solid or Pocket, height (10 mm at first), line width (2 mm at first) and Draw at Z (0 mm at first). A button sets Draw at Z to the top of the selection. | P6 |
-| FR-17.8 | A new pocket whose footprint lies over exactly one visible, unlocked, ungrouped solid is grouped with that solid in the same undo step, its top level with the solid's top. Otherwise it is added alone, and the status bar says that it cuts nothing until it is grouped. | P6 |
-| FR-17.9 | A Pan tool pans with the left button. | P6 |
-
-### 4.3 Properties card (FR-18)
-
-| ID | Requirement | Task |
-|---|---|---|
-| FR-18.1 | The card shows the sections of section 5 that apply to the selection, in that order. | P7 |
-| FR-18.2 | A field applies on Enter or when it loses the keyboard, as one undo step, to the objects that were selected when typing began, even if the selection has changed since. | P7 |
-| FR-18.3 | Input that is not a number, or is out of range, shows a message under the field and changes nothing. | P7 |
-| FR-18.4 | With several objects selected, position and size act on their common box, a typed rotation turns the whole selection, and a value that differs shows `---`. A change applies to every selected object that has the property. | P7 |
-| FR-18.5 | Offset and chamfer show a live outline in the warning colour while they are typed. | P7 |
-| FR-18.6 | Standard gear modules, pressure angles, chains and belts are offered as lists, with "Custom" for other values. | P3, P7 |
-
-### 4.4 Operations (FR-19)
-
-| ID | Requirement | Task |
-|---|---|---|
-| FR-19.1 | Union, Difference and Intersection need two or more objects and make a boolean group. Difference cuts the later objects, in Objects card order, from the first. | P8 |
-| FR-19.2 | Group (Ctrl+G) makes a bundle that keeps its members separate, as in gcodekit6. The boolean group of DESIGN_TAB_SPEC keeps its key, G. | P8 |
-| FR-19.3 | Mirror left-right and front-back flip the selection about its centre. | P8 |
-| FR-19.4 | Align left, right, front, back, centre X and centre Y, plus bottom, top and centre Z. Two or more objects are needed; the target is the selection's common box. | P8 |
-| FR-19.5 | Cut, Copy, Paste, Duplicate and Delete. Paste centres the copies on the point that was right-clicked, or offsets them by 10 mm when the keyboard is used. | P9 |
-| FR-19.6 | Rotate by 90, 45 (each way) and 180 degrees from the context menu, about Z and the selection's centre. | P9 |
-| FR-19.7 | Array: linear, grid and circular, with gcodekit6's fields and defaults, plus a Z spacing for linear and a layer count and spacing for grid. A result over the 2000-body limit is refused before anything is made. | P9 |
-| FR-19.8 | Convert to Path, Convert to Rectangle, Divide (at the vertex right-clicked) and Join (two open paths with one matching end). | P10 |
-| FR-19.9 | Each operation is one named undo step, and is disabled with a reason in its tooltip when the selection does not suit it. | P8-P10 |
-| FR-19.10 | The Objects card shows each object's type, operation, name and group; it selects, renames, hides, locks, and moves objects first, up, down or last. | P8 |
-
-### 4.5 Library, view and files (FR-20)
-
-| ID | Requirement | Task |
-|---|---|---|
-| FR-20.1 | A Shape Gallery offers the six presets of section 6.5. The chosen shape follows the pointer as a ghost until a click places it; Esc drops it. | P11 |
-| FR-20.2 | View controls: show grid, grid spacing (1, 5, 10, 25, 50 mm), snap on or off, and snap step (0 to 10 mm, 1 mm at first). | P11 |
-| FR-20.3 | Zoom in, zoom out, fit to objects and fit to plate. | P11 |
-| FR-20.4 | The status bar shows the pointer's X, Y on the workplane, the selection's centre, and the snap state. | P11 |
-| FR-20.5 | SVG and DXF import as path profiles, keeping holes and real size, in one undo step. Content that is not supported is counted and reported. | P15 |
-
-### 4.6 Images, hatches and print settings (FR-21)
-
-| ID | Requirement | Task |
-|---|---|---|
-| FR-21.1 | PNG and JPEG files import as reliefs with the properties of section 7.1. | P12 |
-| FR-21.2 | A relief and one closed boundary combine into a masked relief (section 7.2). | P12 |
-| FR-21.3 | A closed path can be given a hatch (section 7.3). | P13 |
-| FR-21.4 | A Print settings section holds per-object overrides that travel with the object to Prepare (section 5.4). | P14 |
+| FR-16.2 | A flat shape is its outline after the corner radius or slot, then the fillet, the chamfer and the offset, raised by its height. | P2, done |
+| FR-16.3 | Curves are divided so that no chord is more than 0.01 mm from the true curve. | P2, done |
+| FR-16.5 | If the numbers leave no area, the shape stays as it was and the reason is shown. | P2, done |
+| FR-17.2 | Dragging on the workplane draws a flat shape in the dragged box, with a live outline and its size. A drag under 1 mm makes nothing. | P6 |
+| FR-17.3 | Shift makes a drawn shape equal-sided and turns a line in 45 degree steps. | P6 |
+| FR-17.7 | The Draw tool's options say what new shapes get: Solid or Pocket, height (10 mm at first) and line width (2 mm at first). | P6 |
+| FR-17.8 | A pocket drawn over exactly one visible, unlocked solid is grouped with it in the same undo step, tops level. Otherwise it is added alone, and the status bar says that it cuts nothing until it is grouped. | P6 |
+| FR-18.4 | With several shapes selected, position acts on their common box, a typed turn goes about its middle, and a value that differs shows `---`. A change applies to all of them in one undo step, and to the shapes it was typed for. | P7 |
+| FR-18.6 | Standard gear modules, chains and belts are offered as lists. Other values can be typed. | P3 |
+| FR-18.7 | X and Y can be locked to each other while a size is typed. | P7 |
+| FR-19.5 | Cut, Copy and Paste. Paste puts the copies' middle on the point that was right-clicked, or 10 mm to the right and back when the keyboard is used. | P9 |
+| FR-19.6 | Turn by 45 and 90 (each way) and 180 degrees from the right-click menu, about the upright line through the selection's middle. | P9 |
+| FR-19.8 | Outline to sketch, and To rectangle. | P10 |
+| FR-20.3 | Zoom in, zoom out and fit to shapes. | P11 |
+| FR-20.4 | The view shows the pointer's X and Y on the workplane. | P11 |
+| FR-20.5 | DXF ellipses, splines and blocks, and SVG `use`, open with the rest of the drawing. What is still left out is named. | P15 |
+| FR-21.1 | PNG and JPEG files become reliefs with the properties of section 7.1. | P12 |
+| FR-21.3 | The closed areas of a sketch can be filled with a hatch (section 7.3). | P13 |
+| FR-21.4 | A Print settings section holds per-object settings that travel with the object to Prepare (section 5.4). | P14 |
+| FR-22.1 | Text can use an installed font, bold, italic and several lines. When the font is not installed, a built-in one is used, a warning is shown and the stored name is kept. | P4 |
 
 ## 5. Property map
 
@@ -169,56 +120,47 @@ Requirement numbers continue from DESIGN_TAB_SPEC. "Task" refers to the parity p
 
 ### 5.1 Position, size and rotation
 
-| gcodekit6 property | Design tab | Notes |
+| gcodekit6 property | Design tab | Where |
 |---|---|---|
-| X, Y | Position X, Y | Same: centre of the selection's box |
-| (-Z), start depth | Position Z; for a pocket in a group, also **Start depth** | Start depth is measured from the top of the group's solids. Editing it moves the pocket. At least 0 |
-| Pocket depth (not in gcodekit6's panel) | **Depth** of a pocket, **Height** of a solid | Above 0 |
-| Width | Size X | Same |
-| Height | Size Y | Labelled X, Y, Z so that "height" always means Z |
-| - | Size Z | New |
-| Lock Aspect | Lock aspect | Links X and Y only. Always on for circles, polygons, text and images |
-| Rotation angle | Rotation Z (and X, Y) | Same for Z |
-
-Size X and Y are hidden for gears, sprockets and pulleys, as in gcodekit6: their teeth set
-the size.
+| X, Y | Position X, Y, of the middle or of the left, front and bottom | Main |
+| (-Z), start depth, pocket depth | Position Z and Size Z of the hole | Main |
+| Width, height | Size X, Size Y. "Height" always means Z | Main |
+| Lock Aspect | Lock X to Y | P7 |
+| Rotation angle | Rotate Z (and X, Y) | Main |
 
 ### 5.2 Shape
 
-| Section | Properties | Limits and notes |
+| Section | Properties | Where |
 |---|---|---|
-| Corner (rectangle) | Radius, Slot mode | Radius 0 or more, limited to half the smaller side. Slot mode uses exactly half the smaller side |
-| Corner (path) | Radius | Rounds the path's corners |
-| Text | Content, Font, Bold, Italic, Size (pt) | Content not blank; size above 0; 1 pt = 25.4 / 72 mm |
-| Polygon | Sides | 3 to 256 |
-| Path | Closed | Opening a path turns it into a stroke |
-| Gear | Module, Teeth, Pressure angle, Bore radius | At least 3 teeth. Modules: 0.5, 0.6, 0.7, 0.8, 1, 1.25, 1.5, 2, 2.5, 3, 4, 5, 6. Angles: 14.5, 20, 25 |
-| Sprocket | Chain standard, Pitch, Teeth, Roller diameter, Bore radius | At least 3 teeth. The 12 chain standards of gcodekit6. A typed pitch also sets the roller diameter |
-| Timing pulley | Belt profile, Pitch, Teeth, Belt width, Bore radius | At least 6 teeth. The 9 belt profiles of gcodekit6. **Belt width is the body's height**: the two fields are one value |
+| Rectangle | Corner radius (at most half the smaller side), Slot | P2, done |
+| Path | Corners and closing are changed in the sketch | Main |
+| Text | Content, font, letter height in mm instead of points | Main; bold, italic, installed fonts and lines in P4 |
+| Polygon | Sides, 3 to 256 | P2, done |
+| Gear | Module, teeth, pressure angle, bore | Main; list of modules in P3 |
+| Sprocket | Chain list, pitch, teeth (3 to 500), roller diameter, width, bore | P3 |
+| Timing pulley | Belt list, pitch, teeth (6 to 500), belt width, bore | P3 |
 
-The bore must be smaller than the root of the teeth. Teeth are limited to 500.
-
-When a typed sprocket pitch matches a chain standard, the roller diameter comes from the
-first matching row of the chain list; otherwise it is 0.625 x pitch. gcodekit6 keeps a second
-table for this that disagrees with its own list (6.35 mm pitch gives 4.0 mm there, but
-ANSI 25 is listed as 3.30 mm). The Design tab uses the one list.
+A chain from the list sets both the pitch and the roller diameter. gcodekit6 keeps a second table
+for a typed pitch that disagrees with its own list, so a typed pitch leaves the roller alone here.
 
 ### 5.3 Geometry operations and line width
 
-| gcodekit6 property | Design tab | Notes |
+| gcodekit6 property | Design tab (P2, done) | Notes |
 |---|---|---|
-| Offset | Offset | Same: positive grows, negative shrinks. An open path moves sideways, positive to the left |
-| Keep original | Keep original | Closed: the solid is the band between the two outlines, a wall as thick as the offset. Open: both strokes. Has no effect at offset 0 |
-| Chamfer | Corner chamfer | Cuts the outline's corners, so the solid's vertical edges. 0 or more; clears the fillet, as in gcodekit6 |
-| Fillet (path corner radius) | Corner fillet | Available on every outline with corners, not only paths |
-| Tool diameter / laser width | Line width | Strokes only, above 0. A warning shows when it is narrower than the nozzle |
+| Offset | Offset | Positive grows, negative shrinks. A line moves sideways, positive to the left |
+| Keep original | Keep original | The solid is the band between the two outlines; for a line, both strokes. Has no effect at offset 0 |
+| Chamfer | Corner chamfer | Cuts the corners seen from above |
+| Fillet (path corner radius) | Corner fillet | On rectangle, triangle and polygon |
+| Tool diameter / laser width | Line width | Lines only |
 
-These treat corners seen from above. Rounding a solid's top and bottom edges stays in
-milestone M3 and needs the B-rep kernel. A corner that turns less than 15 degrees counts as
-part of a curve and is left alone. A fillet or chamfer uses at most half of each
+Edges at the top and bottom are rounded with main's Edges tool. A corner that turns less than 15
+degrees counts as part of a curve and is left alone. A fillet or chamfer uses at most half of each
 neighbouring edge.
 
-### 5.4 Cutting settings to print settings
+### 5.4 Cutting settings to print settings (P14)
+
+Main has per-object settings in Prepare and keeps them when a design is sent again. P14 adds them
+to the shape itself.
 
 The Print settings section follows gcodekit6's "Use global values" pattern: a switch
 **Use plate settings** (on at first), and fields that can be edited when it is off.
@@ -226,7 +168,7 @@ The Print settings section follows gcodekit6's "Use global values" pattern: a sw
 | gcodekit6 setting | Design tab | Why |
 |---|---|---|
 | Use global values | Use plate settings | Same idea |
-| Operation: Profile / Pocket | Operation: Solid / Pocket | Section 2 |
+| Operation: Profile / Pocket | Hole box (H) | Section 2; in main |
 | Raster fill (%) | Infill density | How full the inside is |
 | Strategy: Raster / Offset / Adaptive | Infill pattern | How the inside is filled; the slicer's own pattern names are used |
 | Passes, step in | Walls | How many times the outline is followed |
@@ -250,84 +192,57 @@ Rules at handoff:
 
 ### 6.1 Toolbox
 
-| gcodekit6 | Design tab |
-|---|---|
-| Select | Select, plus Move, Scale, Rotate and Face |
-| Pan | Pan tool; right-drag also pans |
-| Rectangle, Circle, Line, Ellipse, Triangle, Polygon, Polyline, Text, Gear, Sprocket | The same ten tools |
-| Shape Gallery | Shape Gallery (6.5) |
-| Laser 2D / CNC 3D | None (section 2) |
-| Tool settings, Stock settings | Tool options for new shapes (FR-17.7); the printer sets the plate |
-| Generate G-Code | Send to Prepare, and Slice (already specified) |
-| Frame | None: it traces the job with a laser |
-| Show Grid, Grid spacing, Snap to grid, Snap threshold | The same (FR-20.2) |
-| Show Toolpaths | The Preview tab after slicing |
+| gcodekit6 | Design tab | Where |
+|---|---|---|
+| Select | Move, Scale, Rotate, Face and other tools | Main |
+| Pan | Right-drag | Main |
+| Rectangle, Circle, Line, Ellipse, Triangle, Polygon | One click adds the shape; the Draw tool drags it out | P2, done, and P6 |
+| Polyline | Sketch tool (K) | Main |
+| Text, Gear | One click adds it | Main |
+| Sprocket | One click adds it | P3 |
+| Shape Gallery | Buttons with size lists, command search, My shapes | Main |
+| Laser 2D / CNC 3D | None (section 2) | - |
+| Tool settings, Stock settings | Options of the Draw tool; the printer sets the plate | P6 |
+| Generate G-Code, Show Toolpaths | Send to Prepare and Slice; the Preview tab | Main |
+| Frame | None: it traces the job with a laser | - |
+| Show Grid, grid spacing, snap | Detail slider; the snap step follows the zoom; Alt leaves snapping out | Main |
 
-Drawn defaults match gcodekit6: a polygon has 6 sides, a gear module 2 and 20 teeth, and a
-sprocket 12.7 mm pitch and 15 teeth. The sprocket's roller is 7.95 mm (ANSI 40). gcodekit6 uses
-0.6 x pitch = 7.62 mm, which is no listed chain.
+### 6.2 Operations
 
-### 6.2 Operations bar
+| gcodekit6 | Design tab | Where |
+|---|---|---|
+| Union, Diff, Inter | Group, holes with Group (or Punch), Intersect; the parts stay editable | Main |
+| Group, Ungroup | Bundle, Ungroup | Main |
+| Mirror, Align | Mirror X, Y, Z; Align sides and middles with the first shape | Main |
+| Image Mask | Intersect | Main |
+| Duplicate, Delete, Array | The same; an array stays adjustable | Main |
+| Cut, Copy, Paste, Rotate | The same | P9 |
+| Convert to Path, Convert to Rectangle | Outline to sketch, To rectangle | P10 |
+| Divide, Join | Sketch lines are separate pieces, and join where their ends meet | Main |
+| Shade | Hatch | P13 |
 
-| gcodekit6 | Design tab |
-|---|---|
-| Union, Diff, Inter | Union, Difference, Intersection. gcodekit6 replaces the originals at once; here they stay editable inside the group |
-| Mirror Horizontal, Vertical | Mirror left-right, front-back |
-| Align Left, Right, Top, Bottom | Align left, right, back, front |
-| Align Center X, Y | The same, plus bottom, centre and top in Z |
-| Image Mask | Mask (7.2) |
-
-### 6.3 Context menu
-
-Cut, Copy, Paste, Duplicate, Delete, Group, Ungroup, Rotate, Array, Convert to Path, Convert to
-Rectangle, Divide, Join and Shade (named Hatch). All are kept.
-
-- **Convert to Path** replaces the selected profile bodies by one path holding all their
-  outlines. They must have the same operation, height and Z; otherwise it is refused.
-- **Convert to Rectangle** replaces the selection by the rectangle of its bounds.
-- **Join** needs two open paths with the same operation, height, Z, line width, corner,
-  offset and print settings.
-
-### 6.4 Keys
+### 6.3 Keys
 
 | Action | gcodekit6 | Design tab |
 |---|---|---|
-| Cut, copy, paste, duplicate | Ctrl+X, C, V, D | Same |
-| Delete | Del, Backspace | Same |
-| Bundle / ungroup | Ctrl+G / Ctrl+Shift+G | Same |
-| Align left, right, back, front | Alt+L, R, T, O | Same |
-| Align centre X, centre Y | Alt+C, Alt+V | Same |
-| Zoom | + and - | Same |
-| Fit to content, viewport, work area | F, R, D | Buttons only: F and R already pick the Face and Rotate tools |
+| Duplicate, delete, ungroup | Ctrl+D, Del, Ctrl+Shift+G | Same, in main |
+| Cut, copy, paste | Ctrl+X, C, V | Same, P9 |
+| Group | Ctrl+G | Ctrl+G makes a bundle, P9; G joins shapes, in main |
+| Align left, right, back, front, middle X, middle Y | Alt+L, R, T, O, C, V | Same, P9 |
+| Zoom | + and - | Same, P11 |
+| Fit | F | No key at first: F picks the Face tool |
 
-Drawing tools have no keys in gcodekit6 and get none here; they are reachable by button and,
-from M7, by command search.
+Every command's keys can be changed in the command search.
 
-### 6.5 Shape Gallery presets
+### 6.4 Files
 
-| Preset | Outline (from gcodekit6) | Height |
+| gcodekit6 | Design tab | Where |
 |---|---|---|
-| Spur gear | module 2, 20 teeth, 20 degrees | 8 mm |
-| Sprocket | ANSI 40: pitch 12.7, 15 teeth, roller 7.95 | 7 mm |
-| Timing pulley | XL: pitch 5.08, 20 teeth, belt 9.4, bore radius 5 | 9.4 mm |
-| Slot | 50 x 20, slot mode | 5 mm, as a pocket |
-| L-bracket | 80 x 60, thickness 5, holes 2.5, hole spacing 15 | 20 mm |
-| U-bracket | 100 x 40, thickness 5, holes 2.5, hole spacing 15 | 20 mm |
-
-The heights are new choices, since gcodekit6 has none. The pulley and sprocket outlines are
-gcodekit6's approximations: every pulley tooth is 1.27 mm deep whatever the belt. They suit
-mock-ups; belt-accurate pulleys stay in task M5.5.
-
-### 6.6 Import and export
-
-| gcodekit6 | Design tab |
-|---|---|
-| SVG, DXF | FR-20.5 |
-| STL (its shadow, as an outline) | The mesh itself (FR-11.1). **Outline**, in the context menu of a mesh body, makes a path from its shadow on the plate |
-| Raster image | FR-21.1 |
-| PDF, EPS | Not planned. They need gcodekit6's git-only `craft-libs` importers; decide after SVG and DXF work |
-| Export SVG | FR-11.3 in M6 |
-| Export G-code | Slice, then Export in Prepare |
+| SVG, DXF | Open as sketches | Main; ellipses, splines, blocks and `use` in P15 |
+| STL (its shadow) | The mesh, and Outline to sketch | Main, and P10 |
+| Raster image | Relief; or an underlay to trace | P12; main |
+| Export SVG | Outline as SVG or DXF, and more | Main |
+| PDF, EPS | Not planned | - |
 
 ## 7. Images and hatches
 
@@ -357,16 +272,13 @@ image.
 
 ### 7.2 Mask
 
-**Mask** needs one relief and one closed boundary (rectangle, circle, ellipse, triangle, polygon or
-closed path), both ungrouped. It makes a boolean group that intersects the relief with the
-boundary's outline over the relief's full height, whatever the boundary's own height. Moving
-either object updates the result, and Ungroup gives both back unchanged. A masked relief cannot be
-grouped again, as in gcodekit6.
+There is no separate command. Intersect a relief with any upright shape at least as high as it is;
+moving either one changes the result, and Ungroup gives both back.
 
 ### 7.3 Hatch
 
-A hatch fills a closed path with parallel lines. As in gcodekit6, it is a new object, and the
-path is kept.
+A hatch fills the closed areas of a sketch with parallel lines. It is a way to make a solid from a
+sketch, beside Extrude, and follows changes to the sketch.
 
 | gcodekit6 shade property | Hatch property | Notes |
 |---|---|---|
@@ -375,101 +287,56 @@ path is kept.
 | Scan direction | Direction: horizontal or vertical | Same |
 | Feed rate, travel rate | None | Section 5.4 |
 | - | Line width | 0.8 mm at first; must be less than the spacing |
-| - | Operation: Solid (raised lines) or Pocket (grooves) | Same as any profile body |
+| - | Hole box | Raised lines, or grooves |
 
 More than 2000 lines is refused with a message.
 
 ## 8. Architecture
 
-### 8.1 Modules
+| Need | Main's structure |
+|---|---|
+| Sprocket, timing pulley, brackets, text | A `Sort` in `src/design/parts.rs` |
+| Flat areas and offsets | `Section` |
+| Free outlines, imports, hatches | `Sketch`, `Piece`, `Making` in `solid.rs` |
+| Reliefs | A new `BodyKind::Relief` with main's `Picture`, which the project file already stores |
+| Print settings | `Overrides` from `src/overrides.rs`, in `Body` |
 
-| File | Responsibility | Uses `egui` |
-|---|---|---|
-| `src/design/flat.rs` | `Outline`, `Contour`: area, bounds, nesting, curve division, corner treatment, open-path offset | no |
-| `src/design/shapes.rs` | `ProfileShape`, `ProfileBody`: outlines of basic shapes, sizes, limits | no |
-| `src/design/mechanical.rs` | Gear, sprocket, pulley and bracket outlines; the standards lists | no |
-| `src/design/text.rs` | Font lookup and glyph outlines | no |
-| `src/design/relief.rs` | Image sampling, dithering and height-map mesh | no |
-| `src/design/ops.rs` | Mirror, align, array, clipboard, convert, divide, join | no |
-| `src/design/draw.rs` | Drag-to-shape maths and polyline state for the drawing tools | yes (tool input) |
-| `src/design/import2d.rs` | SVG and DXF to outlines | no |
-| `src/design/kernel.rs` | Gains the 2D operations and extrusion | no |
-| `src/app/design_props.rs` | Properties card sections | yes |
+The project file gains fields inside the `design` block and changes nothing outside it. Older
+files load unchanged. A file with a kind or part that is not known keeps main's behaviour: the
+whole design is set aside unchanged, and a warning says why.
 
-`draw.rs` joins `tools.rs`, `view.rs` and `snap.rs` as a module that may use `egui`.
-
-### 8.2 Data model
-
-`BodyKind` gains `Profile(ProfileBody)`, `Relief(Relief)` and `Hatch(Hatch)`.
-`Group.op` can be union, difference, intersection or mask. `Body` gains
-`print: Overrides`, using the type from `src/overrides.rs`. An outline is stored around its own
-bounding-box centre; the body's transform places it.
-
-### 8.3 Project file
-
-The parity work adds values to the `design` block of version 3 and changes nothing outside it:
-
-```json
-{ "id": "b7", "name": "Gear", "kind": "profile", "shape": "gear",
-  "params": { "module": 2.0, "teeth": 20, "pressure_angle": 20.0, "bore_radius": 2.5 },
-  "height": 8.0, "line_width": 2.0, "fillet": 0.0, "chamfer": 0.0, "offset": 0.0,
-  "keep_original": false, "lock_aspect": false, "mirrored": false,
-  "print": { "infill_percent": 40.0 } }
-```
-
-A body with an unknown `shape` or `kind` is skipped with a warning that names it, and FR-12.4's rule
-applies: the original block is kept until the user agrees to lose it. Text stores the font
-family name, not the font. If a font is missing on another computer, a built-in font is used
-and the body shows a warning.
-
-### 8.4 New dependencies
-
-| Crate | Licence | Used for |
-|---|---|---|
-| `ttf-parser` 0.25 | MIT OR Apache-2.0 | Glyph outlines |
-| `fontdb` 0.23 | MIT | Finding installed fonts |
-| `usvg` 0.45 | Apache-2.0 OR MIT | Reading SVG, with its text feature off |
-| `clipper2-rust` 2.0.4 | BSL-1.0 | Even-odd filling of outlines; already in the tree under `manifold-rust` |
-
-No font file is added: the fallback is a font egui already carries. DXF is read by a small parser
-in `import2d.rs`.
+New dependency: `fontdb` 0.23 (MIT), to find installed fonts (P4). `skrifa` in main reads the
+letters. No font file is added.
 
 ## 9. Changes to the existing specification
 
 | Item | Change |
 |---|---|
-| FR-2.3 | Body kinds gain profile, relief and hatch |
-| FR-3.4 | Text and brackets come from this work. The rest of the library stays in M5 |
-| FR-5.7 | The snap step can be set, and is no longer fixed at 1 mm |
-| FR-6.4, FR-6.7 | Bundles and arrays arrive here (P8, P9) instead of M2. Arrays make independent copies, as in gcodekit6; the editable pattern feature stays in M2.7 |
-| FR-8.3 | Extrusion arrives here. M4 sketches should produce an `Outline` and reuse it |
-| FR-8.7 | SVG and DXF import arrives here |
-| FR-9.4 | Simple spur gears and pulleys arrive here. Worm gears, thrust rings, bearing seats and accurate belt teeth stay in M5 |
-| Section 3.5 | The tool strip gains the drawing tools; the G key keeps its meaning and Ctrl+G is new |
-
-FR-7.x (3D edge treatments) is not changed.
+| FR-2.3 | Body kinds gain relief (P12) |
+| FR-3.4 | Flat shapes, sprocket, timing pulley and brackets join the ready-made parts |
+| FR-8.7 | DXF ellipses, splines and blocks, and SVG `use`, are read |
+| FR-13.3 | Print settings made in Design win over those made in Prepare for the same setting |
+| Section 3.5 | The tool strip gains Draw |
 
 ## 10. Acceptance
 
 | ID | Scenario | Pass condition |
 |---|---|---|
-| PA1 | Draw a 60 x 40 rectangle 5 mm high, set corner radius 4, draw a 10 mm circle pocket on it, set its depth to 2, send and slice. | One part; its volume matches the calculated value within 0.5 %; the pocket has a floor in Preview |
-| PA2 | Place a gear from the gallery, choose module 1.5, 24 teeth and bore radius 2.5, save and reopen. | Outside diameter 39 mm within 0.05 mm; all values are kept |
-| PA3 | Type raised text on a plate, change the font and size, union the two, slice. | One closed solid; letters with holes ("A", "8") keep them |
-| PA4 | Draw an open polyline, set the line width to 1.2, set offset 3 with Keep original. | Two parallel strokes |
-| PA5 | Import an SVG with a hole, extrude it, copy it in a 3 x 2 grid, align the copies to the plate. | Six bodies at the right spacing; one undo removes the copies |
-| PA6 | Import a photo, mask it with a circle, slice. | A round relief; closed mesh |
-| PA7 | Set infill 40 % on one of two objects, send, change its walls in Prepare, send again. | Infill 40 % and the Prepare walls are both kept |
+| PA1 | Drag out a 60 x 40 rectangle 5 mm high, set its corner radius to 4, drag a 10 mm circle pocket on it, 2 mm deep, send and slice. | One part; its volume is right within 0.5 %; the pocket has a floor in Preview |
+| PA2 | Add a sprocket, choose ANSI 25, 24 teeth and bore 5, save and reopen. | Pitch 6.35 and roller 3.30; all values are kept |
+| PA3 | Put two lines of bold text in an installed font on a plate, group, slice. | One closed solid; letters with holes keep them |
+| PA4 | Select three flat shapes of different heights, type one height, copy them and paste them on another plate. | All six have the height; one undo removes the copies |
+| PA5 | Open a DXF with a block and an ellipse, extrude it, turn it by 90 degrees, make a sketch of its outline. | The outline has the same area within 0.1 % |
+| PA6 | Turn a photo into a relief, intersect it with a cylinder, slice. | A round relief; closed mesh |
+| PA7 | Set infill 40 % on one of two shapes, send, change its walls in Prepare, send again. | Infill 40 % and the walls from Prepare are both kept |
 
 ## 11. Risks
 
 | Risk | Mitigation |
 |---|---|
-| The Design tab has no document model yet; most of this work waits for M0.3 to M0.5 | P1 to P4 are pure geometry and need only the existing kernel module, so they can start now |
-| Two specifications drift apart | Section 9 lists every change; the plan updates the parent documents in the task that delivers each one |
-| Text differs between computers | Fallback font with a warning; tests use only the built-in font |
-| Large reliefs are slow | Sample limit, background evaluation, and the warning in 7.1 |
-| Too many tools in one strip | Shape tools share one group in two columns, under the Select tools |
+| Main moves on while tasks wait | Each task starts with a fetch and a new comparison |
+| Text differs between computers | Built-in font with a warning; tests need no installed font |
+| Large reliefs are slow | Limit on samples, work off the window's thread, and the note in 7.1 |
 
 ## 12. Confirmed choices
 
@@ -478,4 +345,5 @@ The maintainer confirmed these choices on 2026-12-24.
 - PQ1: Keep original makes a wall between the two outlines (5.3). gcodekit6 cuts along both.
 - PQ2: A pocket drawn over a solid is grouped with it automatically (FR-17.8).
 - PQ3: Images and shades become reliefs and hatches (section 7) and are not left out.
-- PQ4: PDF and EPS import are left out for now (6.6).
+- PQ4: PDF and EPS import are left out for now (6.4).
+- Where main already does something, main's way is kept and the item is dropped here.
