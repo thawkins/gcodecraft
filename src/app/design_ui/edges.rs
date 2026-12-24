@@ -112,12 +112,12 @@ impl Edges {
             hits.min_by(|a, b| a.1.total_cmp(&b.1))
         };
         let in_sight = |p: Vec3| {
-            let Some((on_screen, _)) = cam.project(p, rect) else {
+            let Some((on_screen, depth)) = cam.project(p, rect) else {
                 return false;
             };
-            let far = (p - cam.ray(on_screen, rect).0).length();
-            // The faces beside the edge are as far away as the edge itself.
-            nearest_face(on_screen).is_none_or(|(_, along)| along > far * 0.995 - 0.1)
+            // The faces beside the edge are as deep in the picture as the edge itself. How
+            // far along its ray a face is, is its depth.
+            nearest_face(on_screen).is_none_or(|(_, along)| along > depth * 0.995 - 0.1)
         };
         let edges = parts.edges.iter().enumerate().filter_map(|(i, edge)| {
             let (off, p) = nearest_on(cam, rect, &edge.look, at)?;
@@ -435,6 +435,40 @@ mod tests {
         tab.scene.settle(&tab.doc);
         assert_eq!(tab.scene.error(id), None);
         assert!((volume(&tab) - (8000.0 - 16.0 * 16.0 * 18.0)).abs() < 1.0);
+    }
+
+    #[test]
+    fn test_edges_are_picked_away_from_the_middle_of_the_view() {
+        let mut tab = DesignTab::default();
+        tab.add_shape(Primitive::DEFAULTS[0]).expect("valid");
+        let body = tab.doc.design().bodies[0].clone();
+        while tab.edges.follow(Some(&body)) {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 800.0));
+        for (x, y) in [(80.0, 0.0), (-80.0, 0.0), (0.0, 80.0), (0.0, -80.0)] {
+            let mut cam = Camera::for_plate(220.0, 220.0);
+            cam.target = Vec3::new(x, y, 15.0);
+            // The name of the edge picked at this point, if it is an edge.
+            let edge_at = |p: Vec3| {
+                let at = cam.project(p, rect).expect("in view").0;
+                assert!(
+                    at.distance(rect.center()) > 100.0,
+                    "{at:?} is in the middle"
+                );
+                match tab.edges.under(&cam, rect, at) {
+                    Some(Pick::Edge(i)) => {
+                        Some(tab.edges.parts.as_ref().expect("parts").edges[i].name)
+                    }
+                    Some(Pick::Face(_)) | None => None,
+                }
+            };
+            let top_front = edge_at(Vec3::new(3.0, -10.0, 20.0));
+            assert_eq!(top_front, Some(Vec3::new(0.0, -1.0, 1.0)), "{x}, {y}");
+            // Behind the box, though a visible edge may be near it on the screen.
+            let low_back = edge_at(Vec3::new(0.0, 10.0, 0.0));
+            assert_ne!(low_back, Some(Vec3::new(0.0, 1.0, -1.0)), "{x}, {y}");
+        }
     }
 
     /// The spec's acceptance scenario A3.
