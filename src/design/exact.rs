@@ -8,9 +8,11 @@ use super::cut::Stretch;
 use super::feature::Feature;
 use super::group::{Group, GroupOp};
 use super::primitive::{Primitive, ROUND_SIDES};
+use super::sketch::{Form, Outline, Sketch, Vec2};
+use super::solid::{Making, SketchSolid};
 use crate::geometry::{Bounds, Vec3};
 use crate::model::{Mesh, Triangle};
-use cadrum::{DVec3, Edge, Face, Solid, Surface, SurfaceKind, Tessellation};
+use cadrum::{Boundary, DVec3, Edge, Face, Frame, Solid, Surface, SurfaceKind, Tessellation};
 use std::collections::{HashMap, HashSet};
 use std::f64::consts::TAU;
 
@@ -19,6 +21,8 @@ const ROUND_FROM: u32 = 32;
 /// How far off an edge or face the point that names it may be, as a share of the
 /// shape's longest side.
 const FIND_WITHIN: f64 = 0.01;
+
+const UNEVEN: &str = "A shape that is stretched unevenly can't be rounded or hollowed.";
 
 const NOT_EXACT: &str = "Only shapes made in the Design tab can be rounded or hollowed, \
                          not imported meshes.";
@@ -34,6 +38,14 @@ pub fn group_mesh(op: GroupOp, bodies: &[Body]) -> Result<Mesh, String> {
     let corners = bodies.iter().map(Body::bounds).flat_map(|b| [b.min, b.max]);
     let size = Bounds::of(corners).size();
     triangles(&assembled(op, bodies)?, longest(size)).map(|(mesh, _)| mesh)
+}
+
+/// The solid made from a sketch, standing on the sheet it was drawn on.
+pub fn sketch_mesh(sketch: &Sketch, making: &Making) -> Result<Mesh, String> {
+    let solids = made(sketch, making)?;
+    let corners = solids.iter().flat_map(Solid::bounding_box).map(single);
+    let size = longest(Bounds::of(corners).size());
+    triangles(&solids, size).map(|(mesh, _)| mesh)
 }
 
 /// An edge of a body's exact shape, or a face of it.
@@ -139,6 +151,7 @@ fn plain(kind: &BodyKind) -> Result<Vec<Solid>, String> {
         BodyKind::Primitive(shape) => primitive(*shape).map(|s| vec![s]),
         BodyKind::Mesh(_) => Err(NOT_EXACT.into()),
         BodyKind::Group(group) => combined(group),
+        BodyKind::Sketch(solid) => from_sketch(solid),
     }
 }
 
@@ -243,11 +256,190 @@ fn pyramid(radius: f32, sides: u32, height: f32) -> Result<Solid, String> {
     Solid::sew(&faces, 1e-6).map_err(went_wrong)
 }
 
+/// A body made from a sketch, with its middle at the origin.
+fn from_sketch(solid: &SketchSolid) -> Result<Vec<Solid>, String> {
+    let by = solid.even_scale().map(f64::from).ok_or(UNEVEN)?;
+    let mut making = solid.making().clone();
+    if let Making::Extrude { height, .. } = &mut making {
+        // This is its height after it was scaled.
+        *height /= by as f32;
+    }
+    let mut middle = point(solid.middle());
+    if let Making::Extrude { .. } = making {
+        middle.z /= by;
+    }
+    let made = made(solid.sketch(), &making)?;
+    let centred = |s: Solid| s.translate(-middle).scale(DVec3::ZERO, by);
+    Ok(made.into_iter().map(centred).collect())
+}
+
+/// Makes a sketch into solids, one for each of its areas unless they touch.
+fn made(sketch: &Sketch, making: &Making) -> Result<Vec<Solid>, String> {
+    let sheet = |p: Vec2| DVec3::new(p.x, p.y, 0.0);
+    let areas = sketch.profiles()?;
+    let mut solids = Vec::new();
+    match making {
+        Making::Extrude { height, both } => {
+            let up = DVec3::Z * f64::from(*height);
+            let from = if *both { up / -2.0 } else { DVec3::ZERO };
+            for area in &areas {
+                let mut edges = outline_edges(sketch, &area.outer, &sheet)?;
+                for hole in &area.holes {
+                    edges.extend(outline_edges(sketch, hole, &sheet)?);
+                }
+                let solid = Solid::extrude(&edges, up).map_err(went_wrong)?;
+                solids.push(solid.translate(from));
+            }
+        }
+        Making::Revolve { about, degrees } => {
+            let (origin, way) = about.line(sketch)?;
+            let side = |p: Vec2| way.cross(p - origin) / way.length();
+            let (mut left, mut right) = (false, false);
+            for (curve, _) in areas.iter().flat_map(|a| &a.outer) {
+                for p in sketch.flattened(*curve, 0.01) {
+                    left |= side(p) > 1e-4;
+                    right |= side(p) < -1e-4;
+                }
+            }
+            if left && right {
+                return Err("The outline crosses the line it turns about.".into());
+            }
+            let turn = f64::from(*degrees).to_radians();
+            for area in &areas {
+                let mut edges = outline_edges(sketch, &area.outer, &sheet)?;
+                for hole in &area.holes {
+                    edges.extend(outline_edges(sketch, hole, &sheet)?);
+                }
+                let solid = Solid::revolve(&edges, sheet(origin), sheet(way), turn);
+                solids.push(solid.map_err(went_wrong)?);
+            }
+        }
+        Making::Sweep { path } => {
+            let place = |p: Vec2| point(path.placed(p));
+            let line = path.path()?;
+            let start = |o: &Outline| -> Option<DVec3> {
+                let (curve, forward) = o.first()?;
+                let points = path.flattened(*curve, 0.01);
+                let p = if *forward {
+                    points.first()
+                } else {
+                    points.last()
+                };
+                p.map(|p| place(*p))
+            };
+            // It starts at the end that is nearer to the sheet, and right on that.
+            let back: Outline = line.iter().rev().map(|(c, f)| (*c, !f)).collect();
+            let height = |o: &Outline| start(o).map_or(f64::MAX, |p| p.z.abs());
+            let line = if height(&back) < height(&line) {
+                back
+            } else {
+                line
+            };
+            let lift = DVec3::Z * start(&line).map_or(0.0, |p| p.z);
+            let spine = outline_edges(path, &line, &|p| place(p) - lift)?;
+            let up = Frame::Up(point(path.plane.normal()));
+            let led = |o: &Outline| -> Result<Solid, String> {
+                let made = Solid::sweep(&outline_edges(sketch, o, &sheet)?, &spine, up);
+                let why = "The outline can't be led along this line. It should not run along \
+                           the sheet, and bend less sharply than the outline is wide.";
+                made.ok()
+                    .filter(|s| s.volume() > 0.0)
+                    .ok_or_else(|| why.to_string())
+            };
+            for area in &areas {
+                let holes: Vec<Solid> = area.holes.iter().map(led).collect::<Result<_, _>>()?;
+                solids.extend(join(&[led(&area.outer)?], &holes)?);
+            }
+        }
+        Making::Loft { through, straight } => {
+            let mut sections = Vec::new();
+            for sketch in std::iter::once(sketch).chain(through) {
+                let mut areas = sketch.profiles()?;
+                let one = areas.pop().filter(|_| areas.is_empty());
+                sections.push((sketch, one.ok_or("Each sketch of a loft needs one area.")?));
+            }
+            let holes = sections[0].1.holes.len();
+            if sections.iter().any(|(_, a)| a.holes.len() != holes) {
+                return Err("The sketches of a loft need as many holes each.".into());
+            }
+            // Outline 0 is the outer one, and the holes follow.
+            let skin = |i: usize| -> Result<Solid, String> {
+                let mut wires = Vec::new();
+                for (n, (sketch, area)) in sections.iter().enumerate() {
+                    let outline = match i {
+                        0 => &area.outer,
+                        i => &area.holes[i - 1],
+                    };
+                    wires.push(match n {
+                        0 => outline_edges(sketch, outline, &sheet)?,
+                        _ => outline_edges(sketch, outline, &|p| point(sketch.placed(p)))?,
+                    });
+                }
+                let made = Solid::loft(&wires, *straight);
+                made.ok()
+                    .filter(|s| s.volume() > 0.0)
+                    .ok_or_else(|| "These sketches can't be stretched into one shape.".into())
+            };
+            let holes: Vec<Solid> = (1..=holes).map(&skin).collect::<Result<_, _>>()?;
+            solids = join(&[skin(0)?], &holes)?;
+        }
+    }
+    Ok(solids)
+}
+
+/// The curves of an outline or a path, in order, with their points put in space by `place`.
+fn outline_edges(
+    sketch: &Sketch,
+    outline: &Outline,
+    place: &dyn Fn(Vec2) -> DVec3,
+) -> Result<Vec<Edge>, String> {
+    let mut edges = Vec::new();
+    for (curve, forward) in outline {
+        /// Every how many of its points a smooth curve is led through here.
+        const EVERY: usize = 4;
+        let mut points = sketch.flattened(*curve, 0.01);
+        if !forward {
+            points.reverse();
+        }
+        let ends = points.first().zip(points.last());
+        let (Some((a, b)), Some(halfway)) = (ends, points.get(points.len() / 2)) else {
+            continue;
+        };
+        let (a, b, halfway) = (place(*a), place(*b), place(*halfway));
+        let edge = match &sketch.curves[*curve].form {
+            Form::Line { .. } => Edge::line(a, b),
+            Form::Arc { .. } => Edge::arc_3pts(a, halfway, b),
+            Form::Circle { middle, radius } => {
+                let middle = sketch.points[*middle];
+                let at = |x, y| place(middle + Vec2::new(x, y)) - place(middle);
+                let axis = at(1.0, 0.0).cross(at(0.0, 1.0));
+                Edge::circle(*radius, axis).map(|e| e.translate(place(middle)))
+            }
+            Form::Spline { .. } => {
+                let mut through: Vec<DVec3> =
+                    points.iter().step_by(EVERY).map(|p| place(*p)).collect();
+                let closed = a.distance(b) < 1e-6;
+                if closed {
+                    through.pop();
+                }
+                let end = if closed {
+                    Boundary::Periodic
+                } else {
+                    Boundary::NotAKnot
+                };
+                Edge::bspline(&through, end)
+            }
+        };
+        edges.push(edge.map_err(went_wrong)?);
+    }
+    Ok(edges)
+}
+
 /// A group's shape: what `group::combine` does, with exact shapes.
 fn combined(group: &Group) -> Result<Vec<Solid>, String> {
     let scale = group.scale();
     if (scale.x - scale.y).abs().max((scale.x - scale.z).abs()) > 1e-4 * scale.x {
-        return Err("A group that is stretched unevenly can't be rounded or hollowed.".into());
+        return Err(UNEVEN.into());
     }
     let made = assembled(group.op, &group.parts())?;
     let by = f64::from(scale.x);

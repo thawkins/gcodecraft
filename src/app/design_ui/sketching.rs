@@ -53,6 +53,11 @@ impl Sketching {
         self.dragged.is_some()
     }
 
+    #[cfg(test)]
+    pub(super) fn pen(&self) -> Pen {
+        self.stroke.pen
+    }
+
     fn take_pen(&mut self, pen: Pen) {
         self.let_go();
         self.stroke.pen = pen;
@@ -88,10 +93,14 @@ impl DesignTab {
     /// Puts the changed sketch in the design and keeps it open.
     fn put_sketch(&mut self, sketch: Sketch) -> Option<String> {
         let id = sketch.id;
-        match self.try_change(|d| d.put_sketch(sketch)) {
-            Ok(()) => {
+        let put = |d: &mut Design| {
+            d.put_sketch(sketch);
+            d.follow_sketch(id)
+        };
+        match self.try_change(put) {
+            Ok(followed) => {
                 self.sketching.open = Some(id);
-                None
+                followed.err()
             }
             Err(why) => Some(why.to_string()),
         }
@@ -333,8 +342,16 @@ impl DesignTab {
                         self.change(|d| d.put_sketch(sketch));
                     }
                     if ui.selectable_label(open == Some(id), "Edit").clicked() {
-                        self.pick_tool(Tool::Sketch);
-                        self.sketching.open = Some(id);
+                        self.open_sketch(Some(id));
+                    }
+                    if open.is_some() && open != Some(id) {
+                        let with = &mut self.solids.with;
+                        let mut on = with.contains(&id);
+                        let hint = "Sweep along it, or loft through it";
+                        if ui.checkbox(&mut on, "").on_hover_text(hint).changed() {
+                            with.retain(|i| *i != id);
+                            with.extend(on.then_some(id));
+                        }
                     }
                     if ui.button("Delete").clicked() {
                         self.settle();
@@ -350,9 +367,17 @@ impl DesignTab {
             .on_hover_text("Draw on the workplane, or on the plate when there is none")
             .clicked()
         {
-            self.pick_tool(Tool::Sketch);
-            self.sketching.open = None;
+            self.open_sketch(None);
         }
+    }
+
+    /// Starts drawing in this sketch, or in a new one. A sketch that has something in it is
+    /// first of all to be changed.
+    pub(super) fn open_sketch(&mut self, id: Option<SketchId>) {
+        self.tool = Tool::Sketch;
+        self.sketching.open = id;
+        let pen = if id.is_some() { Pen::Pick } else { Pen::Line };
+        self.sketching.take_pen(pen);
     }
 
     /// The pens, and what goes with the one in use.
@@ -434,6 +459,15 @@ impl DesignTab {
                 }
                 Err(why) => dim(ui, &why),
             }
+        }
+        let there = self.doc.design().sketches.iter().any(|s| s.id == sketch.id);
+        if let Some(body) = sketch.solid.and_then(|id| self.doc.design().body(id)) {
+            dim(ui, &format!("{} follows this sketch.", body.title()));
+            if ui.button("Done").clicked() {
+                self.pick_tool(Tool::Move);
+            }
+        } else if there {
+            self.solid_buttons(ui, sketch.id);
         }
         let look = ui.button("Look straight at it");
         if look

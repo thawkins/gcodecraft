@@ -28,6 +28,7 @@ pub mod shape_icon;
 pub mod sketch;
 mod sketch_file;
 pub mod snap;
+pub mod solid;
 pub mod steps;
 pub mod tools;
 pub mod view;

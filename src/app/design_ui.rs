@@ -10,6 +10,7 @@ mod measuring;
 mod pivot;
 mod properties;
 mod sketching;
+mod solids;
 mod tree;
 
 use super::*;
@@ -90,6 +91,7 @@ pub(super) struct DesignTab {
     edges: edges::Edges,
     cutting: cutting::Cutting,
     sketching: sketching::Sketching,
+    solids: solids::Solids,
     /// Where the right-click menu was opened.
     clicked: Option<marks::Clicked>,
     /// The gap the Align tool leaves, in mm, and whether it brings the middles together.
@@ -126,6 +128,7 @@ impl Default for DesignTab {
             edges: Default::default(),
             cutting: Default::default(),
             sketching: Default::default(),
+            solids: Default::default(),
             clicked: None,
             align_gap: 0.0,
             align_centred: true,
@@ -257,6 +260,9 @@ impl DesignTab {
     /// Changes to this tool, if the Design view has it.
     pub(super) fn pick_tool(&mut self, tool: Tool) {
         if tools::TOOLS.contains(&tool) {
+            self.settle();
+            self.change(Design::put_sketches_away);
+            self.settle();
             self.tool = tool;
             self.first_face = None;
             self.measuring.start_over();

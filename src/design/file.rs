@@ -163,6 +163,10 @@ fn body_json<'a>(body: &'a Body, meshes: &mut Vec<&'a Surface>) -> Value {
             v["kind"] = json!("mesh");
             v["mesh"] = json!(mesh_id(index));
         }
+        BodyKind::Sketch(solid) => {
+            v["kind"] = json!("sketch");
+            v["solid"] = sketch_file::solid_to_json(solid);
+        }
         BodyKind::Group(group) => {
             let members = group.members().iter();
             v["kind"] = json!("group");
@@ -411,6 +415,7 @@ fn body_from(v: &Value, meshes: &[(&str, Surface)]) -> Result<Body, String> {
             let (_, surface) = found.ok_or_else(|| format!("The mesh {id} is missing."))?;
             BodyKind::Mesh(surface.clone())
         }
+        "sketch" => BodyKind::Sketch(sketch_file::solid_from(&v["solid"])?),
         "group" => {
             let op = match text(v, "op")? {
                 "join" => GroupOp::Join,

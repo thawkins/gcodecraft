@@ -88,7 +88,7 @@ impl Surface {
     }
 
     /// The mirror image, left to right (axis 0) or front to back (axis 1).
-    fn mirrored(&self, axis: usize) -> Self {
+    pub(super) fn mirrored(&self, axis: usize) -> Self {
         let mut mesh = self.stretched(flip(axis));
         // Mirroring turns the triangles inside out; this turns them back.
         mesh.triangles.iter_mut().for_each(|t| t.swap(1, 2));
@@ -98,12 +98,12 @@ impl Surface {
 
 /// What each direction is multiplied by to get from one size to another, which is kept in
 /// the range sizes are allowed in.
-fn factors(from: Vec3, to: Vec3) -> Vec3 {
+pub(super) fn factors(from: Vec3, to: Vec3) -> Vec3 {
     let by = |from: f32, to: f32| within(to, MIN_SIZE_MM, MAX_SIZE_MM, MIN_SIZE_MM) / from;
     Vec3::new(by(from.x, to.x), by(from.y, to.y), by(from.z, to.z))
 }
 
-fn scaled(v: Vec3, by: Vec3) -> Vec3 {
+pub(super) fn scaled(v: Vec3, by: Vec3) -> Vec3 {
     Vec3::new(v.x * by.x, v.y * by.y, v.z * by.z)
 }
 
@@ -537,7 +537,7 @@ impl Body {
                 | GroupOp::Offset(_)
                 | GroupOp::Stretch(_) => None,
             },
-            BodyKind::Primitive(_) | BodyKind::Mesh(_) => None,
+            BodyKind::Primitive(_) | BodyKind::Mesh(_) | BodyKind::Sketch(_) => None,
         }
     }
 
@@ -566,7 +566,7 @@ impl Body {
                 | GroupOp::Hull
                 | GroupOp::Adapter => None,
             },
-            BodyKind::Primitive(_) | BodyKind::Mesh(_) => None,
+            BodyKind::Primitive(_) | BodyKind::Mesh(_) | BodyKind::Sketch(_) => None,
         }
     }
 
@@ -672,7 +672,10 @@ impl Body {
                 | GroupOp::Offset(_)
                 | GroupOp::Stretch(_) => 1,
             },
-            BodyKind::Primitive(_) | BodyKind::Mesh(_) | BodyKind::Group(_) => 1,
+            BodyKind::Primitive(_)
+            | BodyKind::Mesh(_)
+            | BodyKind::Sketch(_)
+            | BodyKind::Group(_) => 1,
         }
     }
 
@@ -691,6 +694,7 @@ impl BodyKind {
             Self::Primitive(shape) => return shape.mirror_axis(),
             Self::Mesh(surface) => *surface = surface.mirrored(0),
             Self::Group(group) => *group = group.mirrored(0),
+            Self::Sketch(solid) => *solid = solid.mirrored(),
         }
         0
     }
@@ -704,7 +708,7 @@ impl BodyKind {
             || square_on
                 && match self {
                     Self::Primitive(shape) => shape.can_stretch(by),
-                    Self::Mesh(_) | Self::Group(_) => true,
+                    Self::Mesh(_) | Self::Group(_) | Self::Sketch(_) => true,
                 };
         fits.then(|| self.with_size(scaled(self.size(), by)))
     }

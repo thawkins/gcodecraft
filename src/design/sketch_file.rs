@@ -2,13 +2,19 @@
 
 use super::file::{list, number, text, vec3_from};
 use super::sketch::{Curve, Form, Rule, Sketch, Vec2};
+use super::solid::{Making, SketchSolid, Spindle};
 use super::workplane::Workplane;
+use crate::geometry::Vec3;
 use serde_json::{json, Value};
 
 pub fn to_json(sketch: &Sketch) -> Value {
     let plane = &sketch.plane;
+    let mut v = json!({});
+    if let Some(solid) = sketch.solid {
+        v["solid"] = solid.to_string().into();
+    }
     let points = sketch.points.iter().map(|p| json!([p.x, p.y]));
-    json!({
+    let own = json!({
         "id": sketch.id.to_string(),
         "name": sketch.name,
         "plate": sketch.plate.to_string(),
@@ -20,7 +26,11 @@ pub fn to_json(sketch: &Sketch) -> Value {
         "points": points.collect::<Vec<_>>(),
         "curves": sketch.curves.iter().map(curve_json).collect::<Vec<_>>(),
         "rules": sketch.rules.iter().map(rule_json).collect::<Vec<_>>(),
-    })
+    });
+    if let (Some(v), Value::Object(own)) = (v.as_object_mut(), own) {
+        v.extend(own);
+    }
+    v
 }
 
 fn curve_json(curve: &Curve) -> Value {
@@ -64,6 +74,10 @@ pub fn from_json(v: &Value) -> Result<Sketch, String> {
             offset: number(plane, "offset"),
             rotation: vec3_from(plane, "rotation", 0.0),
         },
+        solid: match v.get("solid") {
+            Some(_) => Some(text(v, "solid")?.parse()?),
+            None => None,
+        },
         points: list(v, "points")
             .map(|p| {
                 let at = |i: usize| p.get(i).and_then(Value::as_f64).unwrap_or_default();
@@ -79,6 +93,71 @@ pub fn from_json(v: &Value) -> Result<Sketch, String> {
     };
     sketch.clamp();
     Ok(sketch)
+}
+
+/// A solid made from a sketch.
+pub fn solid_to_json(solid: &SketchSolid) -> Value {
+    let by = solid.scale();
+    let others: Vec<Value> = solid.making().others().iter().map(to_json).collect();
+    let making = match solid.making() {
+        Making::Extrude { height, both } => {
+            json!({ "kind": "extrude", "height": height, "both": both })
+        }
+        Making::Revolve { about, degrees } => {
+            let about = match about {
+                Spindle::X => "x",
+                Spindle::Y => "y",
+                Spindle::Guide => "guide",
+            };
+            json!({ "kind": "revolve", "about": about, "degrees": degrees })
+        }
+        Making::Sweep { .. } => json!({ "kind": "sweep", "others": others }),
+        Making::Loft { straight, .. } => {
+            json!({ "kind": "loft", "straight": straight, "others": others })
+        }
+    };
+    json!({
+        "sketch": to_json(solid.sketch()),
+        "making": making,
+        "scale": [by.x, by.y, by.z],
+    })
+}
+
+pub fn solid_from(v: &Value) -> Result<SketchSolid, String> {
+    let part = |key: &str| {
+        v.get(key)
+            .ok_or_else(|| format!("Something in it has no \"{key}\"."))
+    };
+    let making = part("making")?;
+    let flag = |key: &str| making.get(key).and_then(Value::as_bool).unwrap_or(false);
+    let mut others = list(making, "others")
+        .map(from_json)
+        .collect::<Result<Vec<_>, _>>()?;
+    let made = match text(making, "kind")? {
+        "extrude" => Making::Extrude {
+            height: number(making, "height"),
+            both: flag("both"),
+        },
+        "revolve" => Making::Revolve {
+            about: match text(making, "about")? {
+                "x" => Spindle::X,
+                "y" => Spindle::Y,
+                "guide" => Spindle::Guide,
+                other => return Err(format!("A shape in it turns about \"{other}\".")),
+            },
+            degrees: number(making, "degrees"),
+        },
+        "sweep" => Making::Sweep {
+            path: Box::new(others.pop().ok_or("A sweep in it has no path.")?),
+        },
+        "loft" => Making::Loft {
+            through: others,
+            straight: flag("straight"),
+        },
+        other => return Err(format!("\"{other}\" is not a known way to make a solid.")),
+    };
+    let scale: Vec3 = vec3_from(v, "scale", 1.0);
+    SketchSolid::of(from_json(part("sketch")?)?, made, scale)
 }
 
 /// The numbers of points or curves in a list.

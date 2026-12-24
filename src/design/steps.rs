@@ -38,7 +38,10 @@ pub fn describe(before: &Design, after: &Design) -> String {
                 BodyKind::Group(g) if matches!(g.op, GroupOp::Simplify(_)) => "Simplified",
                 BodyKind::Group(g) if matches!(g.op, GroupOp::Offset(_)) => "Offset",
                 BodyKind::Group(g) if matches!(g.op, GroupOp::Stretch(_)) => "Stretched",
-                BodyKind::Primitive(_) | BodyKind::Mesh(_) | BodyKind::Group(_) => "Grouped",
+                BodyKind::Primitive(_)
+                | BodyKind::Mesh(_)
+                | BodyKind::Sketch(_)
+                | BodyKind::Group(_) => "Grouped",
             };
             format!("{verb} {}", all(parts))
         }
@@ -58,7 +61,7 @@ fn is_cut(group: &Body, before: &Design) -> bool {
             let new = |m: &Body| m.hole && before.body(m.id).is_none();
             g.op == GroupOp::Join && g.members().iter().any(new)
         }
-        BodyKind::Primitive(_) | BodyKind::Mesh(_) => false,
+        BodyKind::Primitive(_) | BodyKind::Mesh(_) | BodyKind::Sketch(_) => false,
     }
 }
 
@@ -97,6 +100,8 @@ fn changes(before: &Design, after: &Design) -> String {
             let gone = |s: &&Sketch| after.sketches.iter().all(|now| now.id != s.id);
             let changed = after.sketches.iter().find(new);
             match (before.sketches.iter().find(gone), changed) {
+                (Some(gone), _) if gone.solid.is_some() => format!("Put away {}", gone.name),
+                (None, Some(now)) if now.solid.is_some() => format!("Opened {}", now.name),
                 (Some(gone), _) => format!("Deleted {}", gone.name),
                 (None, Some(now)) => format!("Drew in {}", now.name),
                 (None, None) => "Changed the sketches".into(),
@@ -121,8 +126,15 @@ fn verb(was: &Body, now: &Body) -> &'static str {
         change(&mut body);
         body == *now
     };
+    let sketch = |b: &Body| match &b.kind {
+        BodyKind::Sketch(solid) => Some(solid.sketch().clone()),
+        BodyKind::Primitive(_) | BodyKind::Mesh(_) | BodyKind::Group(_) => None,
+    };
+    let redrawn = sketch(was) != sketch(now);
     if merged {
         "Merged"
+    } else if redrawn {
+        "Reshaped"
     } else if with(&|b| b.position = now.position) {
         "Moved"
     } else if with(&|b| (b.rotation, b.position) = (now.rotation, now.position)) {

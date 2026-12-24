@@ -6,7 +6,7 @@
 
 use super::primitive::MAX_SIZE_MM;
 use super::workplane::Workplane;
-use super::{PlateId, SketchId};
+use super::{BodyId, PlateId, SketchId};
 use crate::geometry::Vec3;
 use std::collections::HashMap;
 use std::f64::consts::TAU;
@@ -164,6 +164,8 @@ pub struct Sketch {
     /// The design plate it belongs to.
     pub plate: PlateId,
     pub plane: Workplane,
+    /// The body it was taken out of, which follows what is changed here.
+    pub solid: Option<BodyId>,
     pub points: Vec<Vec2>,
     pub curves: Vec<Curve>,
     pub rules: Vec<Rule>,
@@ -187,6 +189,7 @@ impl Sketch {
             name: "Sketch".into(),
             plate,
             plane,
+            solid: None,
             points: Vec::new(),
             curves: Vec::new(),
             rules: Vec::new(),
@@ -331,6 +334,43 @@ impl Sketch {
         Ok(areas.map(profile).collect())
     }
 
+    /// The one line through all its curves, from an open end to the other, or all the way
+    /// round.
+    pub fn path(&self) -> Result<Outline, String> {
+        let drawn: Vec<usize> = (0..self.curves.len())
+            .filter(|i| !self.curves[*i].guide)
+            .collect();
+        let ends = |i: usize| self.curves[i].form.ends();
+        let meet = |p: usize| {
+            let at = |i: &&usize| ends(**i).is_some_and(|(a, b)| a == p || b == p);
+            drawn.iter().filter(at).count()
+        };
+        let all = drawn.iter().filter_map(|i| ends(*i));
+        let all: Vec<usize> = all.flat_map(|(a, b)| [a, b]).collect();
+        let open = all.iter().copied().find(|p| meet(*p) == 1);
+        let mut path = Outline::new();
+        match (open.or(all.first().copied()), drawn.as_slice()) {
+            (None, [round]) => path.push((*round, true)),
+            (None, _) => {}
+            (Some(mut at), _) => {
+                let mut left = drawn.clone();
+                let touches = |i: &usize, at| ends(*i).is_some_and(|(a, b)| a == at || b == at);
+                while let Some(next) = left.iter().position(|i| touches(i, at)) {
+                    let curve = left.swap_remove(next);
+                    let Some((from, to)) = ends(curve) else {
+                        break;
+                    };
+                    path.push((curve, at == from));
+                    at = if at == from { to } else { from };
+                }
+            }
+        }
+        if path.is_empty() || path.len() < drawn.len() {
+            return Err("The path has to be one line without branches or gaps.".into());
+        }
+        Ok(path)
+    }
+
     /// Follows the curves from point to point into closed outlines.
     fn outlines(&self) -> Result<Vec<Outline>, String> {
         let mut outlines = Vec::new();
@@ -429,6 +469,40 @@ impl Sketch {
                 if let Form::Arc { middle, .. } = &mut self.curves[curve].form {
                     *middle = own;
                 }
+            }
+        }
+    }
+
+    /// Makes it larger or smaller from the middle of the sheet.
+    pub fn scale(&mut self, by: f64) {
+        if by == 1.0 {
+            return;
+        }
+        self.points.iter_mut().for_each(|p| *p = *p * by);
+        for curve in &mut self.curves {
+            if let Form::Circle { radius, .. } = &mut curve.form {
+                *radius *= by;
+            }
+        }
+        for rule in &mut self.rules {
+            if let Rule::Size { mm, .. } = rule {
+                *mm *= by;
+            }
+        }
+    }
+
+    /// Turns it into its mirror image, left to right.
+    pub fn mirror(&mut self) {
+        self.points.iter_mut().for_each(|p| p.x = -p.x);
+        for curve in &mut self.curves {
+            if let Form::Arc { from, to, .. } = &mut curve.form {
+                std::mem::swap(from, to);
+            }
+        }
+        for rule in &mut self.rules {
+            if let Rule::Angle { from, degrees, .. } = rule {
+                let straight = if from.is_some() { 0.0 } else { 180.0 };
+                *degrees = straight - *degrees;
             }
         }
     }
