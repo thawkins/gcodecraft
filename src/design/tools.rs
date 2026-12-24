@@ -1,7 +1,7 @@
 //! The Design view's handles: which ones a tool offers, and what dragging one, or the body
 //! itself, does to a body. It works on copies; the caller puts the result in the design.
 
-use super::body::{Body, BodyKind};
+use super::body::Body;
 use crate::geometry::{Bounds, Vec3};
 use crate::gizmo::{self, Frame, Handle, Tool};
 use crate::view3d::Camera;
@@ -36,10 +36,9 @@ pub fn frame(tool: Tool, body: &Body, bounds: &Bounds) -> Frame {
 }
 
 fn own_frame(body: &Body) -> Frame {
-    let BodyKind::Primitive(shape) = &body.kind;
     Frame {
         center: body.position,
-        size: shape.size(),
+        size: body.kind.size(),
         rotation: body.rotation,
     }
 }
@@ -161,10 +160,9 @@ fn keep_larger(a: &mut f32, b: &mut f32) {
 /// Gives the body this size, growing towards `side` (-1, 0 or 1 in each of its own
 /// directions) so that its other side stays where it is.
 fn resize(body: &mut Body, size: Vec3, side: Vec3) {
-    let BodyKind::Primitive(shape) = &mut body.kind;
-    let before = shape.size();
-    *shape = shape.with_size(size);
-    let grown = shape.size() - before;
+    let before = body.kind.size();
+    body.kind = body.kind.with_size(size);
+    let grown = body.kind.size() - before;
     let shift = Vec3::new(grown.x * side.x, grown.y * side.y, grown.z * side.z) * 0.5;
     body.position = body.position + shift.turned(body.rotation);
 }
@@ -192,8 +190,7 @@ mod tests {
     }
 
     fn size(body: &Body) -> Vec3 {
-        let BodyKind::Primitive(shape) = &body.kind;
-        shape.size()
+        body.kind.size()
     }
 
     /// Drags `handle` so that the point `from` under the mouse goes to `to`.

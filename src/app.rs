@@ -10,6 +10,7 @@ mod presets_ui;
 mod project_ui;
 mod settings_ui;
 
+use crate::design::group::GroupOp;
 use crate::device_ui::{DevicePage, PrintJob};
 use crate::gcode::GcodeOutput;
 use crate::geometry::Vec3;
@@ -2127,11 +2128,13 @@ impl GcodeCraftApp {
         match self.mode {
             Mode::Prepare if del => self.delete_selected(),
             Mode::Design => {
-                let (duplicate, hole) = ctx.input(|i| {
+                let (duplicate, hole, group, ungroup) = ctx.input(|i| {
                     let ctrl = i.modifiers.command;
                     (
                         ctrl && i.key_pressed(egui::Key::D),
                         !ctrl && i.key_pressed(egui::Key::H),
+                        !ctrl && i.key_pressed(egui::Key::G),
+                        ctrl && i.modifiers.shift && i.key_pressed(egui::Key::G),
                     )
                 });
                 if del {
@@ -2142,6 +2145,12 @@ impl GcodeCraftApp {
                 }
                 if hole {
                     self.design.toggle_hole();
+                }
+                if group {
+                    self.design.group_selected(GroupOp::Join);
+                }
+                if ungroup {
+                    self.design.ungroup_selected();
                 }
             }
             Mode::Prepare | Mode::Preview | Mode::Printer => {}

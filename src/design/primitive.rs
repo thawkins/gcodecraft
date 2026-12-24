@@ -335,6 +335,36 @@ impl Primitive {
         .clamped()
     }
 
+    /// The direction (0 = X, 1 = Y) in which the shape is its own mirror image.
+    pub fn mirror_axis(self) -> usize {
+        // A round shape's corners start at the right, so it has one to match every other
+        // front to back, but with an odd number of sides not left to right.
+        match self {
+            Self::Wedge { .. } => 0,
+            Self::Box { .. }
+            | Self::Cylinder { .. }
+            | Self::Cone { .. }
+            | Self::Sphere { .. }
+            | Self::Tube { .. }
+            | Self::Torus { .. }
+            | Self::Prism { .. }
+            | Self::Pyramid { .. } => 1,
+        }
+    }
+
+    /// Whether the shape, stretched by these uneven factors, is still such a shape.
+    pub fn can_stretch(self, by: Vec3) -> bool {
+        match self {
+            Self::Box { .. } | Self::Wedge { .. } => true,
+            Self::Cylinder { .. }
+            | Self::Cone { .. }
+            | Self::Tube { .. }
+            | Self::Prism { .. }
+            | Self::Pyramid { .. } => by.x == by.y,
+            Self::Sphere { .. } | Self::Torus { .. } => false,
+        }
+    }
+
     /// The shape's closed surface, with the middle of its height at the origin.
     pub fn mesh(self) -> Mesh {
         // From the middle of the underside, out and up, to the middle of the top.

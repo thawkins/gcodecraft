@@ -278,7 +278,7 @@ Priority is the milestone in the plan (M0-M7). "M7+" means polish or deferred.
 | ID | Requirement | Phase |
 |---|---|---|
 | FR-2.1 | A design holds plates, bodies, groups, features, sketches, workplanes, guides, reference points and notes, each with stable ids. | M0 |
-| FR-2.2 | Every body has: id, name, kind, parameters, transform (position, rotation, scale as required by kind), colour, hole flag, visible flag, locked flag, group reference. | M0 |
+| FR-2.2 | Every body has: id, name, kind, parameters, transform (position, rotation, scale as required by kind), colour, hole flag, visible flag, locked flag. | M0 |
 | FR-2.3 | Body kinds: primitive, imported mesh, sketch-derived solid and generated part. | M0/M4/M5 |
 | FR-2.4 | Loading or editing rejects duplicate ids, dangling references and feature cycles without panicking; the offending item is reported. | M0 |
 | FR-2.5 | Limits: at most 2000 bodies per design, group nesting depth 32, 2 million triangles per evaluated body; exceeding a limit gives an error, not a hang. | M1 |
@@ -326,10 +326,10 @@ Priority is the milestone in the plan (M0-M7). "M7+" means polish or deferred.
 |---|---|---|
 | FR-6.1 | Toggling a body to a hole makes it subtract from solids in the same group instead of appearing as a solid; holes outside a group do not print and are hidden at handoff. | M1 |
 | FR-6.2 | Group combines its members by boolean operations: solid members union, hole members subtract; nested groups are evaluated inside-out. | M1 |
-| FR-6.3 | Ungroup dissolves a group: boolean groups bake their result into a single body; bundles dissolve into their members. | M1 |
+| FR-6.3 | Ungroup dissolves a group into its members, placed as they were seen in it; Merge bakes a boolean group's result into a single body. | M1 |
 | FR-6.4 | A bundle (non-boolean group) moves, copies and deletes as one unit and keeps its children editable. | M2 |
 | FR-6.5 | Intersect keeps only the overlap of the selected bodies. | M1 |
-| FR-6.6 | Mirror duplicates or flips the selection about the X, Y or Z plane of the plate or workplane. | M1 |
+| FR-6.6 | Mirror flips the selection in place along X, Y or Z, or adds a mirrored copy against its right, back or top side. | M1 |
 | FR-6.7 | Array creates linear, grid and circular copies with count and spacing; the copies stay editable as a pattern feature. | M2 |
 | FR-6.8 | Booleans are robust for coincident faces, tangent bodies, fully enclosed holes and non-manifold input (rejected with a message); results are watertight and deterministic. | M1 |
 
@@ -447,8 +447,7 @@ DesignDoc {
   name, units, active_plate: PlateId,
   plates: Vec<DesignPlate>,        // id, name
   bodies: Vec<Body>,               // id, name, plate, kind, transform, colour,
-                                   // hole, visible, locked, group
-  groups: Vec<Group>,              // id, kind: Boolean | Bundle, op, members
+                                   // hole, visible, locked
   features: Vec<Feature>,          // id, kind, target, params, operands
   sketches: Vec<Sketch>,           // id, workplane, curves, constraints
   workplanes: Vec<Workplane>,      // id, base, origin, normal
@@ -457,15 +456,18 @@ DesignDoc {
 }
 ```
 
-- `BodyId`, `GroupId`, `FeatureId`, `SketchId` and `PlateId` are opaque ids
+- `BodyId`, `FeatureId`, `SketchId` and `PlateId` are opaque ids
   serialised as short strings; references are by id, never by array position,
   including the document's `active_plate`. The design-plate-to-Prepare-plate
   mapping at handoff (FR-13.2) is an ordering rule between the two plate lists,
   not a reference inside the document.
-- `BodyKind`: `Primitive(Primitive)`, `Mesh(MeshRef)`, `SketchSolid { sketch,
-  feature }`, `Generated(Generator)`. Imported meshes are stored once in a
-  design-level mesh table keyed by id.
-- `Feature`: `Group`, `Fillet`, `Chamfer`, `Shell`, `Mirror`, `Array`, `Split`,
+- `BodyKind`: `Primitive(Primitive)`, `Mesh(Surface)`, `Group(Group)`,
+  `SketchSolid { sketch, feature }`, `Generated(Generator)`.
+- A group is itself a body, so it is moved, sized, coloured, copied and made a
+  hole like any other. It owns its member bodies, placed from its middle, and
+  their finished shape, so nothing can be in two groups or inside itself.
+- Imported meshes are stored once in a design-level mesh table keyed by id.
+- `Feature`: `Fillet`, `Chamfer`, `Shell`, `Mirror`, `Array`, `Split`,
   `Offset`, `DeleteFace`, `Extrude`, `Revolve`, `Sweep`, `Loft`,
   `Simplify`, `MakeExact`, `Thread`, `Gear`, `Pulley`, ... Each feature names
   its target body and its operands by id; evaluation order is a topological
@@ -493,10 +495,12 @@ Written inside the existing `.gcodecraft` JSON object (see `src/project.rs`):
         "shape": "box", "params": { "x": 20.0, "y": 20.0, "z": 10.0 },
         "position": [0.0, 0.0, 5.0], "rotation": [0.0, 0.0, 0.0],
         "colour": "#4a90e2", "hole": false, "visible": true, "locked": false
+      },
+      {
+        "id": "b4", "name": "Group", "plate": "p0", "kind": "group",
+        "op": "join", "scale": [1.0, 1.0, 1.0], "members": [ ... ], ...
       }
     ],
-    "groups": [ { "id": "g1", "kind": "boolean", "op": "union",
-                  "members": ["b1", "b2"] } ],
     "features": [],
     "sketches": [],
     "workplanes": [],
@@ -533,7 +537,8 @@ Written inside the existing `.gcodecraft` JSON object (see `src/project.rs`):
 | `src/design/mod.rs` | `DesignDoc`, ids, plates, selection, validation, revision counter |
 | `src/design/primitive.rs` | Primitive parameter types and default sizes |
 | `src/design/body.rs` | `Body`, `BodyKind`, transforms, hole/visibility rules |
-| `src/design/feature.rs` | Groups, features, dependency order, evaluation graph |
+| `src/design/group.rs` | Groups: joining, cutting and intersecting bodies, ungrouping, mirroring |
+| `src/design/feature.rs` | Features, dependency order, evaluation graph |
 | `src/design/kernel.rs` | Geometry kernel trait and the selected implementation adapter |
 | `src/design/scene.rs` | Evaluation job (thread + mpsc + progress), derived mesh cache, bounds/volume |
 | `src/design/sketch.rs` | Sketch data, constraint solver, profile extraction |

@@ -1,8 +1,10 @@
 //! One body of a design: its shape, where it is, and how it is shown.
 
+use super::group::{Group, GroupOp, Surface};
 use super::primitive::{within, Primitive, MAX_SIZE_MM};
-use super::{BodyId, GroupId, PlateId};
-use crate::geometry::{Bounds, Vec3};
+use super::{BodyId, PlateId};
+use crate::geometry::Vec3;
+use crate::model::Mesh;
 
 /// The colour of a new body.
 const NEW_BODY_COLOUR: [u8; 3] = [0x4a, 0x90, 0xe2];
@@ -11,6 +13,51 @@ const NEW_BODY_COLOUR: [u8; 3] = [0x4a, 0x90, 0xe2];
 #[derive(Clone, Debug, PartialEq)]
 pub enum BodyKind {
     Primitive(Primitive),
+    /// A surface with nothing left to adjust but its size.
+    Mesh(Surface),
+    /// Other bodies made into one.
+    Group(Group),
+}
+
+impl BodyKind {
+    /// What to call it in lists.
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::Primitive(shape) => shape.label(),
+            Self::Mesh(_) => "Solid",
+            Self::Group(group) => match group.op {
+                GroupOp::Join => "Group",
+                GroupOp::Intersect => "Intersection",
+            },
+        }
+    }
+
+    /// Width, depth and height before the body is turned.
+    pub fn size(&self) -> Vec3 {
+        match self {
+            Self::Primitive(shape) => shape.size(),
+            Self::Mesh(surface) => surface.size(),
+            Self::Group(group) => group.size(),
+        }
+    }
+
+    /// The same made this size, or as close as a basic shape can be.
+    pub fn with_size(&self, size: Vec3) -> Self {
+        match self {
+            Self::Primitive(shape) => Self::Primitive(shape.with_size(size)),
+            Self::Mesh(surface) => Self::Mesh(surface.with_size(size)),
+            Self::Group(group) => Self::Group(group.with_size(size)),
+        }
+    }
+
+    /// The closed surface, with its middle at the origin.
+    pub fn mesh(&self) -> Mesh {
+        match self {
+            Self::Primitive(shape) => shape.mesh(),
+            Self::Mesh(surface) => surface.stretched(Vec3::new(1.0, 1.0, 1.0)),
+            Self::Group(group) => group.mesh(),
+        }
+    }
 }
 
 /// One body.
@@ -32,8 +79,6 @@ pub struct Body {
     pub visible: bool,
     /// Can't be moved or changed in the view.
     pub locked: bool,
-    /// The group it is in, if any.
-    pub group: Option<GroupId>,
 }
 
 impl Body {
@@ -51,23 +96,14 @@ impl Body {
             hole: false,
             visible: true,
             locked: false,
-            group: None,
         }
-    }
-
-    /// The box around the body where it stands.
-    pub fn bounds(&self) -> Bounds {
-        let BodyKind::Primitive(shape) = &self.kind;
-        let points = shape.mesh().triangles.into_iter().flatten();
-        Bounds::of(points.map(|v| v.turned(self.rotation) + self.position))
     }
 
     /// Gives the shape this size about its middle, then sets the body back to the height
     /// its underside had, so that it stays on what it stands on.
     pub fn resize(&mut self, size: Vec3) {
         let underside = self.bounds().min.z;
-        let BodyKind::Primitive(shape) = &mut self.kind;
-        *shape = shape.with_size(size);
+        self.kind = self.kind.with_size(size);
         self.position.z += underside - self.bounds().min.z;
     }
 
@@ -76,6 +112,8 @@ impl Body {
     pub fn clamp(&mut self) {
         match &mut self.kind {
             BodyKind::Primitive(shape) => *shape = shape.clamped(),
+            // Kept in range whenever their size is set.
+            BodyKind::Mesh(_) | BodyKind::Group(_) => {}
         }
         let place = |v: f32| within(v, -MAX_SIZE_MM, MAX_SIZE_MM, 0.0);
         let turn = |v: f32| if v.is_finite() { v % 360.0 } else { 0.0 };
@@ -105,8 +143,7 @@ mod tests {
         b.position.z -= b.bounds().min.z;
         b.resize(Vec3::new(20.0, 50.0, 7.0));
         assert!(b.bounds().min.z.abs() < 1e-4);
-        let BodyKind::Primitive(shape) = b.kind;
-        assert_eq!(shape.size(), Vec3::new(20.0, 50.0, 7.0));
+        assert_eq!(b.kind.size(), Vec3::new(20.0, 50.0, 7.0));
     }
 
     #[test]
@@ -119,7 +156,6 @@ mod tests {
         b.clamp();
         assert_eq!(b.position, Vec3::new(0.0, -MAX_SIZE_MM, 5.0));
         assert_eq!(b.rotation, Vec3::new(0.0, -90.0, 359.0));
-        let BodyKind::Primitive(shape) = b.kind;
-        assert_eq!(shape, shape.clamped());
+        assert!(matches!(b.kind, BodyKind::Primitive(shape) if shape == shape.clamped()));
     }
 }
