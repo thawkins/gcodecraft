@@ -7,10 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Added the MIT `LICENSE` file to the project root.
+
 ### Fixed
 
 - The Close and Maximise/Restore buttons on the enlarged camera window now respond to
   clicks; the title bar's own double-click area no longer sits over them.
+- The README licence link now opens the project's `LICENSE` file.
 
 ## [0.0.1-alpha.5] - 2026-12-18
 
