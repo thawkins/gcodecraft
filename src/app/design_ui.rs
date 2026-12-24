@@ -20,6 +20,7 @@ mod parts;
 mod pivot;
 mod plates;
 mod properties;
+mod several;
 mod sketching;
 mod solids;
 mod tree;
@@ -89,7 +90,11 @@ pub(super) struct DesignTab {
     /// The design as it was before the change going on now (a drag, a number being
     /// typed), which becomes one undo step when it ends.
     before: Option<DesignDoc>,
+    /// The shapes on the Properties card.
+    card: several::Card,
     measured_from: MeasuredFrom,
+    /// Whether a typed width changes the depth in proportion, and the other way round.
+    lock_x_to_y: bool,
     /// Whether mirroring adds a copy.
     mirror_copy: bool,
     grouping: Option<Grouping>,
@@ -153,7 +158,9 @@ impl Default for DesignTab {
             view_cache: ViewCache::default(),
             history: History::new(UNDO_STEPS),
             before: None,
+            card: Default::default(),
             measured_from: MeasuredFrom::default(),
+            lock_x_to_y: false,
             mirror_copy: false,
             grouping: None,
             export_selected: false,

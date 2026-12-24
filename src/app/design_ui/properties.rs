@@ -29,6 +29,31 @@ pub(super) enum MeasuredFrom {
     Edges,
 }
 
+impl MeasuredFrom {
+    /// The row to choose it.
+    pub(super) fn choice(&mut self, ui: &mut Ui) {
+        ui.label("Position of");
+        ui.horizontal(|ui| {
+            ui.selectable_value(self, Self::Middle, "Middle");
+            ui.selectable_value(self, Self::Edges, "Left, front, bottom");
+        });
+        ui.end_row();
+    }
+}
+
+/// A size of which X or Y was changed, with the other one changed in proportion. Both stay
+/// in the range sizes are allowed in.
+pub(super) fn in_step(was: Vec3, new: Vec3) -> Vec3 {
+    let by = if new.x != was.x {
+        new.x / was.x
+    } else {
+        new.y / was.y
+    };
+    let (least, most) = (was.x.min(was.y), was.x.max(was.y));
+    let by = by.min(MAX_SIZE_MM / most).max(MIN_SIZE_MM / least);
+    Vec3::new(was.x * by, was.y * by, new.z)
+}
+
 /// A row with a length: dragging it changes the value live, typing on Enter.
 pub(super) fn mm_field(ui: &mut Ui, label: &str, value: &mut f32, min: f32) -> bool {
     ui.label(label);
@@ -39,18 +64,19 @@ pub(super) fn mm_field(ui: &mut Ui, label: &str, value: &mut f32, min: f32) -> b
 
 /// The fields of one body. `bed` is the plate's size: like Prepare's, positions are shown
 /// from its front left corner.
-fn body_fields(ui: &mut Ui, body: &mut Body, from: &mut MeasuredFrom, bed: (f32, f32)) {
+fn body_fields(
+    ui: &mut Ui,
+    body: &mut Body,
+    from: &mut MeasuredFrom,
+    lock: &mut bool,
+    bed: (f32, f32),
+) {
     settings_grid(ui, "design_body", |ui| {
         ui.label("Name");
         ui.add(egui::TextEdit::singleline(&mut body.name).desired_width(180.0));
         ui.end_row();
 
-        ui.label("Position of");
-        ui.horizontal(|ui| {
-            ui.selectable_value(from, MeasuredFrom::Middle, "Middle");
-            ui.selectable_value(from, MeasuredFrom::Edges, "Left, front, bottom");
-        });
-        ui.end_row();
+        from.choice(ui);
         let edge = match from {
             MeasuredFrom::Middle => Vec3::default(),
             MeasuredFrom::Edges => body.bounds().min - body.position,
@@ -64,9 +90,17 @@ fn body_fields(ui: &mut Ui, body: &mut Body, from: &mut MeasuredFrom, bed: (f32,
             body.position = shown - offset;
         }
 
-        let mut size = body.kind.size();
+        let was = body.kind.size();
+        let mut size = was;
         let mut resized = mm_field(ui, "Size X", &mut size.x, MIN_SIZE_MM);
         resized |= mm_field(ui, "Size Y", &mut size.y, MIN_SIZE_MM);
+        if *lock && resized {
+            size = in_step(was, size);
+        }
+        ui.label("");
+        ui.checkbox(lock, "Lock X to Y")
+            .on_hover_text("Typing one of them changes the other in proportion");
+        ui.end_row();
         resized |= mm_field(ui, "Size Z", &mut size.z, MIN_SIZE_MM);
         let others = match &mut body.kind {
             BodyKind::Primitive(shape) => shape.other_measures(),
@@ -200,8 +234,23 @@ pub(super) fn colour_button(ui: &mut Ui, [r, g, b]: [u8; 3], selected: bool) -> 
 impl DesignTab {
     /// The Properties card.
     pub(super) fn properties(&mut self, ui: &mut Ui, bed: (f32, f32)) {
-        match self.selection.ids() {
-            [] => return dim(ui, "Nothing is selected."),
+        let ids = self.card.show(self.doc.design(), self.selection.ids());
+        if ids.is_empty() {
+            self.card.drawn(ui.ctx());
+            return dim(ui, "Nothing is selected.");
+        }
+        // Each has its own fields, or what was typed for one could go to another.
+        ui.push_id(&ids, |ui| self.fields_of(ui, &ids, bed));
+        self.card.drawn(ui.ctx());
+        self.pivot_fields(ui, bed);
+        ui.add_space(6.0);
+        self.selection_buttons(ui);
+        self.cut_fields(ui);
+    }
+
+    /// The fields of these bodies.
+    fn fields_of(&mut self, ui: &mut Ui, ids: &[BodyId], bed: (f32, f32)) {
+        match ids {
             [id] => {
                 let Some(body) = self.doc.design().body(*id) else {
                     return;
@@ -209,7 +258,13 @@ impl DesignTab {
                 let (id, mut new, locked) = (*id, body.clone(), body.locked);
                 let mut refused = None;
                 ui.add_enabled_ui(!locked, |ui| {
-                    body_fields(ui, &mut new, &mut self.measured_from, bed);
+                    body_fields(
+                        ui,
+                        &mut new,
+                        &mut self.measured_from,
+                        &mut self.lock_x_to_y,
+                        bed,
+                    );
                     array_fields(ui, &mut new);
                     super::cutting::amount_field(ui, &mut new);
                     super::solids::making_fields(ui, &mut new);
@@ -235,12 +290,9 @@ impl DesignTab {
             ids => {
                 dim(ui, &format!("{} objects are selected.", ids.len()));
                 self.bundle_name(ui);
+                self.several(ui, ids, bed);
             }
         }
-        self.pivot_fields(ui, bed);
-        ui.add_space(6.0);
-        self.selection_buttons(ui);
-        self.cut_fields(ui);
     }
 
     /// The Workplane card: the planes to put it on, and how far it is lifted off.
@@ -707,7 +759,7 @@ impl DesignTab {
 }
 
 /// The box around all of these bodies.
-fn bounds_of(design: &Design, ids: &[BodyId]) -> Bounds {
+pub(super) fn bounds_of(design: &Design, ids: &[BodyId]) -> Bounds {
     let bodies = ids.iter().filter_map(|id| design.body(*id));
     Bounds::of(bodies.map(Body::bounds).flat_map(|b| [b.min, b.max]))
 }

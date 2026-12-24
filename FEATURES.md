@@ -20,7 +20,7 @@ The Design tab is GcodeCraft's own. How it was built is in
 |---|---|
 | Basic shapes | **Yes (new)**: box, cylinder, cone, sphere, tube, torus, wedge, prism and pyramid, added with one click |
 | Flat shapes | **Yes (new)**: rectangle or slot, circle, ellipse, line, triangle and polygon, each with a height; round or chamfered corners, an offset, and Keep original to make a wall along the edge |
-| Move, size and turn | **Yes (new)**: handles in the view (M, S, R), or exact numbers on the Properties card; also name, colour, hide, lock, duplicate and mirror |
+| Move, size and turn | **Yes (new)**: handles in the view (M, S, R), or exact numbers on the Properties card, where X and Y can be locked together; also name, colour, hide, lock, duplicate and mirror |
 | Holes and groups | **Yes (new)**: a shape marked as a hole (H) is cut out of the solids it is grouped with (G). Intersect keeps only what the shapes share; Merge makes one fixed shape; Ungroup (Ctrl+Shift+G) gives the parts back |
 | Inches | **Yes (new)**: the Design tab's sizes, places, grid and typed numbers in mm, decimal inches or fractions such as 1 3/8; "20 mm" or "1/2 in" can be typed at any time |
 | A shape's own axes | **Yes (new)**: hold J while dragging, or switch it on in the View card, to move and turn a turned shape along its own directions |
@@ -36,7 +36,7 @@ The Design tab is GcodeCraft's own. How it was built is in
 | Align | **Yes (new)**: bring selected shapes in line by their sides or middles; or, with the Align faces tool (A), put a face of one shape against a face of another, with an optional gap |
 | Reference points and guide lines | **Yes (new)**: right-click a shape to mark a corner, an edge's or face's middle, or any place, or to add a line beside an edge; drag them or type their numbers; shapes snap to them |
 | Measure | **Yes (new)**: the Measure tool (T) shows the distance, the width, depth and height, or the angle between points; it picks corners and edges |
-| Moving several shapes, arrays, pivot | **Yes (new)**: selected shapes move, turn and size together; a shape can be repeated in a line, grid or circle whose count and spacing stay adjustable; the point a shape turns about can be dragged or typed |
+| Moving several shapes, arrays, pivot | **Yes (new)**: selected shapes move, turn and size together, and the Properties card changes the place, turn, colour and common measurements of all of them; a shape can be repeated in a line, grid or circle whose count and spacing stay adjustable; the point a shape turns about can be dragged or typed |
 | Bundles and the object list | **Yes (new)**: a bundle keeps shapes together without joining them; the Objects card shows bundles, groups and their parts, hides or locks each row, and rows can be dragged into another order |
 | Rounded, bevelled edges and hollow shapes | **Yes (new)**: with the Edges tool (E), click edges and faces of a shape, then Fillet, Chamfer or Hollow; each keeps an adjustable size and can be removed. Not for imported models |
 | Deleting faces | **Yes (new)**: pick the faces of a hole, pocket or boss with the Edges tool and press Delete to take it away |

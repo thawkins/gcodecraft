@@ -17,6 +17,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   workplane, as a solid or as a pocket cut out of the solid under it.
 - Sprockets for the usual roller chains, timing pulleys with simple teeth, L- and
   U-brackets, and a list of standard modules for gears in the Design tab.
+- With several shapes selected in the Design tab, the Properties card moves, turns and
+  colours all of them, makes them holes, and changes the measurements they have in common;
+  `---` stands for a value that differs. "Lock X to Y" keeps a shape's proportions while a
+  size is typed.
 - Text and name tags in the Design tab can use any installed font, bold and italic, and
   have several lines (Shift+Enter). A font that is missing on another computer is named
   in a warning, and the text is shown in a built-in font.

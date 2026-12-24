@@ -24,7 +24,7 @@ pub(in crate::app) enum Screen {
 }
 
 /// The units of the fields being drawn.
-fn units_of(ctx: &egui::Context) -> Units {
+pub(super) fn units_of(ctx: &egui::Context) -> Units {
     ctx.data(|d| d.get_temp(units_id())).unwrap_or_default()
 }
 
