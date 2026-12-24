@@ -2,6 +2,7 @@
 
 use super::body::Body;
 use super::marks::MarkKind;
+use super::measure::Measurement;
 use super::scene::{Evaluated, Scene};
 use super::snap::Guide;
 use super::workplane::{Face, Workplane};
@@ -219,6 +220,44 @@ pub fn draw_mark(painter: &egui::Painter, cam: &Camera, rect: Rect, mark: &MarkK
         MarkKind::Line { .. } => {
             painter.line_segment([a, b], stroke);
         }
+    }
+}
+
+/// Draws a measurement's lines, a dot at each picked point, and the numbers.
+pub fn draw_measurement(
+    painter: &egui::Painter,
+    cam: &Camera,
+    rect: Rect,
+    made: &Measurement,
+    points: &[Vec3],
+) {
+    let view = View::new(cam, rect);
+    let on_screen = |p: &Vec3| view.project(*p).map(|(at, _)| at);
+    let stroke = Stroke::new(2.0, Color32::WHITE);
+    for line in &made.lines {
+        let ends: Vec<Pos2> = line.points.iter().filter_map(on_screen).collect();
+        let Some(middle) = line.label.as_ref().and_then(|_| match ends[..] {
+            [a, b] => Some(a + (b - a) * 0.5),
+            _ => ends.get(ends.len() / 2).copied(),
+        }) else {
+            painter.line(ends, stroke);
+            continue;
+        };
+        painter.line(ends, stroke);
+        let label = line.label.as_deref().unwrap_or_default();
+        let font = egui::FontId::proportional(14.0);
+        let text = painter.layout_no_wrap(label.into(), font, Color32::WHITE);
+        let place = Rect::from_center_size(middle - vec2(0.0, 14.0), text.size());
+        painter.rect_filled(place.expand(3.0), 3.0, theme::BG);
+        painter.galley(place.min, text, Color32::WHITE);
+    }
+    for at in points.iter().filter_map(on_screen) {
+        painter.circle(
+            at,
+            4.0,
+            theme::DESIGN_WORKPLANE,
+            Stroke::new(1.0, Color32::WHITE),
+        );
     }
 }
 

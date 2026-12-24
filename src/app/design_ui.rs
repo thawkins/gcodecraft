@@ -4,6 +4,7 @@
 //! docs/DESIGN_TAB_PLAN.md lists what is still to come.
 
 mod marks;
+mod measuring;
 mod properties;
 
 use super::*;
@@ -64,6 +65,7 @@ pub(super) struct DesignTab {
     /// revision when it was clicked.
     first_face: Option<(BodyId, Face, u64)>,
     mark_drag: Option<marks::MarkDrag>,
+    measuring: measuring::Measuring,
     /// Where the right-click menu was opened.
     clicked: Option<marks::Clicked>,
     /// The gap the Align tool leaves, in mm, and whether it brings the middles together.
@@ -94,6 +96,7 @@ impl Default for DesignTab {
             tool: Tool::default(),
             first_face: None,
             mark_drag: None,
+            measuring: Default::default(),
             clicked: None,
             align_gap: 0.0,
             align_centred: true,
@@ -221,6 +224,7 @@ impl DesignTab {
         if tools::TOOLS.contains(&tool) {
             self.tool = tool;
             self.first_face = None;
+            self.measuring.start_over();
         }
     }
 
@@ -286,6 +290,11 @@ impl DesignTab {
             at,
             guides: Vec::new(),
         });
+    }
+
+    /// Whether the mouse selects and drags whole shapes with this tool.
+    fn picks_shapes(&self) -> bool {
+        matches!(self.tool, Tool::Move | Tool::Scale | Tool::Rotate)
     }
 
     /// Whether a click with this tool is on a face rather than on a whole shape.
@@ -572,6 +581,9 @@ impl GcodeCraftApp {
             if self.design.unread().is_some() {
                 return;
             }
+            if self.design.tool == Tool::Measure {
+                card(ui, "Measure", |ui| self.design.measure_card(ui));
+            }
             card(ui, "Properties", |ui| self.design.properties(ui, bed));
             card(ui, "Shapes", |ui| {
                 if let Some(shape) = self.design.shape_buttons(ui) {
@@ -806,7 +818,7 @@ impl GcodeCraftApp {
         if response.drag_started_by(egui::PointerButton::Primary) {
             // Where the button went down: the mouse has moved a little since.
             let at = ui.input(|i| i.pointer.press_origin());
-            if let Some(at) = at.filter(|_| !tab.picks_faces()) {
+            if let Some(at) = at.filter(|_| tab.picks_shapes()) {
                 if !tab.begin_mark_drag(cam, rect, at) {
                     tab.begin_drag(cam, rect, at, keys.alt);
                 }
@@ -842,7 +854,7 @@ impl GcodeCraftApp {
         let free = response.hover_pos().filter(|_| !response.dragged());
         let handle = free.and_then(|at| tab.handle_at(cam, rect, at));
         let hovered = free
-            .filter(|_| handle.is_none() && !tab.picks_faces())
+            .filter(|_| handle.is_none() && tab.picks_shapes())
             .and_then(|at| view::pick(cam, rect, &tab.doc, &tab.scene, at))
             .map(|hit| hit.body);
         let face = free.and_then(|at| tab.face_at(cam, rect, at));
@@ -853,7 +865,7 @@ impl GcodeCraftApp {
             tab.set_down(face.clone(), plate, keys.shift);
         } else if response.clicked() && tab.tool == Tool::Align {
             tab.align_face(face.clone());
-        } else if response.clicked() && handle.is_none() {
+        } else if response.clicked() && handle.is_none() && tab.picks_shapes() {
             tab.click(hovered, keys.command || keys.shift);
         }
         if response.secondary_clicked() {
@@ -880,6 +892,7 @@ impl GcodeCraftApp {
         if let Some(drag) = &tab.drag {
             view::draw_guides(&painter, cam, rect, &drag.guides);
         }
+        let measured = tab.measure_in_view(&painter, cam, rect, free, response.clicked(), keys);
         if handle.is_some() || tab.drag.is_some() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
         }
@@ -891,6 +904,9 @@ impl GcodeCraftApp {
             let handles = tools::handles(tab.tool);
             gizmo::draw(&painter, cam, rect, &frame, &handles, handle, active);
             size_label(&painter, cam, rect, &bounds);
+        }
+        if let Some(text) = measured {
+            self.status = text;
         }
         if response.hovered() {
             let scroll = ui.input(|i| i.smooth_scroll_delta.y);
@@ -925,6 +941,7 @@ impl GcodeCraftApp {
             }
             Tool::Workplane => "Click a face to work on it, or the plate to go back to that",
             Tool::Align => "Click a face, then the face of another shape to put it against",
+            Tool::Measure => "Click points to measure the distance or angle between them",
         };
         if let Some(tool) = tool_strip(ui, strip, &tools::TOOLS, self.design.tool, hint) {
             self.design.pick_tool(tool);

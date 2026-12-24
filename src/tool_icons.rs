@@ -1,8 +1,8 @@
-//! Line icons for the selection tool strip (Move, Scale, Rotate, Face, Workplane, Align), drawn with the
+//! Line icons for the selection tool strip (Move, Scale, Rotate, Face, Workplane, Align, Measure), drawn with the
 //! painter so they stay sharp at any size and need no image files. Original drawings using
 //! common symbols: a four-way arrow, a small box growing into a large one, a curved arrow,
-//! a tilted face with an arrow down to a plate line, a sheet of squares, and two boxes
-//! meeting at a line.
+//! a tilted face with an arrow down to a plate line, a sheet of squares, two boxes
+//! meeting at a line, and a ruler.
 
 use crate::gizmo::Tool;
 use eframe::egui::{self, Color32, Pos2, Rect, Shape, Stroke, Vec2};
@@ -80,6 +80,17 @@ pub fn draw(painter: &egui::Painter, rect: Rect, tool: Tool, color: Color32) {
                 stroke,
             );
             arrow_head(painter, tip, d, head, color);
+        }
+        Tool::Measure => {
+            // A ruler from corner to corner, with marks along one side.
+            let (along, across) = (Vec2::new(0.72, -0.7) * s, Vec2::new(0.7, 0.72) * s);
+            let at = |a: f32, b: f32| c + along * (a - 0.5) * 0.9 + across * (b - 0.5) * 0.36;
+            let edge = [at(0.0, 0.0), at(1.0, 0.0), at(1.0, 1.0), at(0.0, 1.0)];
+            painter.add(Shape::closed_line(edge.to_vec(), stroke));
+            for i in 1..6 {
+                let (a, deep) = (i as f32 / 6.0, if i % 2 == 0 { 0.6 } else { 0.4 });
+                painter.line_segment([at(a, 0.0), at(a, deep)], stroke);
+            }
         }
         Tool::Align => {
             // Two boxes against the line where they meet.
