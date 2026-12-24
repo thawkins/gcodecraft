@@ -15,6 +15,7 @@ assets = [
     ["target/release/gcodecraft", "usr/bin/", "755"],
     ["README.md", "usr/share/doc/gcodecraft/README.md", "644"],
     ["CHANGELOG.md", "usr/share/doc/gcodecraft/CHANGELOG.md", "644"],
+    ["docs/licenses/manifold-rust.txt", "usr/share/doc/gcodecraft/licenses/manifold-rust.txt", "644"],
 ]
 
 [package.metadata.generate-rpm]
@@ -22,6 +23,7 @@ assets = [
     { source = "target/release/gcodecraft", dest = "/usr/bin/gcodecraft", mode = "755" },
     { source = "README.md", dest = "/usr/share/doc/gcodecraft/README.md", mode = "644" },
     { source = "CHANGELOG.md", dest = "/usr/share/doc/gcodecraft/CHANGELOG.md", mode = "644" },
+    { source = "docs/licenses/manifold-rust.txt", dest = "/usr/share/doc/gcodecraft/licenses/manifold-rust.txt", mode = "644" },
 ]
 
 [package.metadata.wix]
@@ -37,10 +39,8 @@ ureq = { version = "2", default-features = false }
 zip = { version = "9", default-features = false, features = ["deflate"] }
 md-5 = "0.10"
 serialport = { version = "4", default-features = false }
-chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
-
-[dev-dependencies]
 manifold-rust = "0.19.10"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 
 # macOS only: the event-loop setting that keeps a check picture from taking focus. The
 # same winit eframe already builds with (eframe doesn't re-export it).

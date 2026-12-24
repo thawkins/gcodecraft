@@ -1,15 +1,21 @@
 //! The Design tab's document: plates, bodies and groups, with the rules that keep them
-//! consistent. It knows nothing about windows or drawing.
+//! consistent. Only `view` knows about windows and drawing.
 //!
 //! A `DesignDoc` can only be changed through `DesignDoc::edit`, which tidies the numbers,
 //! checks the result and refuses the whole edit when it breaks a rule.
 //!
-//! The app does not use the document yet, so the module is compiled for tests alone.
+//! The app shows a document but has no way to change it yet.
+#![cfg_attr(
+    not(test),
+    expect(dead_code, reason = "used by the shapes and groups of milestone M1")
+)]
 
 pub mod body;
 pub mod kernel;
+pub mod outline;
 pub mod primitive;
 pub mod scene;
+pub mod view;
 
 use body::Body;
 use std::collections::{HashMap, HashSet};

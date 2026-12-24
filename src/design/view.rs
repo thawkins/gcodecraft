@@ -1,0 +1,345 @@
+//! Draws a design's finished bodies in the 3D view and finds the one under the mouse.
+
+use super::body::Body;
+use super::scene::{Evaluated, Scene};
+use super::{BodyId, Design, DesignDoc, Selection};
+use crate::geometry::{Bounds, Vec3};
+use crate::model::PlacedObject;
+use crate::raster::{self, Solid};
+use crate::theme;
+use crate::view3d::{Camera, View};
+use eframe::egui::{self, vec2, Color32, Pos2, Rect, Shape, Stroke, TextureOptions, Vec2};
+
+/// How far from the mouse, in points, a body can be and still be picked.
+const PICK_TOLERANCE: f32 = 4.0;
+/// The most pixels painted for one picture. A larger view is painted coarser and
+/// stretched, so that turning it stays smooth.
+const MAX_PIXELS: f32 = 2_000_000.0;
+/// The dashes around a hole and the gaps between them, in points.
+const DASH: (f32, f32) = (6.0, 4.0);
+
+/// What is on show: the design, its finished shapes, and what is picked out in it.
+pub struct DesignView<'a> {
+    pub doc: &'a DesignDoc,
+    pub scene: &'a Scene,
+    pub selection: &'a Selection,
+    /// The body under the mouse.
+    pub hovered: Option<BodyId>,
+}
+
+/// The bodies that can be seen, with their shapes: those of the active plate that are not
+/// hidden and have been worked out.
+fn shown<'a>(
+    design: &'a Design,
+    scene: &'a Scene,
+) -> impl Iterator<Item = (&'a Body, &'a Evaluated)> {
+    design
+        .bodies
+        .iter()
+        .filter(|b| b.visible && b.plate == design.active_plate)
+        .filter_map(|b| Some((b, scene.body(b.id)?)))
+}
+
+/// The front-most body under `at`, or else the front-most one within a few points of it.
+pub fn pick(cam: &Camera, rect: Rect, doc: &DesignDoc, scene: &Scene, at: Pos2) -> Option<BodyId> {
+    let front_most = |at: Pos2| {
+        let (eye, dir) = cam.ray(at, rect);
+        shown(doc.design(), scene)
+            .filter(|(_, shape)| meets(&shape.bounds, eye, dir))
+            .filter_map(|(body, shape)| {
+                let hit = PlacedObject::face_hit_triangles(&shape.mesh.triangles, eye, dir);
+                hit.map(|(_, along)| (body.id, along))
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+    };
+    let around = |radius: f32| {
+        (0..8)
+            .filter_map(|i| {
+                let turn = std::f32::consts::FRAC_PI_4 * i as f32;
+                front_most(at + Vec2::angled(turn) * radius)
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+    };
+    front_most(at)
+        .or_else(|| around(PICK_TOLERANCE / 2.0))
+        .or_else(|| around(PICK_TOLERANCE))
+        .map(|(id, _)| id)
+}
+
+/// Whether a ray passes through a box, which is quicker to tell than through a mesh.
+fn meets(bounds: &Bounds, eye: Vec3, dir: Vec3) -> bool {
+    let sides = [
+        (bounds.min.x, bounds.max.x, eye.x, dir.x),
+        (bounds.min.y, bounds.max.y, eye.y, dir.y),
+        (bounds.min.z, bounds.max.z, eye.z, dir.z),
+    ];
+    let (mut enter, mut leave) = (0.0f32, f32::INFINITY);
+    for (low, high, from, step) in sides {
+        if step == 0.0 {
+            if from < low || from > high {
+                return false;
+            }
+            continue;
+        }
+        let (a, b) = ((low - from) / step, (high - from) / step);
+        enter = enter.max(a.min(b));
+        leave = leave.min(a.max(b));
+    }
+    // A little slack: rounding must not lose a ray that grazes a face.
+    enter <= leave * 1.0001 + 1e-3
+}
+
+/// What a picture of the bodies depends on.
+#[derive(Clone, Debug, PartialEq)]
+struct PictureKey {
+    camera: Camera,
+    rect: Rect,
+    size: [usize; 2],
+    revision: u64,
+    shapes: u64,
+}
+
+/// The last picture of the bodies, painted again only when something in it changed.
+#[derive(Default)]
+pub struct ViewCache {
+    key: Option<PictureKey>,
+    texture: Option<egui::TextureHandle>,
+}
+
+impl ViewCache {
+    /// Remembers `key`, and says whether it differs from the last one.
+    fn changed(&mut self, key: PictureKey) -> bool {
+        let changed = self.key.as_ref() != Some(&key);
+        self.key = Some(key);
+        changed
+    }
+}
+
+/// Draws the bodies, then the outlines of holes and of selected and hovered bodies.
+pub fn draw(
+    painter: &egui::Painter,
+    cam: &Camera,
+    rect: Rect,
+    view: &DesignView<'_>,
+    cache: &mut ViewCache,
+) {
+    if !rect.is_positive() {
+        return;
+    }
+    let design = view.doc.design();
+    let key = PictureKey {
+        camera: cam.clone(),
+        rect,
+        size: picture_size(rect, painter.pixels_per_point()),
+        revision: view.doc.revision(),
+        shapes: view.scene.version(),
+    };
+    let size = key.size;
+    if cache.changed(key) {
+        let solids: Vec<Solid> = shown(design, view.scene)
+            .map(|(body, shape)| Solid {
+                triangles: &shape.mesh.triangles,
+                color: colour(body),
+            })
+            .collect();
+        cache.texture = (!solids.is_empty()).then(|| {
+            let picture = raster::paint(cam, rect, size, &solids);
+            painter
+                .ctx()
+                .load_texture("design bodies", picture, TextureOptions::LINEAR)
+        });
+    }
+    if let Some(texture) = &cache.texture {
+        let whole = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
+        painter.image(texture.id(), rect, whole, Color32::WHITE);
+    }
+    for (body, shape) in shown(design, view.scene) {
+        let selected = view.selection.contains(body.id);
+        let hovered = view.hovered == Some(body.id);
+        if let Some(stroke) = outline_stroke(body.hole, selected, hovered) {
+            draw_outline(painter, cam, rect, shape, body.hole, stroke);
+        }
+    }
+}
+
+/// The picture's width and height in pixels: the screen's own, unless that is too many.
+fn picture_size(rect: Rect, pixels_per_point: f32) -> [usize; 2] {
+    let full = rect.size() * pixels_per_point;
+    let scale = (MAX_PIXELS / (full.x * full.y)).sqrt().min(1.0);
+    let pixels = (full * scale).round().max(vec2(1.0, 1.0));
+    [pixels.x as usize, pixels.y as usize]
+}
+
+/// Holes share one see-through tint; solids show their own colour.
+fn colour(body: &Body) -> Color32 {
+    if body.hole {
+        return theme::DESIGN_HOLE;
+    }
+    let [r, g, b] = body.colour;
+    Color32::from_rgb(r, g, b)
+}
+
+/// How a body's outline is drawn, if it is. A selected body's is thicker as well as
+/// coloured, so it does not take colour to tell.
+fn outline_stroke(hole: bool, selected: bool, hovered: bool) -> Option<Stroke> {
+    if selected {
+        Some(Stroke::new(3.0, theme::OBJECT_SELECTED))
+    } else if hovered {
+        Some(Stroke::new(1.5, theme::TEXT))
+    } else {
+        hole.then(|| Stroke::new(1.5, theme::DESIGN_HOLE_EDGE))
+    }
+}
+
+/// Draws a body's outline over everything, so that it shows through what is in front.
+fn draw_outline(
+    painter: &egui::Painter,
+    cam: &Camera,
+    rect: Rect,
+    shape: &Evaluated,
+    dashed: bool,
+    stroke: Stroke,
+) {
+    let view = View::new(cam, rect);
+    for line in shape.edges.around(view.eye) {
+        // Points behind the camera split the line.
+        let on_screen: Vec<Option<Pos2>> = line
+            .iter()
+            .map(|p| view.project(*p).map(|(at, _)| at))
+            .collect();
+        for part in on_screen.split(Option::is_none) {
+            let part: Vec<Pos2> = part.iter().copied().flatten().collect();
+            if part.len() < 2 {
+                continue;
+            }
+            if dashed {
+                painter.extend(Shape::dashed_line(&part, stroke, DASH.0, DASH.1));
+            } else {
+                painter.line(part, stroke);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::primitive::Primitive;
+    use super::*;
+
+    fn block(x: f32, y: f32, z: f32) -> Primitive {
+        Primitive::Box { x, y, z }
+    }
+
+    fn worked_out(doc: &DesignDoc) -> Scene {
+        let mut scene = Scene::default();
+        scene.settle(doc);
+        scene
+    }
+
+    fn view() -> (Camera, Rect) {
+        let rect = Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0));
+        (Camera::for_plate(220.0, 220.0), rect)
+    }
+
+    #[test]
+    fn test_picking_gives_the_front_most_body() {
+        let mut doc = DesignDoc::default();
+        let (slab, post) = doc
+            .edit(|d| {
+                let slab = d.add_primitive(block(200.0, 200.0, 5.0));
+                let post = d.add_primitive(block(10.0, 10.0, 40.0));
+                d.body_mut(post).expect("the post").hole = true;
+                (slab, post)
+            })
+            .expect("valid");
+        let (cam, rect) = view();
+        let at = |p: Vec3| cam.project(p, rect).expect("in view").0;
+        let post_middle = at(Vec3::new(0.0, -5.0, 20.0));
+        let scene = worked_out(&doc);
+        assert_eq!(pick(&cam, rect, &doc, &scene, post_middle), Some(post));
+        let beside = at(Vec3::new(60.0, 0.0, 5.0));
+        assert_eq!(pick(&cam, rect, &doc, &scene, beside), Some(slab));
+        let corner = Pos2::new(2.0, 2.0);
+        assert_eq!(pick(&cam, rect, &doc, &scene, corner), None);
+        // A hidden body lets the one behind it be picked.
+        doc.edit(|d| d.body_mut(post).expect("the post").visible = false)
+            .expect("valid");
+        assert_eq!(pick(&cam, rect, &doc, &scene, post_middle), Some(slab));
+    }
+
+    #[test]
+    fn test_picking_forgives_a_near_miss() {
+        let mut doc = DesignDoc::default();
+        let id = doc
+            .edit(|d| d.add_primitive(block(20.0, 20.0, 20.0)))
+            .expect("valid");
+        let scene = worked_out(&doc);
+        let (cam, rect) = view();
+        let edge = cam.project(Vec3::new(10.0, -10.0, 10.0), rect);
+        let edge = edge.expect("in view").0;
+        let beside = |d: f32| pick(&cam, rect, &doc, &scene, edge + vec2(d, 0.0));
+        assert_eq!(beside(PICK_TOLERANCE - 1.0), Some(id));
+        assert_eq!(beside(PICK_TOLERANCE + 2.0), None);
+    }
+
+    /// Draws a frame and says which picture was shown.
+    fn frame(
+        ctx: &egui::Context,
+        cam: &Camera,
+        view: &DesignView<'_>,
+        cache: &mut ViewCache,
+    ) -> Option<PictureKey> {
+        let rect = Rect::from_min_size(Pos2::ZERO, vec2(80.0, 60.0));
+        let painter = egui::Painter::new(ctx.clone(), egui::LayerId::background(), rect);
+        let before = cache.key.clone();
+        draw(&painter, cam, rect, view, cache);
+        (cache.key != before).then(|| cache.key.clone()).flatten()
+    }
+
+    #[test]
+    fn test_the_picture_is_painted_again_only_when_something_in_it_changes() {
+        let mut doc = DesignDoc::default();
+        let id = doc
+            .edit(|d| d.add_primitive(block(20.0, 20.0, 20.0)))
+            .expect("valid");
+        let mut scene = worked_out(&doc);
+        let mut selection = Selection::default();
+        let (mut cam, _) = view();
+        let ctx = egui::Context::default();
+        let mut cache = ViewCache::default();
+        let mut painted = |cam: &Camera, doc: &DesignDoc, scene: &Scene, selection: &Selection| {
+            let view = DesignView {
+                doc,
+                scene,
+                selection,
+                hovered: Some(id),
+            };
+            frame(&ctx, cam, &view, &mut cache).is_some()
+        };
+        assert!(painted(&cam, &doc, &scene, &selection));
+        assert!(!painted(&cam, &doc, &scene, &selection));
+        // Outlines are drawn on top, so picking a body out leaves the picture alone.
+        selection.set(Some(id));
+        assert!(!painted(&cam, &doc, &scene, &selection));
+        cam.orbit(vec2(10.0, 0.0));
+        assert!(painted(&cam, &doc, &scene, &selection));
+        doc.edit(|d| d.body_mut(id).expect("the body").colour = [1, 2, 3])
+            .expect("valid");
+        assert!(painted(&cam, &doc, &scene, &selection));
+        assert!(!painted(&cam, &doc, &scene, &selection));
+        // A new shape shows as soon as it is ready, some time after the edit.
+        doc.edit(|d| d.body_mut(id).expect("the body").position.x = 30.0)
+            .expect("valid");
+        assert!(painted(&cam, &doc, &scene, &selection));
+        scene.settle(&doc);
+        assert!(painted(&cam, &doc, &scene, &selection));
+    }
+
+    #[test]
+    fn test_large_views_are_painted_coarser() {
+        let rect = Rect::from_min_size(Pos2::ZERO, vec2(1000.0, 500.0));
+        assert_eq!(picture_size(rect, 1.0), [1000, 500]);
+        let [w, h] = picture_size(rect, 4.0);
+        assert!(w * h <= 2_010_000 && w == 2 * h, "{w} x {h}");
+    }
+}

@@ -15,7 +15,6 @@ mod bgcode;
 mod codec;
 mod contour;
 mod cut;
-#[cfg(test)]
 mod design;
 mod device_ui;
 mod formats;
@@ -38,6 +37,7 @@ mod presets;
 mod printer;
 mod profiles;
 mod project;
+mod raster;
 mod recent;
 mod repair;
 mod sequential;

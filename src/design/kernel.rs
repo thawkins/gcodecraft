@@ -25,7 +25,7 @@ pub trait Kernel: Sized {
 
 /// Turns loose triangles into shared points (x, y, z in a row) and three point numbers
 /// per triangle. Points are shared only when they are exactly equal.
-fn indexed(mesh: &Mesh) -> (Vec<f64>, Vec<u32>) {
+pub fn indexed(mesh: &Mesh) -> (Vec<f64>, Vec<u32>) {
     let mut seen: HashMap<[u32; 3], u32> = HashMap::new();
     let mut points = Vec::new();
     let mut corners = Vec::with_capacity(mesh.triangles.len() * 3);
