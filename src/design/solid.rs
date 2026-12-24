@@ -7,7 +7,7 @@ use super::flat;
 use super::group::{factors, scaled, Surface};
 use super::parts::Part;
 use super::pieces::check_lines;
-use super::primitive::{within, MAX_SIZE_MM, MIN_SIZE_MM};
+use super::primitive::{within, Primitive, MAX_SIZE_MM, MIN_SIZE_MM};
 use super::scene::{Evaluated, Scene};
 use super::sketch::{Form, Sketch, Vec2};
 use super::workplane::{BasePlane, Workplane};
@@ -357,7 +357,7 @@ impl Design {
             position: sheet.point(solid.middle),
             rotation: sheet.rotation,
             kind: BodyKind::Sketch(solid),
-            ..Body::new(body, plate, super::primitive::Primitive::DEFAULTS[0])
+            ..Body::new(body, plate, Primitive::DEFAULTS[0])
         });
         self.sketches
             .retain(|s| s.id != id && !others.contains(&s.id));
@@ -452,8 +452,8 @@ impl Design {
     }
 
     /// Puts one flat rectangle, as large as the box around these bodies, in their place. It
-    /// has the first one's colour, and is a hole when all of them are. Gives its id, or the
-    /// reason why it can't be.
+    /// has the colour of the first solid among them, and is a hole when all of them are.
+    /// Gives its id, or the reason why it can't be.
     pub fn replace_by_rectangle(
         &mut self,
         ids: &[BodyId],
@@ -462,14 +462,32 @@ impl Design {
         let shapes = self.finished(ids, scene)?;
         let around = around(&shapes);
         let part = Part::rectangle(around.size())?;
-        let colour = shapes.first().map(|(body, _)| body.colour);
-        let hole = shapes.iter().all(|(body, _)| body.hole);
-        self.bodies.retain(|b| !ids.contains(&b.id));
-        let label = part.values().sort().label.into();
-        let id = self.add_body(label, BodyKind::Part(part), around.center());
-        if let (Some(body), Some(colour)) = (self.body_mut(id), colour) {
-            (body.colour, body.hole) = (colour, hole);
-        }
+        let mut bodies = shapes.iter().map(|(body, _)| *body);
+        let first = bodies
+            .clone()
+            .find(|b| !b.hole)
+            .or(shapes.first().map(|s| s.0));
+        let first = first.ok_or("Select a shape first.")?;
+        let new = Body {
+            name: part.values().sort().label.into(),
+            position: around.center(),
+            colour: first.colour,
+            hole: first.hole,
+            bundle: first
+                .bundle
+                .filter(|b| bodies.all(|m| m.bundle == Some(*b))),
+            kind: BodyKind::Part(part),
+            ..Body::new(BodyId(self.next_id), first.plate, Primitive::DEFAULTS[0])
+        };
+        self.next_id += 1;
+        self.hand_notes_over(ids, &new);
+        let is_gone = |b: &Body| ids.contains(&b.id);
+        let at = self.bodies.iter().position(is_gone).unwrap_or_default();
+        self.bodies.retain(|b| !is_gone(b));
+        self.sketches
+            .retain(|s| s.solid.is_none_or(|b| !ids.contains(&b)));
+        let id = new.id;
+        self.bodies.insert(at, new);
         Ok(id)
     }
 
@@ -529,8 +547,8 @@ impl Design {
 mod tests {
     use super::super::feature::Feature;
     use super::super::kernel::{Kernel, RustManifold};
+    use super::super::notes::Anchor;
     use super::super::parts::{Values, SORTS};
-    use super::super::primitive::Primitive;
     use super::super::sketch::MAX_PARTS;
     use super::super::{file, DesignDoc};
     use super::*;
@@ -1008,5 +1026,63 @@ mod tests {
             .expect_err("refused");
         assert!(why.contains("1000 mm"), "{why}");
         assert_eq!(design, *doc.design());
+    }
+
+    #[test]
+    fn test_a_rectangle_takes_over_notes_bundle_and_place() {
+        let mut design = Design::default();
+        let ids = [0.0, 30.0, 60.0].map(|x| {
+            let id = design.add_primitive(round(10.0));
+            design.body_mut(id).expect("a body").position.x = x;
+            id
+        });
+        design.bundle(&ids);
+        let bundle = design.body(ids[0]).expect("a body").bundle;
+        assert!(bundle.is_some());
+        let noted = Vec3::new(30.0, 0.0, 3.0);
+        let anchor = Anchor::on(design.body(ids[1]).expect("a body"), noted);
+        design.add_note(anchor, "Here");
+        design.body_mut(ids[0]).expect("a body").hole = true;
+        design.body_mut(ids[1]).expect("a body").colour = [9, 8, 7];
+        let (mut doc, scene) = worked_out(design);
+        let made = doc.edit(|d| d.replace_by_rectangle(&ids[..2], &scene));
+        let made = made.expect("valid").expect("a rectangle");
+        let design = doc.design();
+        assert_eq!(design.bodies[0].id, made, "at the first one's place");
+        assert_eq!(design.bodies[0].bundle, bundle);
+        assert_eq!(design.bodies[0].colour, [9, 8, 7], "of the first solid");
+        let [note] = design.notes.as_slice() else {
+            panic!("the note is gone");
+        };
+        let (_, at) = design.note_place(note).expect("on the rectangle");
+        assert!((at - noted).length() < 1e-3, "{at:?}");
+    }
+
+    #[test]
+    fn test_a_rectangle_can_be_as_thin_as_its_smallest_size() {
+        for x in [0.0, 12.3, -77.7, 101.0] {
+            let mut design = Design::default();
+            let id = design.add_primitive(Primitive::Box {
+                x: 0.01,
+                y: 20.0,
+                z: 5.0,
+            });
+            design.body_mut(id).expect("a body").position.x = x;
+            let (doc, scene) = worked_out(design);
+            let mut design = doc.design().clone();
+            assert!(design.replace_by_rectangle(&[id], &scene).is_ok(), "at {x}");
+        }
+    }
+
+    #[test]
+    fn test_a_replaced_body_takes_its_open_sketch_along() {
+        let mut design = Design::default();
+        let sketch = draw(&mut design, BasePlane::Plate.into(), plate);
+        let id = design.extrude(sketch, 5.0, false).expect("a solid");
+        design.edit_sketch_of(id).expect("its sketch");
+        let (doc, scene) = worked_out(design);
+        let mut design = doc.design().clone();
+        design.replace_by_rectangle(&[id], &scene).expect("made");
+        assert!(design.sketches.is_empty());
     }
 }

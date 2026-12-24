@@ -557,12 +557,12 @@ impl DesignTab {
         if !self.scene.is_current(&self.doc) {
             return Err(handoff::NOT_READY.into());
         }
-        let ids = self.selection.ids().to_vec();
-        let scene = std::mem::take(&mut self.scene);
-        let made = self.try_change(|d| make(d, &ids, &scene));
-        self.scene = scene;
+        // On a copy, so that nothing counts as changed when it can't be made.
+        let mut design = self.doc.design().clone();
+        let made = make(&mut design, self.selection.ids(), &self.scene)?;
+        let changed = self.try_change(|d| *d = design);
         self.settle();
-        made.map_err(|e| e.to_string())?
+        changed.map(|()| made).map_err(|e| e.to_string())
     }
 
     /// Lays a picture under the open sketch, or under a new one, as one undo step.

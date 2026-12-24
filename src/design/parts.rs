@@ -320,10 +320,11 @@ impl Part {
         for (key, mm) in [("x", size.x), ("y", size.y), ("height", size.z)] {
             values.set(key, mm.into());
         }
-        let asked = values.clone();
-        values.clamp();
-        match values == asked {
-            true => Self::of(values, false),
+        let part = Self::of(values, false)?;
+        // A side at its limit can be a rounding error past it.
+        let off = part.size() - size;
+        match [off.x, off.y, off.z].iter().all(|v| v.abs() < 1e-3) {
+            true => Ok(part),
             false => Err("A flat rectangle can be 0.01 to 1000 mm on each side.".into()),
         }
     }

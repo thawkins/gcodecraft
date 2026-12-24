@@ -1060,4 +1060,23 @@ mod tests {
         assert_eq!(app.status, "What is selected is locked.");
         assert_eq!(bodies(&app).len(), 2);
     }
+
+    #[test]
+    fn test_a_refused_rectangle_changes_nothing() {
+        let mut app = with_two();
+        app.design.change(|d| d.bodies[1].position.x = 5000.0);
+        app.design.settle();
+        app.design.scene.settle(&app.design.doc);
+        let revision = app.design.doc.revision();
+        app.run_command(&Command::ToRectangle);
+        assert!(app.status.contains("1000 mm"), "{}", app.status);
+        assert_eq!(app.design.doc.revision(), revision);
+        app.run_command(&Command::Undo);
+        app.design.scene.settle(&app.design.doc);
+        app.run_command(&Command::ToRectangle);
+        assert_eq!(
+            app.design.undo_name().as_deref(),
+            Some("Replaced 2 objects")
+        );
+    }
 }

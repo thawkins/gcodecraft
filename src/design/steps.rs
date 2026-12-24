@@ -51,6 +51,7 @@ pub fn describe(before: &Design, after: &Design) -> String {
         }
         (new, []) => format!("Added {}", all(new)),
         ([], gone) => format!("Deleted {}", all(gone)),
+        ([_], gone) => format!("Replaced {}", all(gone)),
         (_, _) => "Changed the design".into(),
     }
 }
