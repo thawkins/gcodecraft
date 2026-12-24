@@ -99,7 +99,7 @@ pub fn nearest_edge(edges: &[[Vec3; 2]], at: Vec3) -> Option<[Vec3; 2]> {
 }
 
 /// The point of a line between two ends that is nearest to `at`.
-fn nearest_on([a, b]: [Vec3; 2], at: Vec3) -> Vec3 {
+pub fn nearest_on([a, b]: [Vec3; 2], at: Vec3) -> Vec3 {
     let run = b - a;
     let along = (at - a).dot(run) / run.dot(run).max(1e-12);
     a + run * along.clamp(0.0, 1.0)

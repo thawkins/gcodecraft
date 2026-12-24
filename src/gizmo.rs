@@ -22,6 +22,8 @@ pub enum Tool {
     Workplane,
     /// Put one face against another in the Design view (no handles).
     Align,
+    /// Measure between points in the Design view (no handles).
+    Measure,
 }
 
 impl Tool {
@@ -36,6 +38,7 @@ impl Tool {
             Self::Face => "Face",
             Self::Workplane => "Workplane",
             Self::Align => "Align faces",
+            Self::Measure => "Measure",
         }
     }
 
@@ -47,6 +50,7 @@ impl Tool {
             Self::Face => "F",
             Self::Workplane => "W",
             Self::Align => "A",
+            Self::Measure => "T",
         }
     }
 }
@@ -199,7 +203,7 @@ pub fn handles(tool: Tool) -> Vec<Handle> {
         Tool::Move => vec![Handle::MoveX, Handle::MoveY],
         Tool::Scale => (0..8).map(Handle::ScaleCorner).collect(),
         Tool::Rotate => vec![Handle::RotateX, Handle::RotateY, Handle::RotateZ],
-        Tool::Face | Tool::Workplane | Tool::Align => Vec::new(),
+        Tool::Face | Tool::Workplane | Tool::Align | Tool::Measure => Vec::new(),
     }
 }
 

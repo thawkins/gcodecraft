@@ -12,6 +12,7 @@ pub mod handoff;
 pub mod io;
 pub mod kernel;
 pub mod marks;
+pub mod measure;
 pub mod outline;
 pub mod place;
 pub mod primitive;

@@ -74,6 +74,14 @@ impl Edges {
         Self { points, edges }
     }
 
+    /// The edges between faces that clearly turn, in short pieces where they are curved.
+    pub fn sharp(&self) -> Vec<[Vec3; 2]> {
+        let sharp = self.edges.iter().filter(|e| e.is_sharp());
+        sharp
+            .map(|e| e.ends.map(|i| self.points[i as usize]))
+            .collect()
+    }
+
     /// The straight edges that run from one corner to another. The short edges that stand
     /// in for a curve are left out: no corner is at their ends.
     pub fn straight(&self) -> Vec<[Vec3; 2]> {

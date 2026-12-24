@@ -19,7 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   other shapes, with a guide line; Alt leaves that out. A workplane can be put on the
   face of a shape, for adding and moving shapes there, and shapes can be set down on
   each other's faces, brought in line, or put face to face. Reference points
-  and guide lines can be added to line shapes up with. Shapes can be grouped, with holes cut out,
+  and guide lines can be added to line shapes up with, and distances and angles
+  measured. Shapes can be grouped, with holes cut out,
   intersected, merged and mirrored. Every step can be undone, and the Edit menu says
   what it was. The design is saved in the project, and New, Open and closing ask about
   unsaved changes to it. A project with a design has format version 3; other projects
