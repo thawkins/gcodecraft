@@ -33,6 +33,13 @@ impl Edge {
     }
 }
 
+/// One edge of a closed line: where it begins, and the ways its two faces face.
+#[derive(Clone, Copy, Debug)]
+pub struct RimEdge {
+    pub from: Vec3,
+    pub normals: [Vec3; 2],
+}
+
 /// The edges of a closed mesh that can show up in its outline, found once per mesh.
 #[derive(Clone, Debug, Default)]
 pub struct Edges {
@@ -150,6 +157,54 @@ impl Edges {
             .collect()
     }
 
+    /// All edges a drawing with hidden lines has: the sharp ones and the outline from `eye`.
+    pub fn all(&self, eye: Vec3) -> Vec<[Vec3; 2]> {
+        let lines = self.edges.iter().filter(|e| {
+            let [a, b] = e.faces.map(|f| f.faces(eye));
+            a != b || e.is_sharp()
+        });
+        lines
+            .map(|e| e.ends.map(|i| self.points[i as usize]))
+            .collect()
+    }
+
+    /// The closed lines of sharp edges that lie square to `along`.
+    pub fn rims(&self, along: Vec3) -> Vec<Vec<RimEdge>> {
+        const LEVEL_MM: f32 = 1e-3;
+        let point = |i: u32| self.points[i as usize];
+        let level: Vec<&Edge> = self
+            .edges
+            .iter()
+            .filter(|e| {
+                let [a, b] = e.ends.map(point);
+                e.is_sharp() && (a - b).dot(along).abs() < LEVEL_MM
+            })
+            .collect();
+        let ends: Vec<[u32; 2]> = level.iter().map(|e| e.ends).collect();
+        let normals: HashMap<[u32; 2], [Vec3; 2]> = level
+            .iter()
+            .flat_map(|e| {
+                let normals = e.faces.map(|f| f.normal);
+                let [a, b] = e.ends;
+                [([a, b], normals), ([b, a], normals)]
+            })
+            .collect();
+        chained(&ends)
+            .into_iter()
+            .filter(|line| line.first() == line.last())
+            .map(|line| {
+                let edge = |ends: &[u32]| RimEdge {
+                    from: point(ends[0]),
+                    normals: normals
+                        .get(&[ends[0], ends[1]])
+                        .copied()
+                        .unwrap_or_default(),
+                };
+                line.windows(2).map(edge).collect()
+            })
+            .collect()
+    }
+
     /// The outline seen from `eye`, as lines of joined points. A line that closes ends
     /// with the point it began with.
     pub fn around(&self, eye: Vec3) -> Vec<Vec<Vec3>> {
@@ -159,30 +214,36 @@ impl Edges {
             .filter(|e| e.faces[0].faces(eye) != e.faces[1].faces(eye))
             .map(|e| e.ends)
             .collect();
-        let mut at_point: HashMap<u32, Vec<usize>> = HashMap::new();
-        for (i, ends) in outline.iter().enumerate() {
-            for end in ends {
-                at_point.entry(*end).or_default().push(i);
-            }
-        }
-        let mut used = vec![false; outline.len()];
-        let mut lines = Vec::new();
-        for (first, [start, next]) in outline.iter().copied().enumerate() {
-            if std::mem::replace(&mut used[first], true) {
-                continue;
-            }
-            let mut line = vec![start, next];
-            let mut at = next;
-            while let Some(&i) = at_point[&at].iter().find(|i| !used[**i]) {
-                used[i] = true;
-                let [a, b] = outline[i];
-                at = if a == at { b } else { a };
-                line.push(at);
-            }
-            lines.push(line.iter().map(|i| self.points[*i as usize]).collect());
-        }
-        lines
+        let line = |line: Vec<u32>| line.iter().map(|i| self.points[*i as usize]).collect();
+        chained(&outline).into_iter().map(line).collect()
     }
+}
+
+/// Joins edges, given by the numbers of their ends, into lines of points.
+fn chained(edges: &[[u32; 2]]) -> Vec<Vec<u32>> {
+    let mut at_point: HashMap<u32, Vec<usize>> = HashMap::new();
+    for (i, ends) in edges.iter().enumerate() {
+        for end in ends {
+            at_point.entry(*end).or_default().push(i);
+        }
+    }
+    let mut used = vec![false; edges.len()];
+    let mut lines = Vec::new();
+    for (first, [start, next]) in edges.iter().copied().enumerate() {
+        if std::mem::replace(&mut used[first], true) {
+            continue;
+        }
+        let mut line = vec![start, next];
+        let mut at = next;
+        while let Some(&i) = at_point[&at].iter().find(|i| !used[**i]) {
+            used[i] = true;
+            let [a, b] = edges[i];
+            at = if a == at { b } else { a };
+            line.push(at);
+        }
+        lines.push(line);
+    }
+    lines
 }
 
 #[cfg(test)]

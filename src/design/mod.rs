@@ -37,6 +37,7 @@ pub mod rib;
 pub mod scene;
 pub mod section;
 pub mod shape_icon;
+pub mod sheet;
 pub mod sketch;
 mod sketch_file;
 pub mod snap;

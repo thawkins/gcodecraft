@@ -67,6 +67,14 @@ fn without_needless(line: Vec<Vec2>) -> Vec<Vec2> {
     kept
 }
 
+/// The middle and radius of a closed line that stands for a circle.
+pub(super) fn circle(line: Vec<Vec2>) -> Option<(Vec2, f64)> {
+    match rounded(&without_needless(line))? {
+        Outline::Circle { middle, radius } => Some((middle, radius)),
+        Outline::Corners(_) => None,
+    }
+}
+
 /// The outline with its curves found again; nothing when it is no outline at all.
 fn rounded(line: &[Vec2]) -> Option<Outline> {
     let count = line.len();
