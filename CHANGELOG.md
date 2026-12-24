@@ -12,6 +12,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Added the MIT `LICENSE` file to the project root.
 - Chose the geometry kernel for the planned Design tab (`manifold-rust`) and added its
   test suite. It is used by tests only, so the program itself is unchanged.
+- A Design tab before Prepare, showing an empty plate and empty cards; nothing can be
+  built in it yet. `--design` opens the program on it. The program still starts on
+  Prepare.
 
 ### Fixed
 
