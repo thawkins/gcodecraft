@@ -336,6 +336,14 @@ impl DesignTab {
             if button(ui, several, "Hull", hint) {
                 self.group_selected(GroupOp::Hull);
             }
+            let hint = "Join two shapes, one above the other, by a piece from face to face";
+            if button(ui, self.selection.ids().len() == 2, "Adapter", hint) {
+                self.group_selected(GroupOp::Adapter);
+            }
+            let hint = "Cut the shapes selected later right through the first one";
+            if button(ui, several, "Punch", hint) {
+                self.punch_selected();
+            }
             let hint = "Keep the shapes together without joining them; a double click picks one";
             let bundles = self.doc.design().whole_bundles(self.selection.ids());
             if button(

@@ -208,6 +208,44 @@ impl Design {
         }
         Ok(group)
     }
+
+    /// Cuts shapes right through another one, and returns the id of the group this makes.
+    /// Each goes through with the section it has at its middle, square to `along`.
+    pub fn punch(
+        &mut self,
+        target: BodyId,
+        punches: &[BodyId],
+        along: Vec3,
+    ) -> Result<BodyId, String> {
+        let mut design = self.clone();
+        let mut ids = vec![target];
+        ids.extend(punches);
+        let bodies = ids.iter().filter_map(|id| self.body(*id));
+        let corners = bodies.map(Body::bounds).flat_map(|b| [b.min, b.max]);
+        // Long enough from anywhere in the box around all of them.
+        let by = Bounds::of(corners).size().length() * 2.0;
+        for id in &mut ids[1..] {
+            let middle = design.body(*id).map(|b| b.bounds().center());
+            let stretch = Stretch {
+                through: Vec3::default(),
+                along,
+                by,
+            };
+            *id = design.rework(*id, GroupOp::Stretch(stretch))?;
+            if let (Some(punch), Some(middle)) = (design.body_mut(*id), middle) {
+                punch.position = middle;
+                punch.hole = true;
+            }
+        }
+        let bodies: Vec<Body> = ids
+            .iter()
+            .filter_map(|id| design.body(*id).cloned())
+            .collect();
+        let made = combine(GroupOp::Join, &bodies)?;
+        let group = design.group(&ids, made).ok_or("There is nothing to cut.")?;
+        *self = design;
+        Ok(group)
+    }
 }
 
 #[cfg(test)]
@@ -369,6 +407,93 @@ mod tests {
         let by =
             super::super::place::align(&body.bounds(), &to, super::super::snap::Axis::X, Part::Low);
         assert!((by.x - 10.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn test_a_punch_goes_right_through() {
+        let (mut design, target) = with(Primitive::DEFAULTS[0]);
+        let punch = design.add_primitive(Primitive::Box {
+            x: 4.0,
+            y: 5.0,
+            z: 1.0,
+        });
+        design.bodies[1].position = at(3.0, 2.0, 25.0);
+        let id = design.punch(target, &[punch], at(0.0, 0.0, 1.0));
+        let id = id.expect("a shape");
+        let body = design.body(id).expect("the group");
+        assert!((volume(body) - (8000.0 - 4.0 * 5.0 * 20.0)).abs() < 0.5);
+        assert_eq!(body.bounds().size(), at(20.0, 20.0, 20.0));
+    }
+
+    #[test]
+    fn test_an_adapter_leads_from_one_pipe_to_another() {
+        let tube = |outer: f32, inner: f32| Primitive::Tube {
+            outer,
+            inner,
+            height: 10.0,
+        };
+        let (mut design, _) = with(tube(20.0, 18.0));
+        design.add_primitive(tube(10.0, 8.0));
+        let apart = combine(GroupOp::Adapter, &design.bodies);
+        assert!(apart.is_err_and(|e| e.contains("above the other")));
+        design.bodies[1].position = at(0.0, 0.0, 35.0);
+        let pipes: f64 = design.bodies.iter().map(volume).sum();
+        let made = combine(GroupOp::Adapter, &design.bodies).expect("an adapter");
+        let ids: Vec<BodyId> = design.bodies.iter().map(|b| b.id).collect();
+        let id = design.group(&ids, made).expect("a group");
+        let body = design.body(id).expect("the group");
+        // Two cut-off cones, 20 mm high.
+        let cone = |a: f64, b: f64| std::f64::consts::PI / 3.0 * 20.0 * (a * a + a * b + b * b);
+        let piece = cone(20.0, 10.0) - cone(18.0, 8.0);
+        assert!((volume(body) - pipes - piece).abs() < piece * 0.01);
+        // A box on a cylinder has no passage.
+        let (mut design, _) = with(Primitive::DEFAULTS[1]);
+        design.add_primitive(Primitive::DEFAULTS[0]);
+        design.bodies[1].position.z = 40.0;
+        let made = combine(GroupOp::Adapter, &design.bodies).expect("an adapter");
+        assert_eq!(made.size().z, 50.0);
+        design.bodies[1] = Body::new(
+            design.bodies[1].id,
+            design.bodies[1].plate,
+            Primitive::Sphere { radius: 5.0 },
+        );
+        design.bodies[1].position.z = 40.0;
+        let made = combine(GroupOp::Adapter, &design.bodies);
+        assert!(made.is_err_and(|e| e.contains("flat face")));
+    }
+
+    #[test]
+    fn test_simplifying_keeps_the_size_and_the_rims() {
+        let (mut design, id) = with(Primitive::DEFAULTS[4]);
+        let before = design.bodies[0].solid().expect("a tube").to_mesh();
+        let id = design.rework(id, GroupOp::Simplify(0.1)).expect("a shape");
+        let body = design.body(id).expect("the group");
+        let after = body.solid().expect("a solid").to_mesh();
+        assert!(is_watertight(&after));
+        assert!(after.triangles.len() * 2 < before.triangles.len());
+        // Every point there was is still near an edge of the new shape.
+        let edges = || {
+            let of = |t: &Triangle| [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])];
+            after.triangles.iter().flat_map(of)
+        };
+        let off = |p: &Vec3| {
+            let to = |(a, b): (Vec3, Vec3)| {
+                let share = (*p - a).dot(b - a) / (b - a).dot(b - a);
+                (a + (b - a) * share.clamp(0.0, 1.0) - *p).length()
+            };
+            edges().map(to).fold(f32::MAX, f32::min)
+        };
+        let most = before
+            .triangles
+            .iter()
+            .flatten()
+            .map(off)
+            .fold(0.0, f32::max);
+        assert!(most < 0.1, "{most}");
+        // With no room, only what lies flat is simplified.
+        let mut body = body.clone();
+        body.set_amount(0.0).expect("a shape");
+        assert_eq!(body.amount(), Some(0.0));
     }
 
     /// Exact shapes agree, so that edges of the result can be picked.

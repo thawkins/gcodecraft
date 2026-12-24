@@ -266,20 +266,24 @@ fn assembled(op: GroupOp, members: &[Body]) -> Result<Vec<Solid>, String> {
         };
         of.push(placed(m)?);
     }
-    let solids = match op {
-        GroupOp::Hull => return Err("A hull can't be rounded, hollowed or offset.".into()),
-        GroupOp::Join | GroupOp::Array(_) | GroupOp::Offset(_) | GroupOp::Stretch(_) => {
-            solids.into_iter().flatten().collect()
-        }
-        GroupOp::Intersect => {
-            let mut left = solids.into_iter();
-            let mut shared = left.next().unwrap_or_default();
-            for next in left {
-                shared = meet(&shared, &next)?;
+    let solids =
+        match op {
+            GroupOp::Hull | GroupOp::Adapter | GroupOp::Simplify(_) => return Err(
+                "A hull, an adapter or a simplified shape can't be rounded, hollowed or offset."
+                    .into(),
+            ),
+            GroupOp::Join | GroupOp::Array(_) | GroupOp::Offset(_) | GroupOp::Stretch(_) => {
+                solids.into_iter().flatten().collect()
             }
-            shared
-        }
-    };
+            GroupOp::Intersect => {
+                let mut left = solids.into_iter();
+                let mut shared = left.next().unwrap_or_default();
+                for next in left {
+                    shared = meet(&shared, &next)?;
+                }
+                shared
+            }
+        };
     let holes: Vec<Solid> = holes.into_iter().flatten().collect();
     let made = join(&solids, &holes)?;
     match op {
@@ -288,7 +292,12 @@ fn assembled(op: GroupOp, members: &[Body]) -> Result<Vec<Solid>, String> {
             let from = members.first().map(|m| m.position).unwrap_or_default();
             stretched(&made, stretch, from)
         }
-        GroupOp::Join | GroupOp::Intersect | GroupOp::Array(_) | GroupOp::Hull => Ok(made),
+        GroupOp::Join
+        | GroupOp::Intersect
+        | GroupOp::Array(_)
+        | GroupOp::Hull
+        | GroupOp::Adapter
+        | GroupOp::Simplify(_) => Ok(made),
     }
 }
 
@@ -362,9 +371,79 @@ fn tidy(made: Result<Vec<Solid>, cadrum::Error>) -> Result<Vec<Solid>, String> {
     clean.collect()
 }
 
+/// A solid with some faces taken away and the faces around them grown over the gap. This
+/// works where they leave whole openings, as the sides of a hole do.
+fn without(solid: &Solid, picked: &[usize]) -> Result<Solid, cadrum::Error> {
+    if picked.is_empty() {
+        return Ok(solid.clone());
+    }
+    let is_picked = |i: usize| picked.contains(&i);
+    let (gone, stay): (Vec<_>, Vec<_>) =
+        solid.iter_face().enumerate().partition(|f| is_picked(f.0));
+    let gone: HashSet<u64> = gone
+        .iter()
+        .flat_map(|f| f.1.iter_edge())
+        .map(Edge::id)
+        .collect();
+    let (mut kept, mut grown) = (Vec::new(), Vec::new());
+    for (_, face) in stay {
+        let all = face.iter_edge().count();
+        let left: Vec<&Edge> = face
+            .iter_edge()
+            .filter(|e| !gone.contains(&e.id()))
+            .collect();
+        match (left.len() == all, face.surface()) {
+            (true, _) => kept.push(face),
+            // The floor of a hole goes with its sides.
+            (false, _) if left.is_empty() => {}
+            (false, Some(surface)) if matches!(surface.kind, SurfaceKind::Plane) => {
+                grown.push((plate(&surface, left)?, surface));
+            }
+            (false, _) => return Err(cadrum::Error::Sew("a curved face".into())),
+        }
+    }
+    let base = |(plate, plane): &(Solid, Surface)| {
+        let height = |f: &Face| (f.center() - plane.origin).dot(plane.axis_z).abs();
+        plate.iter_face().position(|f| height(f) < 1e-6)
+    };
+    let bases = grown.iter().filter_map(|g| g.0.iter_face().nth(base(g)?));
+    Solid::sew(kept.into_iter().chain(bases), 1e-6)
+}
+
+/// A plate 1 mm thick that stands on the flat face that these edges go round, whichever way
+/// they run. Loops inside the outer one are openings.
+fn plate(plane: &Surface, mut edges: Vec<&Edge>) -> Result<Solid, cadrum::Error> {
+    let near = |a: DVec3, b: DVec3| a.distance(b) < 1e-6;
+    let mut loops: Vec<Vec<&Edge>> = Vec::new();
+    while let Some(first) = edges.pop() {
+        let (mut ring, mut end) = (vec![first], first.end_point());
+        let goes_on = |e: &&Edge, p: DVec3| near(e.start_point(), p) || near(e.end_point(), p);
+        while let Some(next) = edges.iter().position(|e| goes_on(e, end)) {
+            let next = edges.swap_remove(next);
+            end = if near(next.start_point(), end) {
+                next.end_point()
+            } else {
+                next.start_point()
+            };
+            ring.push(next);
+        }
+        loops.push(ring);
+    }
+    // The outer loop has to come first, and is the one that takes up the most room.
+    let room = |ring: &Vec<&Edge>| {
+        let points = ring
+            .iter()
+            .flat_map(|e| e.approximation_segments(fineness(1.0)));
+        longest(Bounds::of(points.map(single)).size())
+    };
+    loops.sort_by(|a, b| room(b).total_cmp(&room(a)));
+    Solid::extrude(loops.into_iter().flatten(), plane.axis_z)
+}
+
 /// Works one feature into a shape of this size.
 fn with_feature(solids: &[Solid], feature: &Feature, size: Vec3) -> Result<Vec<Solid>, String> {
     let (amount, picks) = feature.parts();
+    let amount = amount.unwrap_or_default();
     let mm = f64::from(amount);
     let near = longest(size) * FIND_WITHIN;
     let points = picks.iter().map(|p| point(*p) * point(size) / 2.0);
@@ -376,7 +455,7 @@ fn with_feature(solids: &[Solid], feature: &Feature, size: Vec3) -> Result<Vec<S
                 let edges = |s: &Solid| nearest(sharp(s).map(|e| e.project(p).0), p);
                 closest(solids.iter().map(edges), near).ok_or("An edge is no longer there.")?
             }
-            Feature::Shell { .. } => {
+            Feature::Shell { .. } | Feature::Delete { .. } => {
                 let faces = |s: &Solid| nearest(s.iter_face().map(|f| f.project(p).0), p);
                 closest(solids.iter().map(faces), near).ok_or("A face is no longer there.")?
             }
@@ -395,6 +474,12 @@ fn with_feature(solids: &[Solid], feature: &Feature, size: Vec3) -> Result<Vec<S
                 s.chamfer_edges(mm, edges()),
                 format!("These edges can't be bevelled by {amount} mm. Try a smaller distance."),
             ),
+            Feature::Delete { .. } => (
+                without(s, picked),
+                "These faces can't be deleted. Pick every face of a hole or of what sticks \
+                 out; a rounded edge can be removed in the Properties card."
+                    .into(),
+            ),
             Feature::Shell { .. } => (
                 s.shell(-mm, open),
                 format!("A wall of {amount} mm leaves nothing hollow. Try a thinner one."),
@@ -404,7 +489,7 @@ fn with_feature(solids: &[Solid], feature: &Feature, size: Vec3) -> Result<Vec<S
         let hollow = |made: &Solid| made.volume() < s.volume() * (1.0 - 1e-6);
         let good = |made: &Solid| match feature {
             Feature::Shell { .. } => hollow(made),
-            Feature::Fillet { .. } | Feature::Chamfer { .. } => true,
+            Feature::Fillet { .. } | Feature::Chamfer { .. } | Feature::Delete { .. } => true,
         };
         let fits = |made: Result<Solid, _>| made.ok().filter(|m| m.volume() > 0.0 && good(m));
         fits(made).ok_or_else(|| {
@@ -737,6 +822,36 @@ mod tests {
         let open = vec![side.expect("a side").name];
         b.features.push(Feature::Shell { wall: 1.0, open });
         assert!(parts(&b).is_err_and(|why| why.contains("round it after")));
+    }
+
+    #[test]
+    fn test_deleting_the_faces_of_a_hole_fills_it() {
+        // Right through, and 5 mm into the top.
+        for z in [10.0, 25.0] {
+            let mut drill = round(4.0);
+            drill.hole = true;
+            drill.position = at(3.0, 0.0, z);
+            let mut design = Design {
+                bodies: vec![cube(), drill],
+                ..Default::default()
+            };
+            design.bodies[1].id = "b9".parse().expect("an id");
+            let ids: Vec<_> = design.bodies.iter().map(|b| b.id).collect();
+            let made = combine(GroupOp::Join, &design.bodies).expect("a shape");
+            let id = design.group(&ids, made).expect("a group");
+            let mut b = design.body(id).expect("the group").clone();
+            assert!(volume(&b) < 7900.0);
+            // The wall of the hole, just below the top.
+            b.features = vec![Feature::Delete {
+                faces: vec![at(0.7, 0.0, 0.9)],
+            }];
+            assert_volume(&b, 8000.0);
+        }
+        // The side of a box can't be healed.
+        let mut b = cube();
+        let faces = vec![at(1.0, 0.0, 0.0)];
+        b.features = vec![Feature::Delete { faces }];
+        assert!(mesh(&b).is_err_and(|e| e.contains("every face")));
     }
 
     #[test]

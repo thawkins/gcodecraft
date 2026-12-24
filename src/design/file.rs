@@ -167,18 +167,20 @@ fn body_json<'a>(body: &'a Body, meshes: &mut Vec<&'a Surface>) -> Value {
                 GroupOp::Intersect => "intersect",
                 GroupOp::Array(_) => "array",
                 GroupOp::Hull => "hull",
+                GroupOp::Adapter => "adapter",
+                GroupOp::Simplify(_) => "simplify",
                 GroupOp::Offset(_) => "offset",
                 GroupOp::Stretch(_) => "stretch",
             });
             match group.op {
                 GroupOp::Array(pattern) => v["pattern"] = pattern_json(pattern),
-                GroupOp::Offset(by) => v["by"] = json!(by),
+                GroupOp::Offset(by) | GroupOp::Simplify(by) => v["by"] = json!(by),
                 GroupOp::Stretch(stretch) => {
                     v["by"] = json!(stretch.by);
                     v["through"] = vec3_json(stretch.through);
                     v["along"] = vec3_json(stretch.along);
                 }
-                GroupOp::Join | GroupOp::Intersect | GroupOp::Hull => {}
+                GroupOp::Join | GroupOp::Intersect | GroupOp::Hull | GroupOp::Adapter => {}
             }
             v["scale"] = vec3_json(group.scale());
             v["members"] = members.map(|m| body_json(m, meshes)).collect();
@@ -212,6 +214,7 @@ fn feature_from(v: &Value) -> Result<Feature, String> {
             wall: size,
             open: picks,
         },
+        "delete" => Feature::Delete { faces: picks },
         other => return Err(format!("\"{other}\" is not a known kind of feature.")),
     })
 }
@@ -403,6 +406,8 @@ fn body_from(v: &Value, meshes: &[(&str, Surface)]) -> Result<Body, String> {
                 "intersect" => GroupOp::Intersect,
                 "array" => GroupOp::Array(pattern_from(&v["pattern"])?),
                 "hull" => GroupOp::Hull,
+                "adapter" => GroupOp::Adapter,
+                "simplify" => GroupOp::Simplify(number(v, "by").max(0.0)),
                 "offset" => GroupOp::Offset(number(v, "by")),
                 "stretch" => {
                     let stretch = Stretch {

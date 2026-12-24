@@ -264,6 +264,13 @@ impl DesignTab {
                 }
                 mm_value(ui, &mut now.wall, MIN_SIZE_MM);
                 ui.end_row();
+                let hint = "Take the picked faces away, as to fill a hole; pick all of its sides";
+                if button(ui, !faces.is_empty(), "Delete", hint) {
+                    made = Some(Feature::Delete {
+                        faces: faces.clone(),
+                    });
+                }
+                ui.end_row();
             });
         });
         if let Some(feature) = made {
@@ -291,11 +298,14 @@ pub(super) fn feature_fields(ui: &mut Ui, body: &mut Body) {
             let what = match feature {
                 Feature::Fillet { .. } | Feature::Chamfer { .. } => "edge",
                 Feature::Shell { .. } => "open face",
+                Feature::Delete { .. } => "face",
             };
             let (size, picks) = feature.parts_mut();
             ui.label(label).on_hover_text(count(picks.len(), what));
             ui.horizontal(|ui| {
-                mm_value(ui, size, MIN_SIZE_MM);
+                if let Some(size) = size {
+                    mm_value(ui, size, MIN_SIZE_MM);
+                }
                 if ui.button("Remove").clicked() {
                     gone = Some(i);
                 }
@@ -360,6 +370,59 @@ mod tests {
         tab.scene.settle(&tab.doc);
         assert_eq!(tab.scene.error(id), None);
         assert!((volume(&tab) - (8000.0 - 16.0 * 16.0 * 18.0)).abs() < 1.0);
+    }
+
+    /// The spec's acceptance scenario A3.
+    #[test]
+    fn test_a_box_is_rounded_and_hollowed_and_put_back() {
+        use crate::design::kernel::is_watertight;
+        let mut tab = DesignTab::default();
+        tab.add_shape(Primitive::DEFAULTS[0]).expect("valid");
+        let id = tab.doc.design().bodies[0].id;
+        let edges = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)];
+        let edges = edges.map(|(x, y)| Vec3::new(x, y, 0.0)).to_vec();
+        tab.add_feature(Feature::Fillet { radius: 4.0, edges });
+        let open = vec![Vec3::new(0.0, 0.0, 1.0)];
+        tab.add_feature(Feature::Shell { wall: 1.5, open });
+        // A square of this size with its corners rounded.
+        let area =
+            |side: f64, radius: f64| side * side - (4.0 - std::f64::consts::PI) * radius * radius;
+        let check = |tab: &mut DesignTab, radius: f64, wall: f64| {
+            tab.scene.settle(&tab.doc);
+            assert_eq!(tab.scene.error(id), None);
+            let shape = tab.scene.body(id).expect("a shape");
+            assert!(is_watertight(&shape.mesh));
+            let inside = area(20.0 - 2.0 * wall, radius - wall) * (20.0 - wall);
+            let want = area(20.0, radius) * 20.0 - inside;
+            assert!(
+                (shape.volume - want).abs() < want * 2e-3,
+                "{}",
+                shape.volume
+            );
+        };
+        check(&mut tab, 4.0, 1.5);
+        // Straight through the front wall: 1.5 mm.
+        let (from, along) = (Vec3::new(1.0, -50.0, 9.0), Vec3::new(0.0, 1.0, 0.0));
+        let mesh = &tab.scene.body(id).expect("a shape").mesh;
+        let hits = mesh.triangles.iter().filter_map(|t| {
+            let hit = PlacedObject::face_hit_triangles(std::slice::from_ref(t), from, along);
+            hit.map(|(_, far)| far)
+        });
+        let mut hits: Vec<f32> = hits.collect();
+        hits.sort_by(f32::total_cmp);
+        hits.dedup_by(|a, b| (*a - *b).abs() < 1e-3);
+        assert!((hits[1] - hits[0] - 1.5).abs() < 1e-3, "{hits:?}");
+
+        tab.change(|d| *d.bodies[0].features[0].parts_mut().0.expect("a radius") = 6.0);
+        tab.change(|d| *d.bodies[0].features[1].parts_mut().0.expect("a wall") = 2.0);
+        tab.settle();
+        check(&mut tab, 6.0, 2.0);
+        tab.change(|d| d.bodies[0].features.clear());
+        tab.settle();
+        tab.scene.settle(&tab.doc);
+        assert!((tab.scene.body(id).expect("a shape").volume - 8000.0).abs() < 0.1);
+        tab.undo();
+        check(&mut tab, 6.0, 2.0);
     }
 
     #[test]
