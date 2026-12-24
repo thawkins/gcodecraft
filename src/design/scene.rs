@@ -38,11 +38,7 @@ struct Recipe(Body);
 
 impl PartialEq for Recipe {
     fn eq(&self, other: &Self) -> bool {
-        let (a, b) = (&self.0, &other.0);
-        a.kind == b.kind
-            && a.features == b.features
-            && a.position == b.position
-            && a.rotation == b.rotation
+        self.0.same_shape(&other.0)
     }
 }
 

@@ -30,6 +30,9 @@ impl BodyKind {
                 GroupOp::Join => "Group",
                 GroupOp::Intersect => "Intersection",
                 GroupOp::Array(_) => "Array",
+                GroupOp::Hull => "Hull",
+                GroupOp::Offset(_) => "Offset",
+                GroupOp::Stretch(_) => "Stretch",
             },
         }
     }
@@ -109,6 +112,15 @@ impl Body {
             locked: false,
             bundle: None,
         }
+    }
+
+    /// Whether the other body has the same shape in the same place, whatever its name or
+    /// colour.
+    pub fn same_shape(&self, other: &Self) -> bool {
+        self.kind == other.kind
+            && self.features == other.features
+            && self.position == other.position
+            && self.rotation == other.rotation
     }
 
     /// Its name, or what it is when it has none.

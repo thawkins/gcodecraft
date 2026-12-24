@@ -32,7 +32,9 @@ The Design tab is GcodeCraft's own. It is being built in steps, listed in
 | Measure | **Yes (new)**: the Measure tool (T) shows the distance, the width, depth and height, or the angle between points; it picks corners and edges |
 | Moving several shapes, arrays, pivot | **Yes (new)**: selected shapes move, turn and size together; a shape can be repeated in a line, grid or circle whose count and spacing stay adjustable; the point a shape turns about can be dragged or typed |
 | Bundles and the object list | **Yes (new)**: a bundle keeps shapes together without joining them; the Objects card shows bundles, groups and their parts, hides or locks each row, and rows can be dragged into another order |
-| Sketches, text, rounded edges | Not yet |
+| Rounded, bevelled edges and hollow shapes | **Yes (new)**: with the Edges tool (E), click edges and faces of a shape, then Fillet, Chamfer or Hollow; each keeps an adjustable size and can be removed. Not for imported models |
+| Splitting, stretching, offsetting, hull | **Yes (new)**: cut a shape at a plane and keep one or both sides, pull one end out, grow or shrink it, or wrap several shapes in one. Ungroup brings the original back. Offset is not for imported models |
+| Sketches, text | Not yet |
 
 ## Preparing models
 

@@ -21,6 +21,8 @@ pub trait Kernel: Sized {
     fn difference(&self, other: &Self) -> Self;
     /// Only the space both solids share.
     fn intersection(&self, other: &Self) -> Self;
+    /// The smallest solid without hollows that holds this one.
+    fn hull(&self) -> Self;
 }
 
 /// Turns loose triangles into shared points (x, y, z in a row) and three point numbers
@@ -111,6 +113,12 @@ impl Kernel for RustManifold {
 
     fn intersection(&self, other: &Self) -> Self {
         Self(self.0.intersection(&other.0))
+    }
+
+    fn hull(&self) -> Self {
+        Self(manifold_rust::manifold::Manifold::hull_manifolds(
+            std::slice::from_ref(&self.0),
+        ))
     }
 }
 

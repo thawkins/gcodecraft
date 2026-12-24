@@ -214,7 +214,12 @@ impl DesignTab {
                 ui.add_enabled_ui(!locked, |ui| {
                     body_fields(ui, &mut new, &mut self.measured_from, bed);
                     array_fields(ui, &mut new);
+                    super::cutting::amount_field(ui, &mut new);
+                    super::edges::feature_fields(ui, &mut new);
                 });
+                if let Some(why) = self.scene.error(id) {
+                    ui.colored_label(theme::WARNING, why);
+                }
                 if self.doc.design().body(id) != Some(&new) {
                     self.change(|d| {
                         if let Some(body) = d.body_mut(id) {
@@ -231,6 +236,7 @@ impl DesignTab {
         self.pivot_fields(ui, bed);
         ui.add_space(6.0);
         self.selection_buttons(ui);
+        self.cut_fields(ui);
     }
 
     /// The Workplane card: the planes to put it on, and how far it is lifted off.
@@ -325,6 +331,10 @@ impl DesignTab {
             let hint = "Keep only the space that all the shapes share";
             if button(ui, several, "Intersect", hint) {
                 self.group_selected(GroupOp::Intersect);
+            }
+            let hint = "Wrap the shapes in the smallest one that has no hollows";
+            if button(ui, several, "Hull", hint) {
+                self.group_selected(GroupOp::Hull);
             }
             let hint = "Keep the shapes together without joining them; a double click picks one";
             let bundles = self.doc.design().whole_bundles(self.selection.ids());

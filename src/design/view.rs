@@ -5,11 +5,11 @@ use super::marks::MarkKind;
 use super::measure::Measurement;
 use super::scene::{Evaluated, Scene};
 use super::snap::Guide;
-use super::workplane::{Face, Workplane};
+use super::workplane::Workplane;
 use super::{BodyId, DesignDoc, Selection};
 use crate::geometry::{Bounds, Vec3};
 use crate::gizmo;
-use crate::model::PlacedObject;
+use crate::model::{PlacedObject, Triangle};
 use crate::raster::{self, Solid};
 use crate::theme;
 use crate::view3d::{Camera, View};
@@ -305,13 +305,28 @@ pub fn draw_workplane(painter: &egui::Painter, cam: &Camera, rect: Rect, plane: 
     }
 }
 
-/// Fills in a face under the mouse.
-pub fn draw_face(painter: &egui::Painter, cam: &Camera, rect: Rect, face: &Face) {
+/// The colour of what is picked, or of what a click would pick.
+fn pick_color(picked: bool) -> Color32 {
+    if picked {
+        theme::DESIGN_WORKPLANE
+    } else {
+        Color32::WHITE
+    }
+}
+
+/// Fills in a face that is picked, or that a click would pick.
+pub fn draw_face(
+    painter: &egui::Painter,
+    cam: &Camera,
+    rect: Rect,
+    triangles: &[Triangle],
+    picked: bool,
+) {
     let view = View::new(cam, rect);
-    let fill = theme::DESIGN_WORKPLANE.gamma_multiply(0.6);
+    let fill = pick_color(picked).gamma_multiply(0.6);
     // One mesh, because polygons get softened edges, which stick out of thin triangles.
     let mut mesh = egui::Mesh::default();
-    for t in &face.triangles {
+    for t in triangles {
         if let [Some(a), Some(b), Some(c)] = t.map(|p| view.project(p)) {
             let first = mesh.vertices.len() as u32;
             for (at, _) in [a, b, c] {
@@ -321,6 +336,33 @@ pub fn draw_face(painter: &egui::Painter, cam: &Camera, rect: Rect, face: &Face)
         }
     }
     painter.add(Shape::mesh(mesh));
+}
+
+/// Draws an edge that is picked, or that a click would pick.
+pub fn draw_edge(painter: &egui::Painter, cam: &Camera, rect: Rect, edge: &[Vec3], picked: bool) {
+    let color = pick_color(picked);
+    let view = View::new(cam, rect);
+    draw_line(painter, &view, edge, false, Stroke::new(4.0, color));
+}
+
+/// Draws a line in space, dashed or not.
+fn draw_line(painter: &egui::Painter, view: &View, line: &[Vec3], dashed: bool, stroke: Stroke) {
+    // Points behind the camera split the line.
+    let on_screen: Vec<Option<Pos2>> = line
+        .iter()
+        .map(|p| view.project(*p).map(|(at, _)| at))
+        .collect();
+    for part in on_screen.split(Option::is_none) {
+        let part: Vec<Pos2> = part.iter().copied().flatten().collect();
+        if part.len() < 2 {
+            continue;
+        }
+        if dashed {
+            painter.extend(Shape::dashed_line(&part, stroke, DASH.0, DASH.1));
+        } else {
+            painter.line(part, stroke);
+        }
+    }
 }
 
 /// Draws dashed lines through what a dragged body snapped to.
@@ -375,22 +417,7 @@ fn draw_outline(
 ) {
     let view = View::new(cam, rect);
     for line in shape.edges.around(view.eye) {
-        // Points behind the camera split the line.
-        let on_screen: Vec<Option<Pos2>> = line
-            .iter()
-            .map(|p| view.project(*p).map(|(at, _)| at))
-            .collect();
-        for part in on_screen.split(Option::is_none) {
-            let part: Vec<Pos2> = part.iter().copied().flatten().collect();
-            if part.len() < 2 {
-                continue;
-            }
-            if dashed {
-                painter.extend(Shape::dashed_line(&part, stroke, DASH.0, DASH.1));
-            } else {
-                painter.line(part, stroke);
-            }
-        }
+        draw_line(painter, &view, &line, dashed, stroke);
     }
 }
 

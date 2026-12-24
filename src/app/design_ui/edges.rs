@@ -1,0 +1,380 @@
+//! The Edges tool: picking edges and faces of the selected body in the view, and the
+//! buttons and fields for rounding, bevelling and hollowing it.
+
+use super::*;
+use crate::design::exact::{self, Parts};
+use crate::design::feature::Feature;
+use crate::design::primitive::MIN_SIZE_MM;
+use std::sync::mpsc::{self, Receiver, TryRecvError};
+
+/// How near an edge, in points, the mouse picks it rather than the face beside it.
+const REACH_POINTS: f32 = 7.0;
+
+/// An edge or a face, by its place in `Parts`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Pick {
+    Edge(usize),
+    Face(usize),
+}
+
+/// What the Edges tool works with.
+pub(super) struct Edges {
+    /// The body that `parts` are of, as it was then.
+    of: Option<Body>,
+    /// Its parts while they are being worked out on a thread.
+    rx: Option<Receiver<Result<Parts, String>>>,
+    parts: Result<Parts, String>,
+    picked: Vec<Pick>,
+    radius: f32,
+    distance: f32,
+    wall: f32,
+}
+
+impl Default for Edges {
+    fn default() -> Self {
+        Self {
+            of: None,
+            rx: None,
+            parts: Ok(Parts::default()),
+            picked: Vec::new(),
+            radius: 2.0,
+            distance: 1.0,
+            wall: 2.0,
+        }
+    }
+}
+
+impl Edges {
+    /// Finds the parts of this body, unless they are known or being worked out already.
+    /// Quick enough for every frame. Whether it is still working.
+    fn follow(&mut self, body: Option<&Body>) -> bool {
+        let same = match (&self.of, body) {
+            (Some(of), Some(body)) => of.id == body.id && of.same_shape(body),
+            (None, None) => true,
+            (Some(_), None) | (None, Some(_)) => false,
+        };
+        if !same {
+            self.of = body.cloned();
+            self.parts = Ok(Parts::default());
+            self.picked.clear();
+            self.rx = body.cloned().map(|body| {
+                let (tx, rx) = mpsc::channel();
+                // INTENTIONAL: no one is listening when the body has changed since.
+                std::thread::spawn(move || drop(tx.send(exact::parts(&body))));
+                rx
+            });
+        }
+        if let Some(rx) = &self.rx {
+            match rx.try_recv() {
+                Err(TryRecvError::Empty) => return true,
+                Ok(parts) => self.parts = parts,
+                Err(TryRecvError::Disconnected) => {
+                    self.parts = Err("The edges could not be worked out.".into());
+                }
+            }
+            self.rx = None;
+        }
+        false
+    }
+
+    /// The edge under the mouse, or else the face there. What is behind something else is
+    /// left out.
+    fn under(&self, cam: &Camera, rect: egui::Rect, at: egui::Pos2) -> Option<Pick> {
+        let parts = self.parts.as_ref().ok()?;
+        let nearest_face = |at: egui::Pos2| {
+            let (eye, dir) = cam.ray(at, rect);
+            let hits = parts.faces.iter().enumerate().filter_map(|(i, face)| {
+                let (_, along) = PlacedObject::face_hit_triangles(&face.look, eye, dir)?;
+                Some((i, along))
+            });
+            hits.min_by(|a, b| a.1.total_cmp(&b.1))
+        };
+        let in_sight = |p: Vec3| {
+            let Some((on_screen, _)) = cam.project(p, rect) else {
+                return false;
+            };
+            let far = (p - cam.ray(on_screen, rect).0).length();
+            // The faces beside the edge are as far away as the edge itself.
+            nearest_face(on_screen).is_none_or(|(_, along)| along > far * 0.995 - 0.1)
+        };
+        let edges = parts.edges.iter().enumerate().filter_map(|(i, edge)| {
+            let (off, p) = nearest_on(cam, rect, &edge.look, at)?;
+            (off <= REACH_POINTS && in_sight(p)).then_some((i, off))
+        });
+        let edge = edges.min_by(|a, b| a.1.total_cmp(&b.1));
+        edge.map(|(i, _)| Pick::Edge(i))
+            .or_else(|| nearest_face(at).map(|(i, _)| Pick::Face(i)))
+    }
+
+    /// Picks an edge or face, or lets go of it when it is picked already.
+    fn toggle(&mut self, pick: Pick) {
+        if self.picked.contains(&pick) {
+            self.picked.retain(|p| *p != pick);
+        } else {
+            self.picked.push(pick);
+        }
+    }
+
+    /// The points that name the picked edges, and the picked faces.
+    fn names(&self) -> (Vec<Vec3>, Vec<Vec3>) {
+        let Ok(parts) = &self.parts else {
+            return Default::default();
+        };
+        let (mut edges, mut faces) = (Vec::new(), Vec::new());
+        for pick in &self.picked {
+            match pick {
+                Pick::Edge(i) => edges.extend(parts.edges.get(*i).map(|e| e.name)),
+                Pick::Face(i) => faces.extend(parts.faces.get(*i).map(|f| f.name)),
+            }
+        }
+        (edges, faces)
+    }
+}
+
+/// How far a line is from `at` on the screen, and its nearest point.
+fn nearest_on(
+    cam: &Camera,
+    rect: egui::Rect,
+    line: &[Vec3],
+    at: egui::Pos2,
+) -> Option<(f32, Vec3)> {
+    let spans = line.windows(2).filter_map(|ends| {
+        let (a, b) = (cam.project(ends[0], rect)?.0, cam.project(ends[1], rect)?.0);
+        let along = b - a;
+        let share = ((at - a).dot(along) / along.length_sq().max(1e-6)).clamp(0.0, 1.0);
+        let off = (a + along * share).distance(at);
+        Some((off, ends[0] + (ends[1] - ends[0]) * share))
+    });
+    spans.min_by(|a, b| a.0.total_cmp(&b.0))
+}
+
+/// "1 edge", "3 edges".
+fn count(n: usize, what: &str) -> String {
+    format!("{n} {what}{}", if n == 1 { "" } else { "s" })
+}
+
+impl DesignTab {
+    /// With the Edges tool: marks what is picked and what is under the mouse, and picks
+    /// that on a click. A click on another body selects it. Whether the edges are still
+    /// being worked out.
+    pub(super) fn edges_in_view(
+        &mut self,
+        painter: &egui::Painter,
+        cam: &Camera,
+        rect: egui::Rect,
+        mouse: Option<egui::Pos2>,
+        clicked: bool,
+    ) -> bool {
+        let body = match self.selection.ids() {
+            [id] if self.tool == Tool::Edges => self.doc.design().body(*id),
+            _ => None,
+        };
+        let body = body.filter(|b| b.visible && b.plate == self.doc.design().active_plate);
+        let working = self.edges.follow(body);
+        if self.tool != Tool::Edges {
+            return false;
+        }
+        let under = mouse.and_then(|at| self.edges.under(cam, rect, at));
+        if clicked {
+            let hit = mouse.and_then(|at| view::pick(cam, rect, &self.doc, &self.scene, at));
+            match (under, hit) {
+                (Some(pick), _) => self.edges.toggle(pick),
+                (None, Some(hit)) => self.selection.set(Some(hit.body)),
+                (None, None) => self.edges.picked.clear(),
+            }
+        }
+        if let Ok(parts) = &self.edges.parts {
+            let picked = self.edges.picked.iter().map(|pick| (pick, true));
+            for (pick, picked) in under.iter().map(|pick| (pick, false)).chain(picked) {
+                match pick {
+                    Pick::Edge(i) => {
+                        if let Some(edge) = parts.edges.get(*i) {
+                            view::draw_edge(painter, cam, rect, &edge.look, picked);
+                        }
+                    }
+                    Pick::Face(i) => {
+                        if let Some(face) = parts.faces.get(*i) {
+                            view::draw_face(painter, cam, rect, &face.look, picked);
+                        }
+                    }
+                }
+            }
+        }
+        working
+    }
+
+    /// Works a feature into the selected body, as one undo step.
+    fn add_feature(&mut self, feature: Feature) {
+        self.settle();
+        self.change_selected(|b| b.features.push(feature.clone()));
+        self.settle();
+    }
+
+    /// The Edges card, shown with its tool.
+    pub(super) fn edges_card(&mut self, ui: &mut Ui) {
+        let Some(body) = &self.edges.of else {
+            return dim(ui, "Select one shape to see its edges.");
+        };
+        if let Err(why) = &self.edges.parts {
+            ui.colored_label(theme::WARNING, why);
+            return;
+        }
+        let locked = body.locked;
+        let (edges, faces) = self.edges.names();
+        dim(
+            ui,
+            &match (edges.len(), faces.len()) {
+                (0, 0) => "Click edges to round or bevel, and faces to leave open.".into(),
+                (e, 0) => format!("{} picked.", count(e, "edge")),
+                (0, f) => format!("{} picked.", count(f, "face")),
+                (e, f) => format!("{} and {} picked.", count(e, "edge"), count(f, "face")),
+            },
+        );
+        let mut made = None;
+        ui.add_enabled_ui(!locked, |ui| {
+            settings_grid(ui, "design_edges", |ui| {
+                let now = &mut self.edges;
+                let button = |ui: &mut Ui, on: bool, name: &str, hint: &str| {
+                    let button = ui.add_enabled(on, egui::Button::new(name));
+                    button.on_hover_text(hint).clicked()
+                };
+                let any = !edges.is_empty();
+                if button(ui, any, "Fillet", "Round the picked edges") {
+                    made = Some(Feature::Fillet {
+                        radius: now.radius,
+                        edges: edges.clone(),
+                    });
+                }
+                mm_value(ui, &mut now.radius, MIN_SIZE_MM);
+                ui.end_row();
+                if button(ui, any, "Chamfer", "Cut the picked edges off at a slant") {
+                    made = Some(Feature::Chamfer {
+                        distance: now.distance,
+                        edges: edges.clone(),
+                    });
+                }
+                mm_value(ui, &mut now.distance, MIN_SIZE_MM);
+                ui.end_row();
+                let hint = "Leave only a wall this thick, open at the picked faces";
+                if button(ui, true, "Hollow", hint) {
+                    made = Some(Feature::Shell {
+                        wall: now.wall,
+                        open: faces.clone(),
+                    });
+                }
+                mm_value(ui, &mut now.wall, MIN_SIZE_MM);
+                ui.end_row();
+            });
+        });
+        if let Some(feature) = made {
+            self.add_feature(feature);
+        }
+    }
+}
+
+/// A length in mm to drag or type.
+pub(super) fn mm_value(ui: &mut Ui, value: &mut f32, min: f32) {
+    let field = egui::DragValue::new(value).speed(0.1).max_decimals(2);
+    let field = field.range(min..=1000.0).suffix(" mm");
+    ui.add(field.update_while_editing(false));
+}
+
+/// The body's features, to adjust or take off.
+pub(super) fn feature_fields(ui: &mut Ui, body: &mut Body) {
+    if body.features.is_empty() {
+        return;
+    }
+    let mut gone = None;
+    settings_grid(ui, "design_features", |ui| {
+        for (i, feature) in body.features.iter_mut().enumerate() {
+            let label = feature.label();
+            let what = match feature {
+                Feature::Fillet { .. } | Feature::Chamfer { .. } => "edge",
+                Feature::Shell { .. } => "open face",
+            };
+            let (size, picks) = feature.parts_mut();
+            ui.label(label).on_hover_text(count(picks.len(), what));
+            ui.horizontal(|ui| {
+                mm_value(ui, size, MIN_SIZE_MM);
+                if ui.button("Remove").clicked() {
+                    gone = Some(i);
+                }
+            });
+            ui.end_row();
+        }
+    });
+    if let Some(i) = gone {
+        body.features.remove(i);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_edges_and_faces_are_picked_rounded_and_opened() {
+        let mut tab = DesignTab::default();
+        tab.add_shape(Primitive::DEFAULTS[0]).expect("valid");
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 800.0));
+        let cam = Camera::for_plate(220.0, 220.0);
+        let follow = |tab: &mut DesignTab| {
+            tab.scene.settle(&tab.doc);
+            let body = tab.doc.design().bodies[0].clone();
+            while tab.edges.follow(Some(&body)) {
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+        };
+        let under = |tab: &DesignTab, p: Vec3| {
+            let at = cam.project(p, rect).expect("in view").0;
+            tab.edges.under(&cam, rect, at)
+        };
+        tab.pick_tool(Tool::Edges);
+        follow(&mut tab);
+        // The top front edge, the top beside it, and the hidden edge at the back below.
+        let edge = under(&tab, Vec3::new(3.0, -10.0, 20.0));
+        assert!(matches!(edge, Some(Pick::Edge(_))));
+        let top = under(&tab, Vec3::new(2.0, 1.0, 20.0));
+        assert!(matches!(top, Some(Pick::Face(_))));
+        let hidden = under(&tab, Vec3::new(0.0, 10.0, 0.0));
+        assert!(matches!(hidden, Some(Pick::Face(_))));
+
+        tab.edges.toggle(edge.expect("an edge"));
+        tab.edges.toggle(top.expect("a face"));
+        let (edges, open) = tab.edges.names();
+        assert_eq!(edges, [Vec3::new(0.0, -1.0, 1.0)]);
+        tab.add_feature(Feature::Fillet { radius: 3.0, edges });
+        assert_eq!(tab.undo_name().as_deref(), Some("Rounded Box"));
+        follow(&mut tab);
+        assert!(tab.edges.picked.is_empty(), "the shape is another one now");
+        let id = tab.doc.design().bodies[0].id;
+        let volume = |tab: &DesignTab| tab.scene.body(id).expect("a shape").volume;
+        assert!(volume(&tab) < 7970.0);
+        tab.change(|d| d.bodies[0].features.clear());
+        tab.settle();
+        let undo = tab.undo_name();
+        assert_eq!(undo.as_deref(), Some("Removed a feature of Box"));
+
+        tab.add_feature(Feature::Shell { wall: 2.0, open });
+        assert_eq!(tab.undo_name().as_deref(), Some("Hollowed Box"));
+        tab.scene.settle(&tab.doc);
+        assert_eq!(tab.scene.error(id), None);
+        assert!((volume(&tab) - (8000.0 - 16.0 * 16.0 * 18.0)).abs() < 1.0);
+    }
+
+    #[test]
+    fn test_a_failed_feature_keeps_the_last_good_shape() {
+        let mut tab = DesignTab::default();
+        tab.add_shape(Primitive::DEFAULTS[0]).expect("valid");
+        tab.scene.settle(&tab.doc);
+        let edges = vec![Vec3::new(1.0, 1.0, 0.0)];
+        tab.add_feature(Feature::Fillet {
+            radius: 50.0,
+            edges,
+        });
+        tab.scene.settle(&tab.doc);
+        let id = tab.doc.design().bodies[0].id;
+        assert!(tab.scene.error(id).is_some_and(|e| e.contains("smaller")));
+        assert!((tab.scene.body(id).expect("a shape").volume - 8000.0).abs() < 1.0);
+    }
+}
