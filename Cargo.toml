@@ -39,6 +39,9 @@ md-5 = "0.10"
 serialport = { version = "4", default-features = false }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 
+[dev-dependencies]
+manifold-rust = "0.19.10"
+
 # macOS only: the event-loop setting that keeps a check picture from taking focus. The
 # same winit eframe already builds with (eframe doesn't re-export it).
 [target.'cfg(target_os = "macos")'.dependencies]

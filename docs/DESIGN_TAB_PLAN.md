@@ -63,8 +63,7 @@ below.
 
 | Crate | Licence (verify) | Used for | Added at | Verified on Linux/macOS/Windows |
 |---|---|---|---|---|
-| `manifold3d` (bindings to Manifold) | crate: verify; kernel Apache-2.0 | CSG booleans, extrusion, hull | M0.1 | pending |
-| `csgrs` (fallback) | verify | pure-Rust CSG fallback | M0.1 if chosen | pending |
+| `manifold-rust` 0.19.10 | Apache-2.0 | CSG booleans, extrusion, hull | M0.1 (tests only until M0.4) | yes / yes / yes |
 | B-rep kernel candidate (OCCT bindings or `truck-*`) | verify | fillet, chamfer, shell, offset, STEP | M3.1 | pending |
 
 ## Milestone overview
@@ -93,7 +92,7 @@ GcodeCraft viewport.
 
 | ID | Task | Done when | Est. |
 |---|---|---|---|
-| M0.1 | **Geometry kernel spike.** Add each candidate crate (`manifold3d`, `csgrs`) to `Cargo.toml` in turn (no new crate or workspace member) with a spike test in `src/design/kernel.rs`, build and run it in the three-OS CI matrix, and keep only the chosen one behind the `Kernel` trait. Run the 12-case boolean suite from spec section 9.1 (coincident faces, touching boxes, tangent hole, enclosed void, nested group, thin sliver, tiny feature, non-manifold rejection, deterministic order, large operands timing, watertightness, volume check). Record the decision with measured numbers in spec section 7.1 and the dependency table. | CI builds the chosen crate on all three OS; decision recorded; licence confirmed MIT-compatible. | 3 |
+| M0.1 | **Geometry kernel spike.** Done 2026-12-24: `manifold-rust` chosen (spec section 7.1). Add each candidate crate (`manifold3d`, `csgrs`) to `Cargo.toml` in turn (no new crate or workspace member) with a spike test in `src/design/kernel.rs`, build and run it in the three-OS CI matrix, and keep only the chosen one behind the `Kernel` trait. Run the 12-case boolean suite from spec section 9.1 (coincident faces, touching boxes, tangent hole, enclosed void, nested group, thin sliver, tiny feature, non-manifold rejection, deterministic order, large operands timing, watertightness, volume check). Record the decision with measured numbers in spec section 7.1 and the dependency table. | CI builds the chosen crate on all three OS; decision recorded; licence confirmed MIT-compatible. | 3 |
 | M0.2 | **Design tab shell.** Add `Mode::Design` ordered before `Mode::Prepare` (`src/app.rs`), the Design entry first in the label array and widen the centred tab rect (`src/app/prepare_ui.rs:46`, 360 px) to at least 460 px so four 104 px tabs fit, re-checking the right-side buttons at the minimum window width; the dispatch branch in `App::ui`, a right panel of empty `widgets::card` cards, an empty design viewport reusing `Camera` and `draw_plate`, and the `--design` flag. | Screenshot of the tab strip shows Design first and no clipped tab; tab-order unit test on the label array; Prepare, Preview and Device views unchanged apart from the wider tab strip. | 2 |
 | M0.3 | **Design document model.** Create `src/design/mod.rs`, `primitive.rs`, `body.rs`: ids, plates, bodies, transforms, primitive params, selection type, validation (unique ids, resolved references, cycle rejection, clamping) and the FR-2.5 limits (2000 bodies, depth 32, 2M triangles) reported as errors, revision counter. Register the modules in `src/main.rs`. | Unit tests: validate accepts a valid document, rejects duplicate ids, dangling groups and cycles; clamping of sizes/rotations; limit breach gives an error. | 2.5 |
 | M0.4 | **Kernel trait and evaluation pipeline.** Create `src/design/kernel.rs` (trait + chosen implementation adapter) and `src/design/scene.rs` (dirty tracking, background `EvalJob` thread + channel + progress, mesh cache, bounds, volume, watertight check). Primitives evaluate to `model::Mesh` triangle soup. | Tests: each primitive's volume and bounds within tolerance; watertight check passes; a superseded job does not install stale results; app remains responsive in manual check. | 3 |
@@ -244,7 +243,7 @@ available kernel changes what those milestones can deliver.
 | Risk | Mitigation |
 |---|---|
 | B-rep kernel (fillet/chamfer/shell/STEP) is missing or too heavy | M3.1 spike before any edge-treatment work; CSG-only fallback; unavailable features disabled with a reason rather than shipped broken |
-| CSG kernel does not build on a platform | M0.1 spike builds all three OS in CI; `csgrs` fallback behind the same trait |
+| CSG kernel does not build on a platform | Settled at M0.1: `manifold-rust` is pure Rust and passes on all three OS; `manifold3d` is the fallback behind the same trait |
 | Layerling's feature surface is far larger than the estimate | Milestone gates; M1 independently useful; Appendix A priorities; cut M6.6/M6.5 first |
 | Design data breaks older projects | Version 3 only when design present; version 1/2 output untouched; raw design block kept aside on load failure; fixtures in tests |
 | Viewport slows with heavy meshes | Revision-keyed draw cache, tessellation tolerance, simplify, background evaluation |

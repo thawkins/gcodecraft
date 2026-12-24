@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Added the MIT `LICENSE` file to the project root.
+- Chose the geometry kernel for the planned Design tab (`manifold-rust`) and added its
+  test suite. It is used by tests only, so the program itself is unchanged.
 
 ### Fixed
 
