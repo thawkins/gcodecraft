@@ -133,7 +133,8 @@ struct Under {
 /// `None` when there is none, or more than one.
 fn solid_under(design: &Design, solids: &[Subject], outline: &[Vec<Vec2>]) -> Option<Under> {
     let plane = design.sheet();
-    let area = Section::filled(outline);
+    // A hair smaller, so that a higher wall right beside it does not count as its top.
+    let area = Section::filled(outline).grown(-0.002);
     let mut found = None;
     for subject in solids {
         let mesh = seen_from(&plane, &subject.shape.mesh);

@@ -449,6 +449,52 @@ mod tests {
     }
 
     #[test]
+    fn test_a_pocket_against_a_taller_wall_is_cut_from_the_floor() {
+        for turned in [0.0, 30.0] {
+            let mut tab = DesignTab::default();
+            let mut plane = Workplane::from(BasePlane::Plate);
+            plane.rotation = Vec3::new(0.0, 0.0, turned);
+            tab.change(|d| d.workplane = Some(plane));
+            tab.drawing.new.height = 20.0;
+            draw(&mut tab, false, (-20.0, -20.0), (20.0, 20.0));
+            tab.drawing.new.height = 30.0;
+            draw(&mut tab, false, (10.0, -5.0), (18.0, 5.0));
+            tab.change(|d| {
+                let bodies = d.bodies.clone();
+                let ids: Vec<BodyId> = bodies.iter().map(|b| b.id).collect();
+                let made = combine(GroupOp::Join, &bodies).expect("a shape");
+                d.group(&ids, made)
+            });
+            tab.drawing.new.height = 3.0;
+            for (from, to) in [
+                ((7.0, -2.0), (10.0, 1.0)),
+                ((11.0, -9.0), (17.0, -5.0)),
+                ((18.0, -1.0), (19.5, 1.0)),
+                ((11.0, 5.0), (17.0, 9.0)),
+            ] {
+                let before = volume(&mut tab);
+                let said = draw(&mut tab, true, from, to);
+                assert!(said.is_some_and(|s| s.contains("cut out of")));
+                let asked = (to.0 - from.0) * (to.1 - from.1) * 3.0;
+                let cut = before - volume(&mut tab);
+                assert!((cut - asked).abs() < 0.1, "{turned} {from:?}: {cut}");
+            }
+        }
+    }
+
+    #[test]
+    fn test_a_pocket_being_cut_counts_as_a_change() {
+        let mut tab = DesignTab::default();
+        tab.add_shape(Primitive::DEFAULTS[0]).expect("a box");
+        tab.saved = tab.latest().revision();
+        assert!(!tab.is_changed());
+        let_go_of_a_pocket(&mut tab);
+        assert!(tab.is_changed());
+        tab.undo();
+        assert!(!tab.is_changed());
+    }
+
+    #[test]
     fn test_undo_drops_the_last_pocket_and_names_it() {
         let mut tab = DesignTab::default();
         tab.add_shape(Primitive::DEFAULTS[0]).expect("a box");

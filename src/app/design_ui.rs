@@ -235,7 +235,7 @@ impl DesignTab {
 
     /// Whether the design changed since the project was last saved or opened.
     pub(super) fn is_changed(&self) -> bool {
-        self.latest().revision() != self.saved
+        self.latest().revision() != self.saved || self.drawing.is_working()
     }
 
     /// Fills the empty design with a demo and selects its bodies.
