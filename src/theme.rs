@@ -23,6 +23,17 @@ pub const OBJECT_OUTSIDE: Color32 = Color32::from_rgb(232, 120, 80);
 /// A hole in the Design view: see-through grey, with a dashed edge.
 pub const DESIGN_HOLE: Color32 = Color32::from_rgba_premultiplied(95, 98, 104, 120);
 pub const DESIGN_HOLE_EDGE: Color32 = Color32::from_rgb(190, 196, 206);
+/// The colours offered for a design's bodies.
+pub const DESIGN_SWATCHES: [[u8; 3]; 8] = [
+    [0x4a, 0x90, 0xe2],
+    [0xe0, 0x5a, 0x4e],
+    [0xf0, 0x9a, 0x3c],
+    [0xf2, 0xd0, 0x4a],
+    [0x5c, 0xb8, 0x5c],
+    [0x9b, 0x6d, 0xd6],
+    [0xd8, 0xdc, 0xe2],
+    [0x55, 0x5b, 0x66],
+];
 pub const WARNING: Color32 = Color32::from_rgb(240, 170, 70);
 /// Modifier volumes: a see-through blue drawn over the parts (premultiplied: about
 /// (90, 160, 255) at a third opacity).

@@ -9,7 +9,7 @@ pub const MIN_SIZE_MM: f32 = 0.01;
 /// The largest size of a shape, and the farthest it can be placed, in mm.
 pub const MAX_SIZE_MM: f32 = 100_000.0;
 /// The fewest and most flat sides a round or many-sided shape can have.
-const SIDES: (u32, u32) = (3, 256);
+pub const SIDES: std::ops::RangeInclusive<u32> = 3..=256;
 /// The flat sides standing in for a circle on shapes without a side count of their own.
 const ROUND_SIDES: u32 = 64;
 
@@ -149,7 +149,7 @@ impl Primitive {
     pub fn clamped(self) -> Self {
         let len = |v| length(v, MIN_SIZE_MM);
         let rad = |v| radius(v, MIN_SIZE_MM);
-        let count = |n: u32| n.clamp(SIDES.0, SIDES.1);
+        let count = |n: u32| n.clamp(*SIDES.start(), *SIDES.end());
         match self {
             Self::Box { x, y, z } => Self::Box {
                 x: len(x),
@@ -249,7 +249,31 @@ impl Primitive {
     }
 }
 
+/// A measurement of a shape, to change.
+#[derive(Debug)]
+pub enum Measure<'a> {
+    /// In mm.
+    Length(&'a mut f32),
+    Sides(&'a mut u32),
+}
+
 impl Primitive {
+    /// The measurements that the shape's size in X, Y and Z does not give, with names.
+    pub fn other_measures(&mut self) -> Vec<(&'static str, Measure<'_>)> {
+        match self {
+            Self::Box { .. } | Self::Wedge { .. } | Self::Sphere { .. } => Vec::new(),
+            Self::Cylinder { sides, .. }
+            | Self::Prism { sides, .. }
+            | Self::Pyramid { sides, .. } => vec![("Sides", Measure::Sides(sides))],
+            Self::Cone { bottom, top, .. } => vec![
+                ("Bottom radius", Measure::Length(bottom)),
+                ("Top radius", Measure::Length(top)),
+            ],
+            Self::Tube { inner, .. } => vec![("Inner radius", Measure::Length(inner))],
+            Self::Torus { tube, .. } => vec![("Ring radius", Measure::Length(tube))],
+        }
+    }
+
     /// The shape made as close to this size as it can be. A shape as wide as it is deep
     /// stays so: it follows whichever of the two changed more, and a ball follows the
     /// largest change of all.
