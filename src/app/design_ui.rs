@@ -283,6 +283,9 @@ impl DesignTab {
         if self.is_looking_back() {
             return Err(DesignError::LookingBack);
         }
+        if self.unread.is_some() {
+            return Err(DesignError::Unread);
+        }
         let before = self.doc.clone();
         let answer = self.doc.edit(change)?;
         self.before.get_or_insert(before);
@@ -1206,9 +1209,6 @@ impl GcodeCraftApp {
         let entries = self.menu_entries();
         let (cam, tab) = (&mut self.camera, &mut self.design);
         tab.scene.update(&tab.doc);
-        if let Some(said) = tab.finish_drawn() {
-            self.status = said;
-        }
         if response.drag_started_by(egui::PointerButton::Primary) {
             // Where the button went down: the mouse has moved a little since.
             let at = ui.input(|i| i.pointer.press_origin());
@@ -1940,6 +1940,56 @@ mod tests {
         app.save_to(&file.0);
         let again = crate::project::open(&file.0).expect("opened");
         assert_eq!(again.project.design, None);
+    }
+
+    #[test]
+    fn test_nothing_is_added_beside_a_design_that_can_not_be_read() {
+        use commands::Command;
+        let mut app = GcodeCraftApp::for_tests();
+        app.mode = Mode::Design;
+        app.add_shape(Primitive::DEFAULTS[0]);
+        app.run_command(&Command::Copy);
+        let mut project = app.current_project();
+        project.design = Some(serde_json::json!({ "version": 99 }));
+        app.apply_project(project);
+        app.mode = Mode::Design;
+        let shape = Command::Shape(Primitive::DEFAULTS[0]);
+        for command in [Command::Paste, shape, Command::Tool(Tool::Sketch)] {
+            app.run_command(&command);
+            assert!(app.status.starts_with("Start a new design"), "{command:?}");
+        }
+        app.add_shape(Primitive::DEFAULTS[0]);
+        assert!(app.design.doc.design().is_empty());
+        app.design.start_over();
+        app.run_command(&Command::Paste);
+        assert_eq!(app.design.doc.design().bodies.len(), 1);
+    }
+
+    #[test]
+    fn test_keys_do_nothing_behind_the_question_about_saving() {
+        let mut app = GcodeCraftApp::for_tests();
+        app.mode = Mode::Design;
+        app.add_shape(Primitive::DEFAULTS[0]);
+        let mut press = |asks| {
+            app.close_requested = asks;
+            let key = egui::Event::Key {
+                key: egui::Key::Delete,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            };
+            let events = vec![key];
+            let input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            let ctx = egui::Context::default();
+            let mut frame = ctx.run_ui(input, |ui| app.handle_keys_and_drops(ui.ctx()));
+            frame.textures_delta.clear();
+            app.design.doc.design().bodies.len()
+        };
+        assert_eq!((press(true), press(false)), (1, 0));
     }
 
     #[test]

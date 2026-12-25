@@ -434,22 +434,26 @@ impl GcodeCraftApp {
         const LOCKED: &str = "What is selected is locked.";
         let tab = &self.design;
         let selected = tab.selection.ids().len();
+        let looks = matches!(
+            command,
+            Command::Search
+                | Command::LookBack
+                | Command::Units(_)
+                | Command::LessDetail
+                | Command::MoreDetail
+                | Command::Fit
+                | Command::ZoomIn
+                | Command::ZoomOut
+                | Command::Screen(_)
+                | Command::Export(_)
+                | Command::ExportFlat(_)
+                | Command::ExportDrawing(_)
+        );
+        let sends = matches!(command, Command::Send | Command::SendAll | Command::Slice);
+        if tab.unread().is_some() && !looks && !sends {
+            return Some("Start a new design first: this one could not be read.");
+        }
         if tab.is_looking_back() {
-            let looks = matches!(
-                command,
-                Command::Search
-                    | Command::LookBack
-                    | Command::Units(_)
-                    | Command::LessDetail
-                    | Command::MoreDetail
-                    | Command::Fit
-                    | Command::ZoomIn
-                    | Command::ZoomOut
-                    | Command::Screen(_)
-                    | Command::Export(_)
-                    | Command::ExportFlat(_)
-                    | Command::ExportDrawing(_)
-            );
             return (!looks).then_some("Go back to the latest state first.");
         }
         let (least, why) = match command {

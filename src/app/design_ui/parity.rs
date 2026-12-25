@@ -2,8 +2,8 @@
 //! operations as the buttons, keys and fields.
 
 use super::commands::Command;
-use super::drawing::tests::{draw, draw_next};
-use super::several::tests::{select_all, Card};
+use super::drawing::tests::{draw, draw_next, let_go_of_a_pocket};
+use super::several::tests::{select_all, Card, Whole};
 use super::tests::{finish_slice, work_out};
 use super::*;
 use crate::design::kernel::{is_watertight, Kernel, RustManifold};
@@ -124,8 +124,69 @@ fn test_pa1_a_plate_with_round_corners_and_a_pocket() {
     }
 }
 
+/// What Prepare knows about an object stays when a pocket is drawn on it.
+#[test]
+fn test_the_first_pocket_keeps_what_prepare_set() {
+    use crate::design::notes::Anchor;
+    let mut app = app_with(DesignTab::default());
+    app.add_shape(Primitive::DEFAULTS[0]);
+    let corner = app.design.doc.design().bodies[0].bounds().max;
+    app.design.change(|d| {
+        let on = Anchor::on(&d.bodies[0], corner);
+        d.add_note(on, "here")
+    });
+    app.design.settle();
+    work_out(&mut app);
+    assert!(app.send_design(false), "{}", app.status);
+    let walls = Value::Count(7);
+    assert!(app.objects[0].overrides.set("walls", walls));
+    app.objects[0].extruder = 1;
+    for (x, count) in [(0.0, 2), (5.0, 3)] {
+        draw_next(&mut app.design, "Circle", 2.0);
+        let said = draw(&mut app.design, true, (x, 0.0), (x + 3.0, 3.0));
+        assert_eq!(said.as_deref(), Some("Circle cut out of Box."));
+        let design = app.design.doc.design();
+        let BodyKind::Group(group) = &design.bodies[0].kind else {
+            panic!("a group");
+        };
+        assert_eq!(group.members().len(), count);
+        let (_, at) = design.note_place(&design.notes[0]).expect("a place");
+        assert!((at - corner).length() < 1e-3, "the note stays there");
+        work_out(&mut app);
+        assert!(app.send_design(false), "{}", app.status);
+        assert_eq!(app.objects.len(), 1);
+        assert_eq!(app.objects[0].overrides.get("walls"), Some(walls));
+        assert_eq!(app.objects[0].extruder, 1);
+    }
+}
+
+#[test]
+fn test_a_pocket_is_finished_on_another_page_too() {
+    let mut app = app_with(DesignTab::default());
+    app.add_shape(Primitive::DEFAULTS[0]);
+    let mut whole = Whole::new(app.design);
+    whole.app.mode = Mode::Prepare;
+    let_go_of_a_pocket(&mut whole.app.design);
+    assert!(whole.app.design.is_drawing_waiting());
+    let start = std::time::Instant::now();
+    while whole.app.design.is_drawing_waiting() {
+        whole.frame(Vec::new());
+        assert!(start.elapsed().as_secs() < 20, "still waiting");
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    let body = &whole.app.design.doc.design().bodies[0];
+    assert!(matches!(body.kind, BodyKind::Group(_)), "it was cut");
+}
+
 #[test]
 fn test_pa2_a_sprocket_for_a_chain_from_the_list_is_kept() {
+    // One of them is not what a new sprocket has.
+    for bore in [5.0, 8.0] {
+        keep_a_sprocket(bore);
+    }
+}
+
+fn keep_a_sprocket(bore: f64) {
     let mut tab = DesignTab::default();
     tab.add_part(sort("sprocket")).expect("a sprocket");
     let chain = sort("sprocket").presets.iter();
@@ -140,7 +201,7 @@ fn test_pa2_a_sprocket_for_a_chain_from_the_list_is_kept() {
     });
     tab.settle();
     let mut card = Card::new(tab);
-    for (label, value) in [("Teeth", "24"), ("Bore", "5")] {
+    for (label, value) in [("Teeth", "24"), ("Bore", &bore.to_string())] {
         card.write(label, value);
         card.enter();
     }
@@ -155,7 +216,7 @@ fn test_pa2_a_sprocket_for_a_chain_from_the_list_is_kept() {
     let values = part(&app.design, 0).values();
     let kept: Vec<f64> = values.fields().map(|(_, v)| v).collect();
     assert_eq!(kept[..3], [24.0, 6.35, 3.3], "teeth, pitch and roller");
-    assert_eq!(kept.last(), Some(&5.0), "the bore");
+    assert_eq!(kept.last(), Some(&bore), "the bore");
     // The pitch circle of 24 teeth is 48.65 mm wide, and the teeth reach a little beyond it.
     let wide = part(&app.design, 0).size().x;
     assert!((49.0..53.0).contains(&wide), "{wide}");
@@ -328,6 +389,14 @@ fn test_pa6_a_photo_as_a_round_relief() {
     assert!(size.z < 3.0 && size.z > 1.0, "{size:?}");
     let flat = relief.section(0.1).area();
     assert!((flat / (625.0 * PI) - 1.0).abs() < 5e-3, "round: {flat}");
+    // Higher at the left, where the photo is dark.
+    let mesh = app.design.doc.design().bodies[0].placed_mesh();
+    let top = |side: f32| {
+        let corners = mesh.triangles().iter().flatten();
+        let there = corners.filter(|p| p.x * side > 15.0);
+        there.map(|p| p.z).fold(0.0, f32::max)
+    };
+    assert!(top(-1.0) > top(1.0) + 0.5, "{} {}", top(-1.0), top(1.0));
     slice(&mut app);
     assert!(app.sliced.as_ref().expect("a slice").result.layers.len() > 5);
 }

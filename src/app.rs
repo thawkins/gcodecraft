@@ -2169,6 +2169,10 @@ impl GcodeCraftApp {
     // ----- input and the screenshot option ---------------------------------------------------
 
     fn handle_keys_and_drops(&mut self, ctx: &egui::Context) {
+        // They would change what "Save changes?" asks about, behind it.
+        if self.is_asking_to_save() {
+            return;
+        }
         let dropped: Vec<PathBuf> = ctx.input(|i| {
             i.raw
                 .dropped_files
@@ -2338,6 +2342,12 @@ impl eframe::App for GcodeCraftApp {
         self.note_changes(idle);
         if idle {
             self.design.settle();
+        }
+        if let Some(said) = self.design.finish_waiting() {
+            self.status = said;
+        }
+        if self.design.is_drawing_waiting() {
+            ctx.request_repaint();
         }
         self.handle_keys_and_drops(&ctx);
         // Printer dialogs ("Print again?", confirmations) show on every page.

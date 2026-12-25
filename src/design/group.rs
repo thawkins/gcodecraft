@@ -509,6 +509,23 @@ impl Design {
         Some(id)
     }
 
+    /// Gives a new group the id of one of its members, so that what is known about that body
+    /// elsewhere, as in Prepare, is known about the group. The member gets the group's.
+    pub(super) fn take_place_of(&mut self, group: BodyId, member: BodyId) {
+        let Some(body) = self.body_mut(group) else {
+            return;
+        };
+        let BodyKind::Group(made) = &mut body.kind else {
+            return;
+        };
+        if let Some(inside) = made.members.iter_mut().find(|m| m.id == member) {
+            (inside.id, body.id) = (group, member);
+            let open = self.sketches.iter_mut();
+            open.filter(|s| s.solid == Some(member))
+                .for_each(|s| s.solid = Some(group));
+        }
+    }
+
     /// Puts one more body into a group that only joins and was not stretched. Everything
     /// else about the group stays as it is.
     pub(super) fn take_in(&mut self, group: BodyId, more: BodyId) -> Result<(), String> {

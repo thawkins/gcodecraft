@@ -163,6 +163,21 @@ impl DesignTab {
         self.finish_drawn()
     }
 
+    /// Whether shapes that were drawn are still to be added.
+    pub(in crate::app) fn is_drawing_waiting(&self) -> bool {
+        self.drawing.is_working()
+    }
+
+    /// Goes on with the shapes that are still to be added, whichever page is shown. Gives
+    /// what to tell about them.
+    pub(in crate::app) fn finish_waiting(&mut self) -> Option<String> {
+        if !self.drawing.is_working() {
+            return None;
+        }
+        self.scene.update(&self.doc);
+        self.finish_drawn()
+    }
+
     /// Adds the next shape that was drawn and selects it, as one undo step. A pocket is
     /// cut on a thread, once all shapes are worked out. Gives what to tell about it.
     pub(super) fn finish_drawn(&mut self) -> Option<String> {
@@ -417,7 +432,7 @@ pub(super) mod tests {
     }
 
     /// Lets go of a pocket of 10 x 8 mm around the middle, without waiting for it.
-    fn let_go_of_a_pocket(tab: &mut DesignTab) {
+    pub fn let_go_of_a_pocket(tab: &mut DesignTab) {
         tab.drawing.new.pocket = true;
         tab.drawing.drag = Some(Dragged {
             from: Vec2::new(-5.0, -5.0),

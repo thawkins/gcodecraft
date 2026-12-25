@@ -335,6 +335,9 @@ impl GcodeCraftApp {
                 self.project_path = Some(path.to_path_buf());
                 self.mark_saved();
                 self.status = format!("Saved {}.", display_name(path));
+                if self.design.is_drawing_waiting() {
+                    self.status += " A pocket is still being cut: save again when it is done.";
+                }
                 self.update_title();
             }
             Err(e) => self.device.show_alert("Could not save the project", e),
@@ -351,9 +354,14 @@ impl GcodeCraftApp {
             .send_viewport_cmd(egui::ViewportCommand::Title(title));
     }
 
+    /// Whether "Save changes?" is open.
+    pub(super) fn is_asking_to_save(&self) -> bool {
+        self.pending_project.is_some() || self.close_requested
+    }
+
     /// "Save changes?" before New or Open replaces a plate that hasn't been saved.
     pub(super) fn discard_dialog(&mut self, ctx: &egui::Context) {
-        if self.pending_project.is_none() && !self.close_requested {
+        if !self.is_asking_to_save() {
             return;
         }
         // Closing the window goes before a New or Open that was still waiting.
@@ -375,11 +383,13 @@ impl GcodeCraftApp {
                 ui.label("The project has changed since it was last saved.");
                 ui.add_space(10.0);
                 ui.horizontal(|ui| {
+                    // A pocket that is still being cut would be left out of the file.
+                    let ready = !self.design.is_drawing_waiting();
+                    let save = egui::Button::new(RichText::new("Save").color(Color32::WHITE))
+                        .fill(theme::ACCENT_DARK);
                     if ui
-                        .add(
-                            egui::Button::new(RichText::new("Save").color(Color32::WHITE))
-                                .fill(theme::ACCENT_DARK),
-                        )
+                        .add_enabled(ready, save)
+                        .on_disabled_hover_text("A pocket is still being cut. Wait a moment.")
                         .clicked()
                     {
                         answer = Some(0);

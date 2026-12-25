@@ -135,6 +135,8 @@ pub enum DesignError {
     TooManyTriangles(usize),
     /// An earlier state is being looked at, which is not to be changed.
     LookingBack,
+    /// The project has a design that could not be read, which a new one would replace.
+    Unread,
 }
 
 impl fmt::Display for DesignError {
@@ -155,6 +157,7 @@ impl fmt::Display for DesignError {
             Self::LookingBack => {
                 write!(f, "This is an earlier state. Go on from here to change it.")
             }
+            Self::Unread => write!(f, "Start a new design first: this one could not be read."),
             Self::TooManyTriangles(count) => write!(
                 f,
                 "The shape has {count} triangles; the most allowed is {MAX_TRIANGLES}."

@@ -260,12 +260,17 @@ fn cut_out(design: &mut Design, drawn: &Drawn, under: Under) -> Result<BodyId, S
     let bodies = design.bodies.iter().filter(|b| ids.contains(&b.id));
     let bodies: Vec<_> = bodies.cloned().collect();
     let made = combine(GroupOp::Join, &bodies)?;
+    let mut before = design.clone();
     let id = design.group(&ids, made).ok_or("The solid is gone.")?;
     let group = design.body_mut(id).ok_or("The solid is gone.")?;
     group.name = solid.title().to_owned();
     group.colour = solid.colour;
     group.bundle = solid.bundle;
-    Ok(group.id)
+    design.take_place_of(id, solid.id);
+    let group = design.body(solid.id).ok_or("The solid is gone.")?;
+    before.hand_notes_over(&[solid.id], group);
+    design.notes = before.notes;
+    Ok(solid.id)
 }
 
 #[cfg(test)]
