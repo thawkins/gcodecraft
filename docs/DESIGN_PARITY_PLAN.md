@@ -34,6 +34,8 @@ P3 to P16 were compared with the code at `c18a11d` (main `0c2ebef` merged). What
 | P14 Print settings in Design | Kept |
 | P15 SVG and DXF | Smaller: only the kinds of content main leaves out |
 | P16 Acceptance and documents | Smaller |
+| P17 Tree supports from Design | Added 2026-12-25 at the user's request; one choice open |
+| P18 Shorter Properties card | Added 2026-12-25 at the user's request |
 
 ### Dropped, and where main has it
 
@@ -88,7 +90,7 @@ P3 to P16 were compared with the code at `c18a11d` (main `0c2ebef` merged). What
 ## Order
 
 The tasks do not depend on each other and can be done in any order, one at a time, except that
-P16 is last. They are listed by number. P9 and P11 are the smallest.
+P16 is last, after P17 and P18. They are listed by number. P9 and P11 are the smallest.
 
 ---
 
@@ -591,6 +593,73 @@ Main leaves out DXF ellipses, splines and blocks, and SVG `use`, and names them 
 
 ---
 
+### Task P17: Tree supports from Design
+
+Not in gcodekit6. The slicer already makes tree supports (`src/slicer/tree.rs`), for the whole plate: Prepare has Support > Style: Tree with the tip and branch diameters, and the command line has `--tree-supports`. What is missing is anything in Design.
+
+**To choose before starting** (they can also both be built, A first):
+
+- **A. Choose them in Design.** The Print card gets Enable support, Style and the two diameters. They are the plate's own settings, the same ones that Prepare shows. Supports for one part only stay with main's blockers and enforcers. The slicer does not change.
+- **B. Tree supports as shapes.** A Tree support button puts branches under what hangs over in the selected shapes, as a body that can be seen, moved, deleted and exported, and that prints like any other shape. This is a new generator of solids. The slicer does not change, and its own supports should be off for that part.
+
+**Files:**
+- A: modify `src/app/design_ui/properties.rs`
+- B: create `src/design/tree.rs`; modify `src/design/parts.rs` or `src/design/mod.rs`, `src/app/design_ui/properties.rs`
+
+- [ ] **Step 1: Write the failing tests**
+
+| Test | For | Asserts |
+|---|---|---|
+| `test_design_shows_the_plates_support_settings` | A | changing the style in Design changes it in Prepare, and back |
+| `test_a_tree_holds_up_an_overhang` | B | a table top on one leg: closed solids that stand on the plate and end the gap below the top |
+| `test_a_tree_keeps_clear_of_the_model` | B | nowhere nearer to the leg than the gap |
+| `test_no_overhang_makes_no_tree` | B | a box: `Err` with a reason |
+
+- [ ] **Step 2:** Run `cargo nextest run -E 'test(design)'`. Expected: fails to compile.
+- [ ] **Step 3:** Implement.
+- [ ] **Step 4:** Run again. Expected: PASS, and every G-code test is unchanged.
+- [ ] **Step 5:** Commit: `feat: tree supports in the Design tab`.
+
+---
+
+### Task P18: Shorter Properties card
+
+Not in gcodekit6. The card has a row for each number, so it is taller than the window for most shapes. Values that belong together share a row.
+
+**Files:**
+- Modify: `src/app/design_ui/properties.rs`, `src/app/design_ui/several.rs`, `src/app/design_ui/pivot.rs`
+
+**Interfaces:**
+- Produces: `xyz_field(ui, label, values: &mut Vec3, ..) -> [bool; 3]` in `properties.rs`, which says which of the three changed. Each field has its axis in front, in the axis' colour.
+
+| Now | Then |
+|---|---|
+| Position X, Y, Z | Position: X Y Z |
+| Size X, Y, Lock X to Y, Z | Size: X Y Z, with the lock on the same row or right below it |
+| Rotate X, Y, Z | Rotate: X Y Z |
+| Pivot X, Y, Z | Pivot: X Y Z |
+| Array Step X, Y (Z) | Step: X Y (Z) |
+| Several shapes: the same rows | the same, with a mixed value still shown as mixed |
+
+- The rows wrap when the panel is too narrow, and nothing is cut off, also in inches with three decimals.
+- What a field does stays as it is: dragging, typing, Tab from X to Y to Z, the lock, and one undo step for each change.
+
+- [ ] **Step 1: Write the failing tests**
+
+| Test | Asserts |
+|---|---|
+| `test_position_size_and_rotation_take_a_row_each` | the X, Y and Z fields of each have the same height on screen |
+| `test_the_card_is_shorter` | for a box, at least 6 rows less than before |
+| `test_nothing_is_cut_off_in_a_narrow_panel` | the least panel width, inches, -1234.567: every field lies inside the panel |
+| `test_each_field_changes_only_its_own_axis` | also for several shapes with a mixed value |
+
+- [ ] **Step 2:** Run `cargo nextest run -E 'test(design_ui)'`. Expected: the new tests fail.
+- [ ] **Step 3:** Implement.
+- [ ] **Step 4:** Run again. Expected: PASS. Look at the card on screen for a box, an array, a relief and several shapes.
+- [ ] **Step 5:** Commit: `feat: put X, Y and Z on one row in the Properties card`.
+
+---
+
 ## Coverage
 
 | Spec | Task |
@@ -598,3 +667,4 @@ Main leaves out DXF ellipses, splines and blocks, and SVG `use`, and names them 
 | Section 3, object types | P3, P4, P12, P13 |
 | Section 4, requirements marked with a task | that task |
 | Section 10, PA1 to PA7 | P16 |
+| FR-23.1 and FR-23.2, not from gcodekit6 | P17, P18 |
