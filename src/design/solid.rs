@@ -304,6 +304,9 @@ impl Body {
         let sheet = solid.sheet(self);
         let by = solid.scale;
         let making = making.stretched(Vec3::new(1.0 / by.x, 1.0 / by.y, 1.0));
+        if matches!(&making, Making::Hatch(h) if h.is_out_of_range()) {
+            return Err("The lines can't be that size on a hatch stretched this much.".into());
+        }
         let new = SketchSolid::of(solid.sketch.clone(), making, by)?;
         self.position = sheet.point(scaled(new.middle, new.scale));
         self.kind = BodyKind::Sketch(new);

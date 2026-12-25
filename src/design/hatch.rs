@@ -11,7 +11,7 @@ use crate::model::Mesh;
 /// The most lines a hatch can have.
 const MOST_LINES: f64 = 2000.0;
 const MM_PER_INCH: f32 = 25.4;
-/// The densest and the widest spacing, in lines per inch.
+/// The widest and the densest spacing, in lines per inch.
 pub const PER_INCH: [f32; 2] = [MM_PER_INCH / MAX_SIZE_MM, MM_PER_INCH / MIN_SIZE_MM];
 
 /// How a sketch is filled with lines.
@@ -51,6 +51,14 @@ impl Hatch {
         self.height = signed_size(self.height, MAX_SIZE_MM, MIN_SIZE_MM);
         self.line = within(self.line, MIN_SIZE_MM, MAX_SIZE_MM, new.line);
         self.per_inch = within(self.per_inch, PER_INCH[0], PER_INCH[1], new.per_inch);
+    }
+
+    /// Whether `clamp` would change its lines.
+    pub(super) fn is_out_of_range(&self) -> bool {
+        let mut clamped = *self;
+        clamped.clamp();
+        let far = |a: f32, b: f32| (a - b).abs() > 1e-3 * b;
+        far(self.line, clamped.line) || far(self.per_inch, clamped.per_inch)
     }
 
     /// The hatch whose lines are as wide and as far apart as these are once the sheet is
@@ -380,6 +388,21 @@ mod tests {
         design.edit_sketch_of(id).expect("its sketch");
         near(seen(&design, id), big);
         assert!((area(&design, id) / before - 1.0).abs() < 1e-2);
+    }
+
+    #[test]
+    fn test_lines_too_narrow_for_a_stretched_hatch_are_refused() {
+        let (mut design, id) = hatched(rectangle(20.0, 20.0), LINES).expect("a hatch");
+        let body = design.body_mut(id).expect("the hatch");
+        body.resize(Vec3::new(2000.0, 2000.0, 1.0));
+        let was = body.kind.clone();
+        let mut narrow = LINES;
+        (narrow.line, narrow.per_inch) = (0.8, 1.0);
+        let why = body
+            .set_making(Making::Hatch(narrow))
+            .expect_err("too narrow");
+        assert!(why.contains("stretched"), "{why}");
+        assert!(body.kind == was);
     }
 
     #[test]
