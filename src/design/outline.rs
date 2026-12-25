@@ -51,7 +51,7 @@ impl Edges {
     /// The edges of `mesh`. Edges inside a flat face are left out: both sides of one
     /// always face the same way.
     pub fn of(mesh: &Mesh) -> Self {
-        let (numbers, corners) = indexed(mesh);
+        let (numbers, corners) = indexed(mesh.triangles());
         let points = numbers
             .as_chunks::<3>()
             .0

@@ -113,7 +113,7 @@ struct Skin<'a> {
 
 impl<'a> Skin<'a> {
     fn of(mesh: &'a Mesh) -> Self {
-        let (_, corners) = indexed(mesh);
+        let (_, corners) = indexed(mesh.triangles());
         let mut open: HashMap<[u32; 2], Vec<(usize, usize)>> = HashMap::new();
         let mut beside = vec![[None; 3]; mesh.triangles().len()];
         for (t, c) in corners.as_chunks::<3>().0.iter().enumerate() {

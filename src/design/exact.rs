@@ -116,7 +116,7 @@ fn faceted(mesh: &Mesh) -> Result<Vec<Solid>, String> {
 
 /// The triangles sorted into closed surfaces that don't touch.
 fn connected(mesh: &Mesh) -> Vec<Vec<Triangle>> {
-    let (numbers, corners) = indexed(mesh);
+    let (numbers, corners) = indexed(mesh.triangles());
     let mut leader: Vec<usize> = (0..numbers.len() / 3).collect();
     let find = |leader: &mut Vec<usize>, mut i: usize| {
         while leader[i] != i {

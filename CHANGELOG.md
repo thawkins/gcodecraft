@@ -99,6 +99,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `--design` opens the program on it, and `--design-fixture box` or `bracket` with a
   demo in it, also for `--screenshot`; adding `--preview` slices the demo. The program still starts on Prepare.
 
+### Changed
+
+- Large models answer how big they are and where they stand at once: every mesh keeps the
+  box around it instead of going through all its triangles again.
+
 ### Fixed
 
 - Picking a tool on the Design tab no longer counts as an unsaved change.

@@ -80,6 +80,24 @@ impl Mesh {
     /// The box around it once it is stretched by these factors and then turned by these
     /// degrees. Turning takes a look at every point; the last answer is remembered.
     pub fn bounds_when(&self, by: Vec3, turned: Vec3) -> Bounds {
+        self.remembered(by, turned, || {
+            let points = self.triangles.iter().flatten();
+            Bounds::of(points.map(|p| p.stretched(by).turned(turned)))
+        })
+    }
+
+    /// The triangles stretched by these factors and then turned by these degrees, facing as
+    /// they did, and the box around them.
+    fn triangles_when(&self, by: Vec3, turned: Vec3) -> (Vec<Triangle>, Bounds) {
+        let put = |p: Vec3| p.stretched(by).turned(turned);
+        let made: Vec<Triangle> = self.triangles.iter().map(|t| t.map(put)).collect();
+        let scan = || Bounds::of(made.iter().flatten().copied());
+        let bounds = self.remembered(by, turned, scan);
+        (made, bounds)
+    }
+
+    /// The answer of `bounds_when`: known, or else from `scan`, and then remembered.
+    fn remembered(&self, by: Vec3, turned: Vec3, scan: impl FnOnce() -> Bounds) -> Bounds {
         if turned == Vec3::default() {
             return self.bounds.stretched(by);
         }
@@ -88,8 +106,7 @@ impl Mesh {
         if let Some((_, bounds)) = last.filter(|(asked, _)| *asked == [by, turned]) {
             return bounds;
         }
-        let points = self.triangles.iter().flatten();
-        let bounds = Bounds::of(points.map(|p| p.stretched(by).turned(turned)));
+        let bounds = scan();
         *last = Some(([by, turned], bounds));
         bounds
     }
@@ -246,10 +263,17 @@ impl Mesh {
     }
 
     /// The mesh as a binary STL file.
+    #[cfg(test)]
     pub fn to_binary_stl(&self) -> Vec<u8> {
+        Self::joined_as_stl(&[self])
+    }
+
+    /// All of these meshes as one binary STL file.
+    pub fn joined_as_stl(meshes: &[&Self]) -> Vec<u8> {
+        let count: usize = meshes.iter().map(|m| m.triangles.len()).sum();
         let mut out = vec![0u8; 80];
-        out.extend_from_slice(&(self.triangles.len() as u32).to_le_bytes());
-        for t in &self.triangles {
+        out.extend_from_slice(&(count as u32).to_le_bytes());
+        for t in meshes.iter().flat_map(|m| &m.triangles) {
             let n = (t[1] - t[0]).cross(t[2] - t[0]).normalized();
             for v in std::iter::once(n).chain(t.iter().copied()) {
                 for c in [v.x, v.y, v.z] {
@@ -424,14 +448,8 @@ impl PlacedObject {
 
     /// Triangles in plate coordinates; the object always rests on the plate (z = 0).
     pub fn world_triangles(&self) -> Vec<Triangle> {
-        let s = self.scale * 0.01;
-        let mut tris: Vec<Triangle> = self
-            .mesh
-            .triangles
-            .iter()
-            .map(|t| t.map(|v| v.stretched(s).turned(self.rotation)))
-            .collect();
-        let shift = self.shift(self.mesh.bounds_when(s, self.rotation));
+        let (mut tris, turned) = self.mesh.triangles_when(self.scale * 0.01, self.rotation);
+        let shift = self.shift(turned);
         for v in tris.iter_mut().flatten() {
             *v = *v + shift;
         }
@@ -1234,6 +1252,11 @@ mod tests {
                 for _ in 0..2 {
                     assert_eq!(o.world_bounds(), scanned(&o.world_triangles()));
                 }
+                // The other way round: the triangles are what works it out.
+                let mut other = o.clone();
+                other.mesh = std::sync::Arc::new((*o.mesh).clone());
+                let seen = scanned(&other.world_triangles());
+                assert_eq!(other.world_bounds(), seen);
                 let turned = o.mesh.clone().as_ref().clone();
                 let turned = turned.stretched(scale * 0.01).turned(o.rotation);
                 assert_eq!(

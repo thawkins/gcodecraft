@@ -371,7 +371,8 @@ pub struct Part {
 
 /// A binary STL file. The format has no names, colours or separate objects.
 pub fn write_stl(parts: &[Part]) -> Vec<u8> {
-    Mesh::joined(parts.iter().map(|p| p.mesh.clone())).to_binary_stl()
+    let meshes: Vec<&Mesh> = parts.iter().map(|p| &p.mesh).collect();
+    Mesh::joined_as_stl(&meshes)
 }
 
 /// An OBJ file with an object for each part. Every point carries its colour, which most
@@ -397,7 +398,7 @@ pub fn write_obj(parts: &[Part]) -> Vec<u8> {
         }
         for (colour, piece) in pieces {
             let [r, g, b] = colour.map(|c| f32::from(c) / 255.0);
-            let (points, corners) = indexed(&Mesh::new(piece));
+            let (points, corners) = indexed(&piece);
             for p in points.as_chunks::<3>().0 {
                 let [x, y, z] = p.map(|c| c as f32);
                 out += &format!("v {x} {y} {z} {r:.3} {g:.3} {b:.3}\n");
@@ -458,7 +459,7 @@ pub fn write_3mf(parts: &[Part], filaments: &[([u8; 3], u8)]) -> Result<Vec<u8>,
             "<object id=\"{id}\" type=\"model\" name=\"{name}\" pid=\"1\" pindex=\"{own}\">\n\
              <mesh>\n<vertices>\n",
         );
-        let (points, corners) = indexed(&part.mesh);
+        let (points, corners) = indexed(part.mesh.triangles());
         for p in points.as_chunks::<3>().0 {
             let [x, y, z] = p.map(|c| c as f32);
             xml += &format!("<vertex x=\"{x}\" y=\"{y}\" z=\"{z}\"/>\n");

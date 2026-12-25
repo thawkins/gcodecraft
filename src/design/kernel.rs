@@ -42,11 +42,11 @@ pub trait Kernel: Sized {
 
 /// Turns loose triangles into shared points (x, y, z in a row) and three point numbers
 /// per triangle. Points are shared only when they are exactly equal.
-pub fn indexed(mesh: &Mesh) -> (Vec<f64>, Vec<u32>) {
+pub fn indexed(triangles: &[Triangle]) -> (Vec<f64>, Vec<u32>) {
     let mut seen: HashMap<[u32; 3], u32> = HashMap::new();
     let mut points = Vec::new();
-    let mut corners = Vec::with_capacity(mesh.triangles().len() * 3);
-    for v in mesh.triangles().iter().flatten() {
+    let mut corners = Vec::with_capacity(triangles.len() * 3);
+    for v in triangles.iter().flatten() {
         // Adding zero makes -0.0 and 0.0 the same key.
         let key = [v.x, v.y, v.z].map(|c| (c + 0.0).to_bits());
         let next = seen.len() as u32;
@@ -82,7 +82,7 @@ fn soup(points: &[f64], stride: usize, corners: impl Iterator<Item = usize>) -> 
 /// one way as the other. (Solids that only touch along an edge share it between four
 /// triangles, so "exactly two triangles" would be too strict.)
 pub fn is_watertight(mesh: &Mesh) -> bool {
-    let (_, corners) = indexed(mesh);
+    let (_, corners) = indexed(mesh.triangles());
     let mut edges: HashMap<(u32, u32), i32> = HashMap::new();
     for t in corners.as_chunks::<3>().0 {
         for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
@@ -110,7 +110,7 @@ pub struct RustManifold(manifold_rust::manifold::Manifold);
 
 impl Kernel for RustManifold {
     fn from_mesh(mesh: &Mesh) -> Result<Self, String> {
-        let (vert_properties, tri_verts) = indexed(mesh);
+        let (vert_properties, tri_verts) = indexed(mesh.triangles());
         let solid =
             manifold_rust::manifold::Manifold::from_mesh_gl64(&manifold_rust::types::MeshGL64 {
                 num_prop: 3,
