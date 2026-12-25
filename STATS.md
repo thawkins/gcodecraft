@@ -12,6 +12,9 @@ The latest recorded coverage baseline is documented in [BUILDSTATS.md](BUILDSTAT
 - Overall line coverage was 62.3% in the recorded coverage run.
 - The project is a single Rust binary crate using egui/eframe.
 
+With the Edges tool fix added the same day, the full suite passed all 989 tests, with no
+Clippy or formatting warnings.
+
 The release workflow changes were verified with formatting, YAML, workflow-lint,
 Clippy, release-build, CLI, and nextest checks. The local sandbox prevented 11
 loopback printer tests from binding sockets; the remaining 409 tests passed.

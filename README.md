@@ -164,6 +164,8 @@ publishes Linux x86_64 (`.tar.gz`, `.deb`, and `.rpm`), macOS arm64 (`.tar.gz`),
 Windows x86_64 (`.zip` and `.msi`) assets to GitHub Releases.
 
 Further documentation:
+- [docs/DESIGN_MANUAL.md](docs/DESIGN_MANUAL.md): how to design, slice and print parts, with
+  six worked examples and screenshots.
 - [MECHANICS.md](MECHANICS.md): how slicing
   works and every number it uses.
 - [PRINTER_LINK.md](PRINTER_LINK.md): how

@@ -18,7 +18,8 @@ A top-level Design tab, placed before Prepare, adds native model creation with t
 functional scope of the Layerling CAD package (implemented in Rust, no Layerling code);
 finished designs are saved in the project and sent to Prepare as plate objects. Its
 specification is [docs/DESIGN_TAB_SPEC.md](docs/DESIGN_TAB_SPEC.md) and its plan is
-[docs/DESIGN_TAB_PLAN.md](docs/DESIGN_TAB_PLAN.md). All of the
+[docs/DESIGN_TAB_PLAN.md](docs/DESIGN_TAB_PLAN.md). The user's manual for it is
+[docs/DESIGN_MANUAL.md](docs/DESIGN_MANUAL.md). All of the
 plan's milestones (M0 to M7) are built; the specification's appendix says what the tab
 does not have. It also has the shapes, properties and tools of the gcodekit6 Designer, as
 printable solids: see [docs/DESIGN_PARITY_SPEC.md](docs/DESIGN_PARITY_SPEC.md).
