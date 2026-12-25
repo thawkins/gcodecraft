@@ -1107,4 +1107,31 @@ mod tests {
             Some("Replaced 2 objects")
         );
     }
+
+    #[test]
+    fn test_the_search_is_seen_while_presenting() {
+        use super::super::several::tests::{three_boxes, Whole};
+        let escape = || {
+            vec![egui::Event::Key {
+                key: Key::Escape,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Default::default(),
+            }]
+        };
+        let mut whole = Whole::new(three_boxes());
+        whole.app.design.screen = Screen::Presentation;
+        whole.app.run_command(&Command::Search);
+        whole.frame(Vec::new());
+        whole.frame(Vec::new());
+        whole.row("Find a tool, shape or command");
+        // Esc closes the search first, and then the presentation.
+        whole.frame(escape());
+        assert!(!whole.app.design.is_searching());
+        assert_eq!(whole.app.design.screen, Screen::Presentation);
+        whole.frame(Vec::new());
+        whole.frame(escape());
+        assert_eq!(whole.app.design.screen, Screen::All);
+    }
 }

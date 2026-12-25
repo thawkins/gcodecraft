@@ -200,6 +200,7 @@ impl GcodeCraftApp {
                 self.design.screen = Screen::All;
             }
         });
+        self.show_finder(ui.ctx());
     }
 
     /// The View card.
