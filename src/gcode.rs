@@ -1609,6 +1609,13 @@ impl<'a> Writer<'a> {
         if self.labelling {
             let first = self.tool;
             order.sort_by_key(|&(i, t)| (t != first, self.tools.object_for(&layer.paths[i])));
+        } else if !spiral {
+            // Unnamed parts are finished one by one too: each crossing between them can
+            // leave a string.
+            if let Some(turns) = crate::islands::turns(&layer.paths, self.pos) {
+                let first = self.tool;
+                order.sort_by_key(|&(i, t)| (t != first, turns[i]));
+            }
         }
         let mut look = LayerLook {
             li,
@@ -3660,6 +3667,43 @@ mod tests {
             &|l| l == "M486 S-1",
             &|n| if n == "0" { -1.0 } else { 1.0 },
         );
+    }
+
+    #[test]
+    fn test_each_layer_finishes_one_part_before_the_next() {
+        let s = PrintSettings::default();
+        let cubes = [(-30.0, -30.0), (30.0, -30.0), (-30.0, 30.0), (30.0, 30.0)];
+        let tris: Vec<Triangle> = cubes
+            .iter()
+            .flat_map(|&(x, y)| {
+                let mut o = PlacedObject::new("cube", Mesh::cube(Vec3::new(10.0, 10.0, 2.0)));
+                (o.x, o.y) = (x, y);
+                o.world_triangles()
+            })
+            .collect();
+        let r = crate::slicer::slice(&tris, &s, 0.42, &|_| {});
+        let printer = &Printer::presets()[9];
+        let made = generate(&r, printer, &Filament::presets()[0], &s);
+        let number = |l: &str, c: char| {
+            l.split(' ')
+                .find_map(|w| w.strip_prefix(c)?.parse::<f32>().ok())
+        };
+        let mut last = None;
+        let mut crossings = 0;
+        let from = made.text.find(";LAYER:1").expect("a second layer");
+        for l in made.text[from..].lines() {
+            if let (true, Some(x), Some(y)) = (
+                l.starts_with("G1 ") && l.contains(" E"),
+                number(l, 'X'),
+                number(l, 'Y'),
+            ) {
+                let part = Some((x > 110.0, y > 110.0));
+                crossings += usize::from(last.is_some() && last != part);
+                last = part;
+            }
+        }
+        // Three to reach the other parts; the next layer starts where this one ended.
+        assert_eq!(crossings, 3 * (r.layers.len() - 1));
     }
 
     #[test]

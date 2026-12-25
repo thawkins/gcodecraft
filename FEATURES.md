@@ -137,6 +137,7 @@ a project file fall back to defaults, so older and newer files still open.
 | Support gaps, spacing and interface | **Yes (new)**: top and bottom Z gap, XY gap and line spacing (1 mm steps), interface layers (Advanced, Support) |
 | Skirt and brim | Yes |
 | Raft | **Yes (new)**. Adhesion "Raft" puts 3 raft layers under the whole print, reaching 3 mm past it, with a 0.15 mm gap to the model. With supports on, support columns that reach the bed stand on their own small raft, even without the Raft option. A "Raft under support" switch in the Support section (on by default) turns this off. |
+| Separate parts on one layer | **Yes (new)**: each part is finished before the nozzle goes to the next, nearest first, so there are fewer crossings to leave strings |
 | Retraction | Yes: before travels over a set length (2 mm by default). Optional: on every layer change, and a wipe back along the last line while retracting. These are set in the printer editor. |
 | Flow ratio, infill/wall overlap, elephant-foot and hole compensation | **Yes (new)**: flow ratio per filament; the others in Advanced. All default to today's values |
 | Colour change and pause at a chosen layer | **Yes (new)**: buttons in the preview, marks on the layer slider; M600, and PAUSE (Klipper) or M601. Not on MakerBot / Sailfish printers |

@@ -27,6 +27,7 @@ mod gyroid;
 mod heat;
 mod history;
 mod honeycomb;
+mod islands;
 mod layer_events;
 mod model;
 mod modifier;

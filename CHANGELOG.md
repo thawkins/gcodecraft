@@ -111,6 +111,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Closing the window with unsaved changes can be done without saving. The button for it
   closed nothing and the question came back; it now reads "Quit without saving".
+- Separate parts on a plate are finished one by one on each layer. The nozzle went round
+  all of them once for each kind of line, and each crossing could leave a string.
 - Picking a tool on the Design tab no longer counts as an unsaved change.
 - The README licence link now opens the project's `LICENSE` file.
 
