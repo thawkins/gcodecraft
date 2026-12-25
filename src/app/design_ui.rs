@@ -1835,6 +1835,8 @@ mod tests {
     fn test_a_changed_project_can_be_left_without_saving() {
         let mut app = GcodeCraftApp::for_tests();
         app.add_shape(Primitive::DEFAULTS[0]);
+        // Also when New is waiting for the same answer.
+        app.request(project_ui::ProjectAction::New);
         let ctx = app.egui_ctx.clone();
         let frame = |app: &mut GcodeCraftApp, close: bool, events: Vec<egui::Event>| {
             let mut input = egui::RawInput {
@@ -1873,6 +1875,23 @@ mod tests {
         let (after, kept, _) = frame(&mut app, true, vec![]);
         assert!(!kept);
         assert!(place_of(&after, "Save changes?").is_none());
+    }
+
+    #[test]
+    fn test_closing_a_minimised_window_asks_about_unsaved_work() {
+        let mut app = GcodeCraftApp::for_tests();
+        app.add_shape(Primitive::DEFAULTS[0]);
+        let ctx = app.egui_ctx.clone();
+        let mut input = egui::RawInput::default();
+        let window = input.viewports.entry(egui::ViewportId::ROOT).or_default();
+        window.events.push(egui::ViewportEvent::Close);
+        // What eframe runs when nothing is to be drawn.
+        let mut frame = eframe::Frame::_new_kittest();
+        let out = ctx.run_logic(&input, |ctx| eframe::App::logic(&mut app, ctx, &mut frame));
+        let sent = &out.viewport_commands[&egui::ViewportId::ROOT];
+        assert!(sent.contains(&egui::ViewportCommand::CancelClose));
+        assert!(sent.contains(&egui::ViewportCommand::Minimized(false)));
+        assert!(app.close_requested);
     }
 
     #[test]

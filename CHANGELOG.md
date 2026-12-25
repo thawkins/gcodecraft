@@ -111,6 +111,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Closing the window with unsaved changes can be done without saving. The button for it
   closed nothing and the question came back; it now reads "Quit without saving".
+- Closing a minimised or covered window asks about unsaved changes instead of losing them.
 - Separate parts on a plate are finished one by one on each layer. The nozzle went round
   all of them once for each kind of line, and each crossing could leave a string.
 - Tree supports hold up sloping undersides, such as the bottom of a ball, where there were

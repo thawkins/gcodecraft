@@ -356,7 +356,11 @@ impl GcodeCraftApp {
         if self.pending_project.is_none() && !self.close_requested {
             return;
         }
-        let action = self.pending_project.clone();
+        // Closing the window goes before a New or Open that was still waiting.
+        let action = match self.close_requested {
+            true => None,
+            false => self.pending_project.clone(),
+        };
         let discard = match action {
             Some(_) => "Don't save",
             None => "Quit without saving",

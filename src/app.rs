@@ -2302,6 +2302,9 @@ impl GcodeCraftApp {
         }
         self.close_requested = true;
         ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        // The question is of no use in a window that is minimised or covered.
+        ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
     }
 
     fn finish_close(&mut self) {
@@ -2313,6 +2316,12 @@ impl GcodeCraftApp {
 }
 
 impl eframe::App for GcodeCraftApp {
+    /// Runs before each frame, and also while the window is minimised or covered, when
+    /// nothing is drawn: closing it must not lose unsaved work then either.
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.handle_close_request(ctx);
+    }
+
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.poll_slice(&ctx);
@@ -2331,7 +2340,6 @@ impl eframe::App for GcodeCraftApp {
         self.handle_keys_and_drops(&ctx);
         // Printer dialogs ("Print again?", confirmations) show on every page.
         self.device.overlay(&ctx);
-        self.handle_close_request(&ctx);
         self.discard_dialog(&ctx);
 
         let bar_frame = egui::Frame::new()
