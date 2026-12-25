@@ -424,6 +424,16 @@ fn together(op: GroupOp, bodies: &[Body]) -> Result<Mesh, String> {
     Ok(mesh)
 }
 
+/// The print settings for one body in the place of these: those all the solids have.
+pub(super) fn shared_print<'a>(bodies: impl Iterator<Item = &'a Body>) -> Overrides {
+    let mut solids = bodies.filter(|b| !b.hole).map(|b| &b.print);
+    let first = solids.next().cloned().unwrap_or_default();
+    match solids.all(|print| *print == first) {
+        true => first,
+        false => Overrides::default(),
+    }
+}
+
 /// One body of a group that is taken apart, put where it was seen. A shape that was
 /// stretched into something it can't be, such as an oval cylinder, becomes a plain mesh.
 fn released(member: &Body, group: &Body, scale: Vec3) -> Body {
@@ -466,13 +476,9 @@ impl Design {
             .partition(|b| ids.contains(&b.id));
         self.bodies = rest;
         let first = members.iter().find(|b| !b.hole).unwrap_or(&members[0]);
-        let mut solids = members.iter().filter(|b| !b.hole);
         let mut group = Body {
             id: BodyId(self.next_id),
-            print: match solids.all(|b| b.print == first.print) {
-                true => first.print.clone(),
-                false => Overrides::default(),
-            },
+            print: shared_print(members.iter()),
             name: String::new(),
             position: made.middle,
             rotation: Vec3::default(),

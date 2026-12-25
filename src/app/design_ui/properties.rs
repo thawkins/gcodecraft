@@ -327,6 +327,8 @@ fn print_fields(ui: &mut Ui, body: &mut Body, open: &mut Option<BodyId>, plate: 
     let edit = overrides_editor(ui, "design", &body.print, &PER_OBJECT, plate, "the plate's");
     if let Some(edit) = edit {
         apply_override_edit(&mut body.print, edit, plate);
+        // The list stays when the last one is removed, to choose another.
+        *open = Some(body.id);
     }
 }
 
@@ -410,6 +412,7 @@ impl DesignTab {
 
     /// The fields of these bodies.
     fn fields_of(&mut self, ui: &mut Ui, ids: &[BodyId], bed: (f32, f32)) {
+        self.own_print = self.own_print.filter(|id| ids == [*id]);
         match ids {
             [id] => {
                 let Some(body) = self.doc.design().body(*id) else {

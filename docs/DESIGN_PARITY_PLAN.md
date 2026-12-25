@@ -546,6 +546,9 @@ A setting made in Design wins over Prepare. One removed in Design is removed. On
 | `test_a_group_takes_the_print_settings_its_solids_share` | cut, repeated, and mixed ones |
 | `test_a_piece_left_of_a_cut_knows_what_design_set` | one piece left in Prepare, setting removed in Design |
 | `test_a_shape_gets_print_settings_of_its_own` | the box and the list, one undo step each |
+| `test_what_design_last_set_is_undone_and_saved_with_the_plate` | undo in Prepare, unsaved changes |
+| `test_own_print_settings_need_a_new_slice_but_no_new_shape` | only settings changed, sent again |
+| `test_the_list_stays_when_its_last_setting_is_removed` | until another shape is selected |
 | `test_only_what_is_printed_has_print_settings` | none for a hole; a locked shape can't be changed |
 
 - [ ] **Step 2:** Run `cargo nextest run -E 'test(overrides) + test(design)'`. Expected: fails to compile.

@@ -1998,6 +1998,60 @@ mod tests {
 
     /// The specification's scenario A1: a box with a hole through it, sent and sliced.
     #[test]
+    fn test_what_design_last_set_is_undone_and_saved_with_the_plate() {
+        use crate::settings_registry::Value;
+        let infill = |app: &GcodeCraftApp| app.objects[0].overrides.get("infill_percent");
+        let mut app = GcodeCraftApp::for_tests();
+        app.add_shape(Primitive::DEFAULTS[0]);
+        let print = |app: &mut GcodeCraftApp, v: Option<f32>| {
+            app.design.change(|d| {
+                let print = &mut d.bodies[0].print;
+                print.remove("infill_percent");
+                v.map(|v| print.set("infill_percent", Value::Num(v)))
+            });
+            work_out(app);
+            assert!(app.send_design(false), "{}", app.status);
+            app.note_changes(true);
+        };
+        print(&mut app, Some(50.0));
+        app.objects[0].overrides.remove("infill_percent");
+        app.note_changes(true);
+        // Prepare's settings stay the same, but it is no longer Design's.
+        let sliced = app.fingerprint();
+        app.saved_fingerprint = app.project_fingerprint();
+        print(&mut app, None);
+        assert_ne!(app.project_fingerprint(), app.saved_fingerprint, "to save");
+        assert_eq!(app.fingerprint(), sliced, "it prints the same");
+        let set = |app: &mut GcodeCraftApp, v: f32| {
+            app.objects[0]
+                .overrides
+                .set("infill_percent", Value::Num(v));
+            app.note_changes(true);
+        };
+        set(&mut app, 10.0);
+        app.undo();
+        assert_eq!(infill(&app), None);
+        set(&mut app, 15.0);
+        print(&mut app, None);
+        assert_eq!(infill(&app), Some(Value::Num(15.0)), "it is Prepare's own");
+    }
+
+    #[test]
+    fn test_own_print_settings_need_a_new_slice_but_no_new_shape() {
+        use crate::settings_registry::Value;
+        let mut app = GcodeCraftApp::for_tests();
+        app.add_shape(Primitive::DEFAULTS[0]);
+        work_out(&mut app);
+        assert!(app.send_design(false), "{}", app.status);
+        let sliced = app.fingerprint();
+        let walls = |d: &mut Design| d.bodies[0].print.set("walls", Value::Count(6));
+        app.design.change(walls);
+        // Nothing has to be worked out again first.
+        assert!(app.send_design(false), "{}", app.status);
+        assert_ne!(app.fingerprint(), sliced);
+    }
+
+    #[test]
     fn test_a_drilled_box_is_sent_and_sliced() {
         use crate::design::group::{combine, GroupOp};
         let mut app = GcodeCraftApp::for_tests();

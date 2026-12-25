@@ -851,6 +851,29 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn test_the_list_stays_when_its_last_setting_is_removed() {
+        use crate::settings_registry::Value;
+        const ADD: &str = "Add a setting...";
+        let mut tab = one_box();
+        tab.change(|d| d.bodies[0].print.set("walls", Value::Count(5)));
+        tab.add_shape(Primitive::DEFAULTS[3]).expect("valid");
+        let ids = [0, 1].map(|i| tab.doc.design().bodies[i].id);
+        tab.selection.set(Some(ids[0]));
+        let mut card = Card::new(tab);
+        card.click(text_at(&card, "x"));
+        card.frame(Vec::new());
+        assert!(card.tab.doc.design().bodies[0].print.is_empty());
+        assert!(card.shows(ADD), "to choose another one");
+        // Without any it is as it was at first when it is selected again.
+        for id in [ids[1], ids[0]] {
+            card.tab.selection.set(Some(id));
+            card.frame(Vec::new());
+            card.frame(Vec::new());
+            assert!(!card.shows(ADD));
+        }
+    }
+
+    #[test]
     fn test_only_what_is_printed_has_print_settings() {
         const BOX: &str = "Use plate settings";
         let mut tab = one_box();

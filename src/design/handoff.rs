@@ -103,8 +103,8 @@ pub fn sent_again(prepare: &Overrides, before: &Overrides, design: &Overrides) -
 
 /// Puts sent objects among those on the build plate. Whatever came from the same design
 /// plate before is replaced, in its place in the list. A single object keeps the nozzle,
-/// settings, height ranges and modifiers it was given in Prepare (see `sent_again`); pieces it was cut into
-/// give way to the whole. Other objects are left alone.
+/// settings, height ranges and modifiers it was given in Prepare (see `sent_again`); pieces
+/// it was cut into give way to the whole. Other objects are left alone.
 pub fn replace(plate: PlateId, on_plate: &mut Vec<PlacedObject>, sent: Vec<PlacedObject>) {
     let from = |o: &PlacedObject| o.source.filter(|s| s.plate == plate).map(|s| s.body);
     let old = std::mem::take(on_plate);

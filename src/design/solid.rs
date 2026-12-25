@@ -4,7 +4,7 @@
 use super::body::{Body, BodyKind};
 use super::exact;
 use super::flat;
-use super::group::{factors, scaled, Surface};
+use super::group::{factors, scaled, shared_print, Surface};
 use super::hatch::Hatch;
 use super::parts::Part;
 use super::pieces::check_lines;
@@ -533,6 +533,7 @@ impl Design {
             position: around.center(),
             colour: first.colour,
             hole: first.hole,
+            print: shared_print(bodies.clone()),
             bundle: first
                 .bundle
                 .filter(|b| bodies.all(|m| m.bundle == Some(*b))),
@@ -1043,12 +1044,14 @@ mod tests {
 
     #[test]
     fn test_to_rectangle() {
+        use crate::settings_registry::Value;
         let mut design = Design::default();
         let ids = [20.0, 40.0].map(|x| {
             let id = design.add_primitive(round(10.0));
             let body = design.body_mut(id).expect("a body");
             body.position = Vec3::new(x, 5.0, 8.0);
             body.colour = [1, 2, 3];
+            body.print.set("walls", Value::Count(5));
             id
         });
         let (mut doc, scene) = worked_out(design);
@@ -1060,6 +1063,7 @@ mod tests {
             panic!("one body");
         };
         assert_eq!((body.id, body.colour, body.hole), (made, [1, 2, 3], false));
+        assert_eq!(body.print.get("walls"), Some(Value::Count(5)));
         let BodyKind::Part(part) = &body.kind else {
             panic!("a flat shape");
         };

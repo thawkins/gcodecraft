@@ -914,8 +914,10 @@ impl GcodeCraftApp {
     /// What a saved project holds: the plate and settings (`fingerprint`) plus the
     /// colour changes and pauses, which change the print file but need no new slice.
     pub(super) fn project_fingerprint(&self) -> String {
+        // Changes nothing in the print, but what happens when the design is sent again.
+        let by_design: Vec<_> = self.objects.iter().map(|o| &o.design_print).collect();
         format!(
-            "{}|{:?}|{}|{:?}",
+            "{}|{by_design:?}|{:?}|{}|{:?}",
             self.fingerprint(),
             self.layer_events,
             self.other_plates_fingerprint(),
