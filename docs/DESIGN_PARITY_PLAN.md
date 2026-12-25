@@ -29,7 +29,7 @@ P3 to P16 were compared with the code at `c18a11d` (main `0c2ebef` merged). What
 | P9 Clipboard, turns and keys | Done |
 | P10 Outline to sketch | Done |
 | P11 View | Done; gallery and grid settings dropped |
-| P12 Image reliefs | Smaller: mask dropped |
+| P12 Image reliefs | Done; mask dropped |
 | P13 Hatches | Kept, as a way to make a solid from a sketch |
 | P14 Print settings in Design | Kept |
 | P15 SVG and DXF | Smaller: only the kinds of content main leaves out |
@@ -470,7 +470,7 @@ Prepare and Preview do not change.
 
 The mesh is a grid of points for the top, the same grid at z = 0, and a wall round the edge. It is worked out off the window's thread. Clipping a relief to a shape is main's Intersect.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 | Test | Asserts |
 |---|---|
@@ -483,10 +483,10 @@ The mesh is a grid of points for the top, the same grid at z = 0, and a wall rou
 | `test_a_damaged_picture_is_refused` | cut-off PNG: `Err`, design unchanged |
 | `test_a_relief_comes_back_from_the_file` | equal after write and read; two copies store one picture |
 
-- [ ] **Step 2:** Run `cargo nextest run -E 'test(design)'`. Expected: fails to compile.
-- [ ] **Step 3:** Implement. Refuse files over 64 MB and pictures over 100 million pixels before decoding.
-- [ ] **Step 4:** Run again. Expected: PASS.
-- [ ] **Step 5:** Commit: `feat: turn pictures into printable reliefs`.
+- [x] **Step 2:** Run `cargo nextest run -E 'test(design)'`. Expected: fails to compile.
+- [x] **Step 3:** Implement. Refuse files over 64 MB and pictures over 100 million pixels before decoding.
+- [x] **Step 4:** Run again. Expected: PASS.
+- [x] **Step 5:** Commit: `feat: turn pictures into printable reliefs`.
 
 ---
 
