@@ -115,6 +115,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Grouping shapes in the Design tab keeps what Prepare had set on them: settings, nozzle,
+  height ranges and modifiers. Where two shapes differ, the first one's are used and the
+  status bar says so.
 - DXF outlines that were smoothed in the drawing program are read without the frame of
   points they were made from, and shapes in SVG files can be sized in percent. Drawings
   whose blocks or `use` copies would take minutes to go through are refused with a reason.

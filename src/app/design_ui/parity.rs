@@ -160,6 +160,41 @@ fn test_the_first_pocket_keeps_what_prepare_set() {
     }
 }
 
+/// What Prepare knows about shapes stays when they are grouped.
+#[test]
+fn test_grouping_keeps_what_prepare_set() {
+    let mut app = app_with(DesignTab::default());
+    app.add_shape(Primitive::DEFAULTS[0]);
+    app.add_shape(Primitive::DEFAULTS[1]);
+    work_out(&mut app);
+    assert!(app.send_design(false), "{}", app.status);
+    let (seven, three) = (Value::Count(7), Value::Count(3));
+    assert!(app.objects[0].overrides.set("walls", seven));
+    app.mode = Mode::Design;
+    select_all(&mut app.design);
+    group(&mut app.design, GroupOp::Join);
+    for _ in 0..2 {
+        work_out(&mut app);
+        assert!(app.send_design(false), "{}", app.status);
+        assert_eq!(app.objects.len(), 1);
+        assert_eq!(app.objects[0].overrides.get("walls"), Some(seven));
+        assert!(!app.status.contains("different settings"));
+    }
+    // The first one's are used, and that is said.
+    app.mode = Mode::Design;
+    app.run_command(&Command::Undo);
+    work_out(&mut app);
+    assert!(app.send_design(false), "{}", app.status);
+    assert!(app.objects[0].overrides.set("walls", seven));
+    assert!(app.objects[1].overrides.set("walls", three));
+    app.mode = Mode::Design;
+    app.run_command(&Command::Redo);
+    work_out(&mut app);
+    assert!(app.send_design(false), "{}", app.status);
+    assert_eq!(app.objects[0].overrides.get("walls"), Some(seven));
+    assert!(app.status.contains("different settings"), "{}", app.status);
+}
+
 #[test]
 fn test_a_pocket_is_finished_on_another_page_too() {
     let mut app = app_with(DesignTab::default());

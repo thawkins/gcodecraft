@@ -1071,6 +1071,7 @@ impl GcodeCraftApp {
         };
         self.cancel_slice();
         let (mut count, mut lowered, mut too_large) = (0, 0, String::new());
+        let mut differ = Vec::new();
         let shown = sent.iter().find(|(_, p, _)| *p == active).or(sent.first());
         let shown = shown.map_or(0, |(i, _, _)| *i);
         let plates = sent.len();
@@ -1082,7 +1083,13 @@ impl GcodeCraftApp {
             self.note_changes(true);
             count += sent.objects.len();
             lowered += sent.lowered;
-            handoff::replace(plate, &mut self.objects, sent.objects);
+            let design = self.design.doc.design();
+            differ.extend(handoff::replace(
+                plate,
+                &mut self.objects,
+                sent.objects,
+                design,
+            ));
             self.selected = None;
             self.drag = Drag::None;
             self.face_hover = None;
@@ -1107,6 +1114,11 @@ impl GcodeCraftApp {
             status += &format!(
                 " {} set down on the plate; group shapes that belong together.",
                 objects(lowered)
+            );
+        }
+        for name in differ {
+            status += &format!(
+                " The shapes in \"{name}\" had different settings; those of the first are used."
             );
         }
         self.status = status + &too_large;

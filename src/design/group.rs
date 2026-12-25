@@ -437,7 +437,7 @@ pub(super) fn shared_print<'a>(bodies: impl Iterator<Item = &'a Body>) -> Overri
 
 /// One body of a group that is taken apart, put where it was seen. A shape that was
 /// stretched into something it can't be, such as an oval cylinder, becomes a plain mesh.
-fn released(member: &Body, group: &Body, scale: Vec3) -> Body {
+pub(super) fn released(member: &Body, group: &Body, scale: Vec3) -> Body {
     let mut body = member.clone();
     let even = scale.x == scale.y && scale.y == scale.z;
     let stretched = member.kind.stretched(scale, member.rotation);
