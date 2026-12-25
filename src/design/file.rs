@@ -4,7 +4,7 @@
 //! else describes are stored, each once however many bodies use it.
 
 use super::array::Pattern;
-use super::body::{Body, BodyKind};
+use super::body::{Body, BodyKind, Origin};
 use super::bundle::Bundle;
 use super::cut::Stretch;
 use super::exact::Kept;
@@ -260,6 +260,12 @@ fn body_json<'a>(body: &'a Body, shared: &mut Shared<'a>) -> Value {
     }
     if let Some(bundle) = body.bundle {
         v["bundle"] = json!(bundle.to_string());
+    }
+    if !body.origins.is_empty() {
+        let origins = body.origins.iter();
+        v["origins"] = origins
+            .map(|o| json!({"body": o.body.to_string(), "by": vec3_json(o.by)}))
+            .collect();
     }
     match &body.kind {
         BodyKind::Primitive(shape) => {
@@ -519,7 +525,10 @@ pub fn from_json(v: &Value) -> Result<Design, String> {
     design.validate().map_err(|e| e.to_string())?;
     let mut last = design.plates.iter().map(|p| p.id.0).max().unwrap_or(0);
     for body in &design.bodies {
-        body.each(0, &mut |b, _| last = last.max(b.id.0));
+        body.each(0, &mut |b, _| {
+            let gone = b.origins.iter().map(|o| o.body.0);
+            last = gone.fold(last.max(b.id.0), u32::max);
+        });
     }
     last = design.marks.iter().fold(last, |last, m| last.max(m.id.0));
     last = design.notes.iter().fold(last, |last, n| last.max(n.id.0));
@@ -716,6 +725,14 @@ fn body_from(v: &Value, read: &Read) -> Result<Body, String> {
             Some(_) => Some(text(v, "bundle")?.parse()?),
             None => None,
         },
+        origins: list(v, "origins")
+            .map(|o| {
+                Ok(Origin {
+                    body: text(o, "body")?.parse()?,
+                    by: vec3_from(o, "by", 0.0),
+                })
+            })
+            .collect::<Result<_, String>>()?,
     };
     body.clamp();
     Ok(body)

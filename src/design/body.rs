@@ -15,6 +15,15 @@ use crate::overrides::Overrides;
 /// The colour of a new body.
 pub(super) const NEW_BODY_COLOUR: [u8; 3] = [0x4a, 0x90, 0xe2];
 
+/// Another body that a body was made from, and is no more: one merged into it, or the group
+/// it was taken out of. Prepare may still know that one.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Origin {
+    pub body: BodyId,
+    /// How far its foot, the middle seen from above at the bottom, is from this body's.
+    pub by: Vec3,
+}
+
 /// What a body is made of.
 #[derive(Clone, Debug, PartialEq)]
 pub enum BodyKind {
@@ -145,6 +154,8 @@ pub struct Body {
     pub print: Overrides,
     /// The bundle it is in, which a body inside a group never is.
     pub bundle: Option<BundleId>,
+    /// What it was made from, so that it takes over what was set on those in Prepare.
+    pub origins: Vec<Origin>,
 }
 
 impl Body {
@@ -167,6 +178,7 @@ impl Body {
             locked: false,
             print: Overrides::default(),
             bundle: None,
+            origins: Vec::new(),
         }
     }
 
