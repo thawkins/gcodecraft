@@ -109,6 +109,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Closing the window with unsaved changes can be done without saving. The button for it
+  closed nothing and the question came back; it now reads "Quit without saving".
 - Picking a tool on the Design tab no longer counts as an unsaved change.
 - The README licence link now opens the project's `LICENSE` file.
 

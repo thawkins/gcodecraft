@@ -297,6 +297,8 @@ pub struct GcodeCraftApp {
     pending_project: Option<project_ui::ProjectAction>,
     /// The native window close is waiting for the unsaved-changes answer.
     close_requested: bool,
+    /// The question is answered: the window closes without asking again.
+    closing: bool,
     egui_ctx: egui::Context,
     /// The file dialog that is open, if any: its answer arrives here (`dialogs`).
     file_dialog: Option<Receiver<Option<dialogs::Picked>>>,
@@ -455,6 +457,7 @@ impl GcodeCraftApp {
             settled_fp: String::new(),
             pending_project: None,
             close_requested: false,
+            closing: false,
             egui_ctx: ctx.clone(),
             file_dialog: None,
             presets: Default::default(),
@@ -2290,7 +2293,8 @@ impl GcodeCraftApp {
     }
 
     fn handle_close_request(&mut self, ctx: &egui::Context) {
-        if self.screenshot.is_some()
+        if self.closing
+            || self.screenshot.is_some()
             || !ctx.input(|i| i.viewport().close_requested())
             || !self.has_work_to_lose()
         {
@@ -2302,6 +2306,7 @@ impl GcodeCraftApp {
 
     fn finish_close(&mut self) {
         self.close_requested = false;
+        self.closing = true;
         self.egui_ctx
             .send_viewport_cmd(egui::ViewportCommand::Close);
     }

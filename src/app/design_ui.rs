@@ -1823,6 +1823,58 @@ mod tests {
         assert_eq!(app.design.doc.design().bodies.len(), 2);
     }
 
+    /// Where `text` is written in this frame.
+    fn place_of(frame: &egui::FullOutput, text: &str) -> Option<egui::Pos2> {
+        frame.shapes.iter().find_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.text() == text => Some(t.pos + t.galley.size() / 2.0),
+            _ => None,
+        })
+    }
+
+    #[test]
+    fn test_a_changed_project_can_be_left_without_saving() {
+        let mut app = GcodeCraftApp::for_tests();
+        app.add_shape(Primitive::DEFAULTS[0]);
+        let ctx = app.egui_ctx.clone();
+        let frame = |app: &mut GcodeCraftApp, close: bool, events: Vec<egui::Event>| {
+            let mut input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            if close {
+                let window = input.viewports.entry(egui::ViewportId::ROOT).or_default();
+                window.events.push(egui::ViewportEvent::Close);
+            }
+            let mut out = ctx.run_ui(input, |ui| {
+                app.handle_close_request(ui.ctx());
+                app.discard_dialog(ui.ctx());
+            });
+            out.textures_delta.clear();
+            let root = &out.viewport_output[&egui::ViewportId::ROOT];
+            let sent = |c: &egui::ViewportCommand| root.commands.contains(c);
+            let kept = sent(&egui::ViewportCommand::CancelClose);
+            let closes = sent(&egui::ViewportCommand::Close);
+            (out, kept, closes)
+        };
+        assert!(frame(&mut app, true, vec![]).1, "asks first");
+        frame(&mut app, false, vec![]);
+        let shown = frame(&mut app, false, vec![]).0;
+        let at = place_of(&shown, "Quit without saving").expect("the button");
+        let press = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(&mut app, false, vec![egui::Event::PointerMoved(at)]);
+        frame(&mut app, false, vec![press(true)]);
+        assert!(frame(&mut app, false, vec![press(false)]).2, "closes");
+        // The window now asks to be closed: it must not be stopped again.
+        let (after, kept, _) = frame(&mut app, true, vec![]);
+        assert!(!kept);
+        assert!(place_of(&after, "Save changes?").is_none());
+    }
+
     #[test]
     fn test_an_unreadable_design_stays_in_the_project_until_it_is_let_go() {
         let file = TempProject::new("unreadable");

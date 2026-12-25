@@ -357,6 +357,10 @@ impl GcodeCraftApp {
             return;
         }
         let action = self.pending_project.clone();
+        let discard = match action {
+            Some(_) => "Don't save",
+            None => "Quit without saving",
+        };
         let mut answer: Option<u8> = None;
         egui::Modal::new(egui::Id::new("unsaved_changes"))
             .frame(crate::widgets::dialog_frame(ctx))
@@ -376,7 +380,7 @@ impl GcodeCraftApp {
                     {
                         answer = Some(0);
                     }
-                    if ui.button("Don't save").clicked() {
+                    if ui.button(discard).clicked() {
                         answer = Some(1);
                     }
                     if ui.button("Cancel").clicked() {
