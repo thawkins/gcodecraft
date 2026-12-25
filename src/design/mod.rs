@@ -22,6 +22,7 @@ pub mod flat;
 pub mod fonts;
 pub mod group;
 pub mod handoff;
+pub mod hatch;
 pub mod io;
 pub mod kernel;
 pub mod library;

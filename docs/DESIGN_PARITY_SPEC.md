@@ -80,7 +80,7 @@ gives every outline a height, so that the result is a printable solid.
 | L-bracket, U-bracket | Ready-made parts | P3, done |
 | Raster image | Relief | P12, done; section 7.1 |
 | Image mask | Intersect a relief with a shape | Main and P12, done |
-| Shade | Hatch, made from a sketch | P13, section 7.3 |
+| Shade | Hatch, made from a sketch | P13, done; section 7.3 |
 | Imported STL shadow | The STL itself, plus Outline to sketch | Main, and P10, done |
 
 A gcodekit6 gear and sprocket store a bore radius but their panel does not show it. The
@@ -110,7 +110,7 @@ because main covers them; the plan lists each one with its place in main.
 | FR-20.4 | The view shows the pointer's X and Y on the workplane, from the plate's corner; also Z when there is a workplane. | P11, done |
 | FR-20.5 | DXF ellipses, splines and blocks, and SVG `use`, open with the rest of the drawing. What is still left out is named. | P15 |
 | FR-21.1 | PNG and JPEG files become reliefs with the properties of section 7.1. | P12, done |
-| FR-21.3 | The closed areas of a sketch can be filled with a hatch (section 7.3). | P13 |
+| FR-21.3 | The closed areas of a sketch can be filled with a hatch (section 7.3). | P13, done |
 | FR-21.4 | A Print settings section holds per-object settings that travel with the object to Prepare (section 5.4). | P14 |
 | FR-22.1 | Text can use an installed font, bold, italic and several lines. When the font is not installed, a built-in one is used, a warning is shown and the stored name is kept. | P4, done |
 | FR-23.1 | Tree supports can be had from the Design tab (not from gcodekit6; plan P17 has the open choice). | P17 |
@@ -221,7 +221,7 @@ Rules at handoff:
 | Cut, Copy, Paste, Rotate | The same | P9, done |
 | Convert to Path, Convert to Rectangle | Outline to sketch, To rectangle | P10, done |
 | Divide, Join | Sketch lines are separate pieces, and join where their ends meet | Main |
-| Shade | Hatch | P13 |
+| Shade | Hatch | P13, done |
 
 ### 6.3 Keys
 

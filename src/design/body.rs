@@ -6,7 +6,7 @@ use super::paint::Paint;
 use super::parts::Part;
 use super::primitive::{within, Primitive, MAX_SIZE_MM};
 use super::relief::Relief;
-use super::solid::SketchSolid;
+use super::solid::{Making, SketchSolid};
 use super::{BodyId, BundleId, PlateId};
 use crate::geometry::{Bounds, Vec3};
 use crate::model::Mesh;
@@ -59,7 +59,8 @@ impl BodyKind {
             Self::Part(_) => true,
             // It has far too many faces.
             Self::Relief(_) => false,
-            Self::Primitive(_) | Self::Group(_) | Self::Sketch(_) => false,
+            Self::Sketch(solid) => matches!(solid.making(), Making::Hatch(_)),
+            Self::Primitive(_) | Self::Group(_) => false,
         }
     }
 

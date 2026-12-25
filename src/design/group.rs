@@ -577,7 +577,7 @@ impl Design {
         self.group(&[id], made)
     }
 
-    /// Gives a mesh or a ready-made part an exact shape with flat faces, so that it can be
+    /// Gives a mesh, a ready-made part or a hatch an exact shape with flat faces, so that it can be
     /// rounded and hollowed. Does nothing to other bodies. It can take a moment.
     pub fn make_exact(&mut self, id: BodyId) -> Result<(), String> {
         let Some(body) = self.body_mut(id).filter(|b| b.kind.is_inexact()) else {

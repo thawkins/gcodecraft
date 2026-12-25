@@ -1,6 +1,7 @@
 //! How a sketch is written in a project file.
 
 use super::file::{list, number, text, vec3_from};
+use super::hatch::Hatch;
 use super::sketch::{Curve, Form, Rule, Sketch, Vec2};
 use super::solid::{Making, SketchSolid, Spindle};
 use super::underlay::{Picture, Underlay};
@@ -120,6 +121,13 @@ pub fn solid_to_json(solid: &SketchSolid) -> Value {
         Making::Loft { straight, .. } => {
             json!({ "kind": "loft", "straight": straight, "others": others })
         }
+        Making::Hatch(hatch) => json!({
+            "kind": "hatch",
+            "height": hatch.height,
+            "line": hatch.line,
+            "per_inch": hatch.per_inch,
+            "upright": hatch.upright,
+        }),
     };
     json!({
         "sketch": to_json(solid.sketch()),
@@ -159,6 +167,12 @@ pub fn solid_from(v: &Value) -> Result<SketchSolid, String> {
             through: others,
             straight: flag("straight"),
         },
+        "hatch" => Making::Hatch(Hatch {
+            height: number(making, "height"),
+            line: number(making, "line"),
+            per_inch: number(making, "per_inch"),
+            upright: flag("upright"),
+        }),
         other => return Err(format!("\"{other}\" is not a known way to make a solid.")),
     };
     let scale: Vec3 = vec3_from(v, "scale", 1.0);

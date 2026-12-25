@@ -30,7 +30,7 @@ P3 to P16 were compared with the code at `c18a11d` (main `0c2ebef` merged). What
 | P10 Outline to sketch | Done |
 | P11 View | Done; gallery and grid settings dropped |
 | P12 Image reliefs | Done; mask dropped |
-| P13 Hatches | Kept, as a way to make a solid from a sketch |
+| P13 Hatches | Done, as a way to make a solid from a sketch |
 | P14 Print settings in Design | Kept |
 | P15 SVG and DXF | Smaller: only the kinds of content main leaves out |
 | P16 Acceptance and documents | Smaller |

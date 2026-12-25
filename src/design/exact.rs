@@ -421,6 +421,9 @@ fn pyramid(radius: f32, sides: u32, height: f32) -> Result<Solid, String> {
 
 /// A body made from a sketch, with its middle at the origin.
 fn from_sketch(solid: &SketchSolid) -> Result<Vec<Solid>, String> {
+    if let Making::Hatch(_) = solid.making() {
+        return Err(NOT_EXACT.into());
+    }
     let by = solid.even_scale().map(f64::from).ok_or(UNEVEN)?;
     let mut making = solid.making().clone();
     if let Making::Extrude { height, .. } = &mut making {
@@ -546,6 +549,8 @@ fn made(sketch: &Sketch, making: &Making) -> Result<Vec<Solid>, String> {
             let holes: Vec<Solid> = (1..=holes).map(&skin).collect::<Result<_, _>>()?;
             solids = join(&[skin(0)?], &holes)?;
         }
+        // Its many lines are only ever triangles.
+        Making::Hatch(_) => return Err(NOT_EXACT.into()),
     }
     Ok(solids)
 }

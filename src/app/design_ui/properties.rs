@@ -277,8 +277,8 @@ impl DesignTab {
                     );
                     array_fields(ui, &mut new);
                     super::cutting::amount_field(ui, &mut new);
-                    super::solids::making_fields(ui, &mut new);
-                    refused = super::parts::part_fields(ui, &mut new);
+                    refused = super::solids::making_fields(ui, &mut new);
+                    refused = super::parts::part_fields(ui, &mut new).or(refused.take());
                     super::reliefs::relief_fields(ui, &mut new, self.nozzle);
                     super::edges::feature_fields(ui, &mut new);
                 });

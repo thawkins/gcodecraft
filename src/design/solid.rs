@@ -5,6 +5,7 @@ use super::body::{Body, BodyKind};
 use super::exact;
 use super::flat;
 use super::group::{factors, scaled, Surface};
+use super::hatch::Hatch;
 use super::parts::Part;
 use super::pieces::check_lines;
 use super::primitive::{within, Primitive, MAX_SIZE_MM, MIN_SIZE_MM};
@@ -74,6 +75,18 @@ pub enum Making {
         through: Vec<Sketch>,
         straight: bool,
     },
+    /// Filled with lines.
+    Hatch(Hatch),
+}
+
+/// A size in this range that keeps its sign.
+pub(super) fn signed_size(v: f32, most: f32, least: f32) -> f32 {
+    let size = within(v.abs(), least, most, least);
+    if v < 0.0 {
+        -size
+    } else {
+        size
+    }
 }
 
 impl Making {
@@ -84,13 +97,14 @@ impl Making {
             Self::Revolve { .. } => "Revolved shape",
             Self::Sweep { .. } => "Sweep",
             Self::Loft { .. } => "Loft",
+            Self::Hatch(_) => "Hatch",
         }
     }
 
     /// The sketches besides the first one.
     pub fn others(&self) -> &[Sketch] {
         match self {
-            Self::Extrude { .. } | Self::Revolve { .. } => &[],
+            Self::Extrude { .. } | Self::Revolve { .. } | Self::Hatch(_) => &[],
             Self::Sweep { path } => std::slice::from_ref(path),
             Self::Loft { through, .. } => through,
         }
@@ -98,7 +112,7 @@ impl Making {
 
     fn others_mut(&mut self) -> &mut [Sketch] {
         match self {
-            Self::Extrude { .. } | Self::Revolve { .. } => &mut [],
+            Self::Extrude { .. } | Self::Revolve { .. } | Self::Hatch(_) => &mut [],
             Self::Sweep { path } => std::slice::from_mut(path),
             Self::Loft { through, .. } => through,
         }
@@ -106,20 +120,36 @@ impl Making {
 
     /// Brings its numbers into their allowed ranges.
     fn clamp(&mut self) {
-        let sized = |v: f32, most: f32, least: f32| {
-            let size = within(v.abs(), least, most, least);
-            if v < 0.0 {
-                -size
-            } else {
-                size
-            }
-        };
         match self {
-            Self::Extrude { height, .. } => *height = sized(*height, MAX_SIZE_MM, MIN_SIZE_MM),
-            Self::Revolve { degrees, .. } => *degrees = sized(*degrees, 360.0, 1.0),
+            Self::Extrude { height, .. } => {
+                *height = signed_size(*height, MAX_SIZE_MM, MIN_SIZE_MM)
+            }
+            Self::Revolve { degrees, .. } => *degrees = signed_size(*degrees, 360.0, 1.0),
+            Self::Hatch(hatch) => hatch.clamp(),
             Self::Sweep { .. } | Self::Loft { .. } => {}
         }
         self.others_mut().iter_mut().for_each(Sketch::clamp);
+    }
+
+    /// How far it is pulled up from the sheet, when that is all that makes it high.
+    fn height_mut(&mut self) -> Option<&mut f32> {
+        match self {
+            Self::Extrude { height, .. } => Some(height),
+            Self::Hatch(hatch) => Some(&mut hatch.height),
+            Self::Revolve { .. } | Self::Sweep { .. } | Self::Loft { .. } => None,
+        }
+    }
+
+    /// The same, with what is measured across the sheet stretched by these factors, but not
+    /// the other sketches.
+    fn stretched(&self, by: Vec3) -> Self {
+        match self {
+            Self::Hatch(hatch) => Self::Hatch(hatch.stretched(by)),
+            Self::Extrude { .. }
+            | Self::Revolve { .. }
+            | Self::Sweep { .. }
+            | Self::Loft { .. } => self.clone(),
+        }
     }
 }
 
@@ -143,7 +173,13 @@ impl SketchSolid {
         making.clamp();
         sketch.plane = BasePlane::Plate.into();
         sketch.solid = None;
-        let mesh = exact::sketch_mesh(&sketch, &making)?;
+        let mesh = match &making {
+            Making::Hatch(hatch) => hatch.mesh(&sketch)?,
+            Making::Extrude { .. }
+            | Making::Revolve { .. }
+            | Making::Sweep { .. }
+            | Making::Loft { .. } => exact::sketch_mesh(&sketch, &making)?,
+        };
         check_triangles(mesh.triangles().len()).map_err(|e| e.to_string())?;
         let (result, middle) = Surface::checked(mesh)?;
         let solid = Self {
@@ -165,8 +201,14 @@ impl SketchSolid {
         &self.making
     }
 
-    /// How much it was stretched since it was made. The height of an extrusion changes
-    /// instead.
+    /// How it is made, with the numbers that can be measured on it as it is now: the lines
+    /// of a stretched hatch are wider.
+    pub fn seen_making(&self) -> Making {
+        self.making.stretched(self.scale)
+    }
+
+    /// How much it was stretched since it was made. The height of an extrusion or a hatch
+    /// changes instead.
     pub fn scale(&self) -> Vec3 {
         self.scale
     }
@@ -175,7 +217,10 @@ impl SketchSolid {
     pub fn even_scale(&self) -> Option<f32> {
         let by = self.scale;
         let same = |a: f32, b: f32| (a - b).abs() <= 1e-4 * a;
-        let upright = matches!(self.making, Making::Extrude { .. }) || same(by.x, by.z);
+        let upright = match self.making {
+            Making::Extrude { .. } | Making::Hatch(_) => true,
+            Making::Revolve { .. } | Making::Sweep { .. } | Making::Loft { .. } => same(by.x, by.z),
+        };
         (same(by.x, by.y) && upright).then_some(by.x)
     }
 
@@ -205,7 +250,7 @@ impl SketchSolid {
             scale: factors(self.result.size(), size),
             ..self.clone()
         };
-        if let Making::Extrude { height, .. } = &mut new.making {
+        if let Some(height) = new.making.height_mut() {
             let by = Vec3::new(1.0, 1.0, std::mem::replace(&mut new.scale.z, 1.0));
             if by.z != 1.0 {
                 *height *= by.z;
@@ -250,14 +295,16 @@ impl SketchSolid {
 }
 
 impl Body {
-    /// Makes the solid anew in another way; its sketch stays where it is. Gives the reason
-    /// when it can't be.
+    /// Makes the solid anew in another way, with numbers as in `seen_making`; its sketch
+    /// stays where it is. Gives the reason when it can't be.
     pub fn set_making(&mut self, making: Making) -> Result<(), String> {
         let BodyKind::Sketch(solid) = &self.kind else {
             return Ok(());
         };
         let sheet = solid.sheet(self);
-        let new = SketchSolid::of(solid.sketch.clone(), making, solid.scale)?;
+        let by = solid.scale;
+        let making = making.stretched(Vec3::new(1.0 / by.x, 1.0 / by.y, 1.0));
+        let new = SketchSolid::of(solid.sketch.clone(), making, by)?;
         self.position = sheet.point(scaled(new.middle, new.scale));
         self.kind = BodyKind::Sketch(new);
         Ok(())
@@ -314,6 +361,11 @@ impl Design {
         degrees: f32,
     ) -> Result<BodyId, String> {
         self.make_solid(sketch, Making::Revolve { about, degrees }, &[])
+    }
+
+    /// As `extrude`, but fills the closed areas of the sketch with lines.
+    pub fn hatch(&mut self, sketch: SketchId, hatch: Hatch) -> Result<BodyId, String> {
+        self.make_solid(sketch, Making::Hatch(hatch), &[])
     }
 
     /// As `extrude`, but leads the sketch along the line in another one, which goes into the
@@ -522,7 +574,7 @@ impl Design {
             return Ok(());
         };
         // The sketch has the size of the body; what goes with it gets that too.
-        let mut making = solid.making.clone();
+        let mut making = solid.seen_making();
         let by = solid.scale.x;
         for other in making.others_mut() {
             other.plane.base = other.plane.base * by;

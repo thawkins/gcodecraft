@@ -23,6 +23,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Outline to sketch in the Design tab, which makes a sketch of what the selected shapes cover
   seen from above, with round parts as circles and arcs, and To rectangle, which puts one
   flat rectangle in their place. Both are in the right-click menu and the command search.
+- Hatch in the Design tab, beside Extrude: fills the closed outlines of a sketch with
+  parallel raised lines, or grooves when it is a hole. Height, line width, lines per inch
+  and direction can be changed afterwards, and it follows its sketch.
 - Reliefs in the Design tab: "Relief from a picture" on the Shapes card makes a height map
   of a PNG or JPEG file, thick where it is dark, with a lowest and highest place, a
   resolution, and four ways to dither it into two heights. Intersect clips one to a shape.
