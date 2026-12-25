@@ -1878,6 +1878,24 @@ mod tests {
     }
 
     #[test]
+    fn test_closing_goes_before_a_new_project_that_waits_for_a_save() {
+        let mut app = GcodeCraftApp::for_tests();
+        app.add_shape(Primitive::DEFAULTS[0]);
+        app.close_requested = true;
+        let file = TempProject::new("closing");
+        let (tx, rx) = std::sync::mpsc::channel();
+        let answer = dialogs::Picked::SaveProject {
+            path: file.0.clone(),
+            then: Some(project_ui::ProjectAction::New),
+        };
+        assert!(tx.send(Some(answer)).is_ok());
+        app.file_dialog = Some(rx);
+        app.poll_file_dialog();
+        assert!(app.closing && !app.close_requested);
+        assert_eq!(app.design.doc.design().bodies.len(), 1);
+    }
+
+    #[test]
     fn test_closing_a_minimised_window_asks_about_unsaved_work() {
         let mut app = GcodeCraftApp::for_tests();
         app.add_shape(Primitive::DEFAULTS[0]);

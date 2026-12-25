@@ -78,10 +78,12 @@ impl GcodeCraftApp {
             Some(Picked::SaveProject { path, then }) => {
                 let closing = self.close_requested;
                 self.save_to(&crate::project::with_project_extension(path));
-                if let Some(action) = then.filter(|_| !self.has_unsaved_changes()) {
-                    self.run(action);
-                } else if closing && !self.has_unsaved_changes() {
-                    self.finish_close();
+                // Closing the window goes before a New or Open that was still waiting.
+                match then {
+                    _ if self.has_unsaved_changes() => {}
+                    _ if closing => self.finish_close(),
+                    Some(action) => self.run(action),
+                    None => {}
                 }
             }
             Some(Picked::Export { path, bytes, notes }) => self.write_export(&path, &bytes, &notes),
