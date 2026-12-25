@@ -450,6 +450,11 @@ pub(super) mod tests {
     impl Card {
         fn new(tab: DesignTab) -> Self {
             let (ctx, texts) = (egui::Context::default(), Vec::new());
+            // As in the app.
+            theme::apply(&ctx);
+            ctx.options_mut(|o| {
+                o.input_options.surrender_focus_on = egui::SurrenderFocusOn::Presses;
+            });
             let mut card = Self {
                 ctx,
                 tab,
@@ -580,8 +585,9 @@ pub(super) mod tests {
         let card = Card::new(one_box());
         let at = |text: &str| card.texts.iter().find(|(t, _)| t == text).expect(text).1.y;
         let height = at("Colour") - at("Name");
-        // It was 272: a row for each of the nine numbers.
-        assert!(height < 272.0 - 6.0 * 20.0, "{height}");
+        // A row for each of the nine numbers took six of these more.
+        let row = at("Size") - at("Position");
+        assert!(height < 6.0 * row, "{height}, of {row} each");
     }
 
     #[test]
@@ -637,6 +643,127 @@ pub(super) mod tests {
                     assert_eq!(numbers_of(&card), was, "one step");
                 }
             }
+        }
+    }
+
+    const ALL_UNITS: [Units; 3] = [Units::Millimetres, Units::Inches, Units::Fractions];
+    /// The room on the card in the narrowest panel, and as the panel is at first.
+    const ROOM: [f32; 2] = [290.0, 380.0];
+
+    fn card_with(width: f32, units: Units, change: impl Fn(&mut Body)) -> Card {
+        let mut tab = one_box();
+        tab.change(|d| change(&mut d.bodies[0]));
+        tab.settle();
+        let mut card = Card::new(tab);
+        super::super::viewing::set_units(&card.ctx, units);
+        card.width = width;
+        card.frame(Vec::new());
+        card.frame(Vec::new());
+        card
+    }
+
+    #[test]
+    fn test_a_drag_goes_on_when_the_number_gets_longer() {
+        for (label, least) in [("Position X", 25.0), ("Size Z", 25.0), ("Rotate Z", 40.0)] {
+            for width in ROOM {
+                for units in ALL_UNITS {
+                    for way in [1.0, -1.0] {
+                        let mut card = card_with(width, units, |b| {
+                            b.resize(Vec3::new(95.0, 95.0, 95.0));
+                            b.position.x = -15.0;
+                            b.rotation.z = 95.0 * way;
+                        });
+                        let name = format!("{label} at {width} in {units:?}, {way}");
+                        let was = numbers_of(&card);
+                        let below = text_at(&card, "Hole");
+                        let from = card.field(label);
+                        let press = |pressed, pos| egui::Event::PointerButton {
+                            pos,
+                            button: egui::PointerButton::Primary,
+                            pressed,
+                            modifiers: egui::Modifiers::NONE,
+                        };
+                        card.frame(vec![egui::Event::PointerMoved(from)]);
+                        card.frame(vec![press(true, from)]);
+                        let mut at = from;
+                        for _ in 0..70 {
+                            at.x += way;
+                            card.frame(vec![egui::Event::PointerMoved(at)]);
+                            assert_eq!(text_at(&card, "Hole"), below, "{name}: it jumps");
+                        }
+                        card.frame(vec![press(false, at)]);
+                        card.frame(Vec::new());
+                        let far = numbers_of(&card).into_iter().zip(was);
+                        let far = far.fold(0.0, |far: f32, (a, b)| far.max((a - b).abs()));
+                        assert!(far > least, "{name}: only {far}");
+                        card.tab.undo();
+                        assert_eq!(numbers_of(&card), was, "{name}: one step");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn test_a_click_after_typing_a_long_number_goes_where_it_was_aimed() {
+        for width in ROOM {
+            for units in ALL_UNITS {
+                let mut card = card_with(width, units, |_| {});
+                card.write("Size X", "1234.56 mm");
+                card.write("Size Z", "77 mm");
+                card.enter();
+                let size = card.tab.doc.design().bodies[0].kind.size();
+                let right = Vec3::new(1234.56, 12.0, 77.0);
+                assert!(
+                    (size - right).length() < 0.01,
+                    "{width}, {units:?}: {size:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn test_the_first_panel_has_room_for_a_row() {
+        for units in ALL_UNITS {
+            let card = card_with(ROOM[1], units, |b| {
+                b.resize(Vec3::new(119.59, 120.25, 219.87));
+                b.position = Vec3::new(-229.59, -120.25, 119.87);
+                b.rotation = Vec3::new(-359.5, -120.5, 359.5);
+            });
+            for row in ["Position", "Size", "Rotate"] {
+                let fields = AXES.map(|axis| card.field(&format!("{row} {axis}")));
+                let level = fields.iter().all(|f| f.y == fields[0].y);
+                assert!(level, "{row} in {units:?}: {fields:?}");
+            }
+            assert!(card.right <= ROOM[1], "{units:?}: {}", card.right);
+        }
+    }
+
+    #[test]
+    fn test_each_step_of_an_array_has_its_own_field() {
+        use crate::design::array::Pattern;
+        let step = Vec3::new(30.0, 0.0, 0.0);
+        let line = |step| Pattern::Line { count: 2, step };
+        let grid = |x, y| Pattern::Grid {
+            counts: [2, 2],
+            steps: [x, y],
+        };
+        for (pattern, axis, want) in [
+            (line(step), "X", line(Vec3::new(41.0, 0.0, 0.0))),
+            (line(step), "Y", line(Vec3::new(30.0, 41.0, 0.0))),
+            (line(step), "Z", line(Vec3::new(30.0, 0.0, 41.0))),
+            (grid(30.0, 31.0), "X", grid(41.0, 31.0)),
+            (grid(30.0, 31.0), "Y", grid(30.0, 41.0)),
+        ] {
+            let mut tab = one_box();
+            let id = tab.doc.design().bodies[0].id;
+            let array = tab.change(|d| d.repeat(id, pattern)).flatten();
+            tab.selection.set(Some(array.expect("an array")));
+            let mut card = Card::new(tab);
+            card.write(&format!("Step {axis}"), "41");
+            card.enter();
+            let bodies = &card.tab.doc.design().bodies;
+            assert_eq!(bodies[0].pattern(), Some(want), "{axis}");
         }
     }
 

@@ -137,42 +137,67 @@ fn axis_fields(ui: &mut Ui, label: &str, values: &mut [&mut f32], what: AxisValu
     const GAP: f32 = 5.0;
     // How wide a field is when there is room.
     const WIDE: f32 = 78.0;
+    // Less than elsewhere, for three to fit.
+    const PADDING: f32 = 4.0;
     ui.label(label);
+    let row = ui.id().with(("axes", label));
     let font = egui::TextStyle::Button.resolve(ui.style());
-    let padding = ui.spacing().button_padding;
-    let mut least = ui.spacing().interact_size.x;
-    let mut height = ui.spacing().interact_size.y;
-    for value in &*values {
-        let text = what.text(ui, **value);
+    let wide = |text: String| {
         let galley = ui.painter().layout_no_wrap(text, font.clone(), theme::TEXT);
-        least = least.max(galley.size().x + 2.0 * padding.x);
-        height = height.max(galley.size().y + 2.0 * padding.y);
-    }
-    let least = least.ceil();
+        galley.size() + 2.0 * egui::vec2(PADDING, ui.spacing().button_padding.y)
+    };
+    // As long as most get, so that the row looks the same with all of those, or longer when
+    // there is a longer one.
+    let usual = wide(match what {
+        AxisValue::Length { .. } => what.text(ui, 299.87),
+        AxisValue::Angle => what.text(ui, -359.5),
+    });
+    let height = usual.y.max(ui.spacing().interact_size.y);
+    let texts = values.iter().map(|v| wide(what.text(ui, **v)).x);
+    let least = texts.fold(usual.x, f32::max).ceil();
     // Each takes its letter, its field and the gaps behind them; there is none at the end.
     let room = ui.available_width() + GAP;
     let around = LETTER + 2.0 * GAP;
-    let beside = ((room / (around + least)).max(1.0) as usize).min(AXES.len());
-    let width = least.max((room / AXES.len() as f32 - around).min(WIDE).floor());
+    let fit = ((room / (around + least)).max(1.0) as usize).min(AXES.len());
+    // Nothing moves away from the mouse or from where it is typed.
+    let field = |axis: &str| row.with(axis);
+    let busy = ui.input(|i| i.pointer.any_down())
+        || ui.memory(|m| m.focused()).is_some_and(|id| {
+            let ids: Option<[egui::Id; 3]> = ui.data(|d| d.get_temp(row.with("fields")));
+            ids.is_some_and(|ids| ids.contains(&id))
+        });
+    let held: Option<(f32, usize)> = ui.data(|d| d.get_temp(row));
+    let held = held.filter(|(was, _)| busy && (was - room).abs() < 1.0);
+    let beside = held.map_or(fit, |(_, beside)| beside);
+    ui.data_mut(|d| d.insert_temp(row, (room, beside)));
+    let width = (room / AXES.len() as f32 - around).min(WIDE.max(least));
+    let width = width.max(if beside < AXES.len() { least } else { 0.0 });
     let mut changed = false;
+    let mut ids = [row; 3];
     ui.vertical(|ui| {
-        let mut axes = AXES.into_iter();
+        let mut axes = AXES.into_iter().zip(&mut ids);
         for values in values.chunks_mut(beside) {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = GAP;
-                // As wide while it is typed in, so that the others stay where they are.
-                ui.spacing_mut().interact_size.x = width;
+                ui.spacing_mut().button_padding.x = PADDING;
+                // As wide while it is typed in, unless the text gets longer.
+                ui.spacing_mut().interact_size.x = width.floor();
                 for value in values {
-                    let Some((name, colour)) = axes.next() else {
+                    let Some(((axis, colour), id)) = axes.next() else {
                         return;
                     };
-                    let name = egui::Label::new(egui::RichText::new(name).color(colour));
+                    let name = egui::Label::new(egui::RichText::new(axis).color(colour));
                     let name = ui.add_sized([LETTER, height], name);
-                    changed |= what.field(ui, value).labelled_by(name.id).changed();
+                    // Its own id, whichever line it is on.
+                    let own = egui::UiBuilder::new().id(field(axis));
+                    let shown = ui.scope_builder(own, |ui| what.field(ui, value)).inner;
+                    changed |= shown.changed();
+                    *id = shown.labelled_by(name.id).id;
                 }
             });
         }
     });
+    ui.data_mut(|d| d.insert_temp(row.with("fields"), ids));
     ui.end_row();
     changed
 }

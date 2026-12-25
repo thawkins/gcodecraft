@@ -650,6 +650,10 @@ Not in gcodekit6. The card has a row for each number, so it is taller than the w
 | `test_nothing_is_cut_off_in_a_narrow_panel` | the least panel width, inches, -1234.567: every field lies inside the panel |
 | `test_each_field_changes_only_its_own_axis` | wide and narrow, one undo step each |
 | `test_several_shapes_move_along_one_axis_at_a_time` | with angles that differ, still shown as mixed |
+| `test_a_drag_goes_on_when_the_number_gets_longer` | nothing moves on the card meanwhile |
+| `test_a_click_after_typing_a_long_number_goes_where_it_was_aimed` | X typed, then Z clicked |
+| `test_the_first_panel_has_room_for_a_row` | all units, numbers up to 300 mm |
+| `test_each_step_of_an_array_has_its_own_field` | a line and a grid |
 | `test_tab_goes_from_x_to_y_to_z` | typing a size, Tab, the next one |
 
 - [ ] **Step 2:** Run `cargo nextest run -E 'test(design_ui)'`. Expected: the new tests fail.
