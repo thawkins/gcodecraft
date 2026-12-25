@@ -1,7 +1,9 @@
 //! Making solids from sketches in the window, and changing them.
 
+use super::viewing::units_of;
 use super::*;
-use crate::design::primitive::MAX_SIZE_MM;
+use crate::design::hatch::{Hatch, PER_INCH};
+use crate::design::primitive::{MAX_SIZE_MM, MIN_SIZE_MM};
 use crate::design::solid::{Making, Spindle};
 use crate::design::SketchId;
 
@@ -12,6 +14,7 @@ pub(super) struct Solids {
     about: Spindle,
     degrees: f32,
     straight: bool,
+    hatch: Hatch,
     /// The sketches to sweep along or loft through.
     pub(super) with: Vec<SketchId>,
 }
@@ -24,6 +27,7 @@ impl Default for Solids {
             about: Spindle::default(),
             degrees: 360.0,
             straight: false,
+            hatch: Hatch::default(),
             with: Vec::new(),
         }
     }
@@ -46,6 +50,24 @@ fn turn_fields(ui: &mut Ui, about: &mut Spindle, degrees: &mut f32) {
     }
 }
 
+fn hatch_fields(ui: &mut Ui, hatch: &mut Hatch) {
+    length_value(ui, &mut hatch.height, 0.05, 2, -MAX_SIZE_MM..=MAX_SIZE_MM)
+        .on_hover_text("How high the lines are. Below zero they go down from the sheet");
+    ui.label("high");
+    length_value(ui, &mut hatch.line, 0.02, 2, MIN_SIZE_MM..=MAX_SIZE_MM)
+        .on_hover_text("How wide each line is");
+    ui.label("wide");
+    let field = egui::DragValue::new(&mut hatch.per_inch).speed(0.1);
+    let field = field.range(PER_INCH[0]..=PER_INCH[1]).max_decimals(3);
+    ui.add(field.update_while_editing(false).suffix(" per inch"))
+        .on_hover_text("How many lines there are to an inch");
+    let apart = units_of(ui.ctx()).text(hatch.spacing(), 3);
+    dim(ui, &format!("{apart} apart"));
+    for (upright, name) in [(false, "Horizontal"), (true, "Vertical")] {
+        ui.selectable_value(&mut hatch.upright, upright, name);
+    }
+}
+
 impl DesignTab {
     /// The buttons that make a solid of the open sketch.
     pub(super) fn solid_buttons(&mut self, ui: &mut Ui, sketch: SketchId) {
@@ -56,13 +78,19 @@ impl DesignTab {
         });
         let with = self.solids.with.clone();
         let now = &mut self.solids;
-        let (mut extrude, mut revolve, mut sweep, mut loft) = (false, false, false, false);
+        let (mut extrude, mut hatch) = (false, false);
+        let (mut revolve, mut sweep, mut loft) = (false, false, false);
         ui.horizontal_wrapped(|ui| {
             let button = ui.button("Extrude");
             extrude = button
                 .on_hover_text("Pull the outline up into a solid")
                 .clicked();
             height_field(ui, &mut now.height, &mut now.both);
+        });
+        ui.horizontal_wrapped(|ui| {
+            let hint = "Fill the outline with parallel lines";
+            hatch = ui.button("Hatch").on_hover_text(hint).clicked();
+            hatch_fields(ui, &mut now.hatch);
         });
         ui.horizontal_wrapped(|ui| {
             let hint = "Turn the outline about a line of its sheet";
@@ -82,9 +110,11 @@ impl DesignTab {
                 .on_hover_text("A loft goes straight from sketch to sketch");
         });
         let (height, both, about, degrees) = (now.height, now.both, now.about, now.degrees);
-        let straight = now.straight;
+        let (straight, lines) = (now.straight, now.hatch);
         if extrude {
             self.make_solid(|d| d.extrude(sketch, height, both));
+        } else if hatch {
+            self.make_solid(|d| d.hatch(sketch, lines));
         } else if revolve {
             self.make_solid(|d| d.revolve(sketch, about, degrees));
         } else if sweep {
@@ -142,12 +172,14 @@ impl DesignTab {
     }
 }
 
-/// How a body was made from its sketch, to adjust.
-pub(super) fn making_fields(ui: &mut Ui, body: &mut Body) {
+/// How a body was made from its sketch, to adjust. Gives the reason when it can't be made
+/// with the new numbers; it stays as it was then.
+pub(super) fn making_fields(ui: &mut Ui, body: &mut Body) -> Option<String> {
     let BodyKind::Sketch(solid) = &body.kind else {
-        return;
+        return None;
     };
-    let mut making = solid.making().clone();
+    let now = solid.seen_making();
+    let mut making = now.clone();
     ui.horizontal_wrapped(|ui| match &mut making {
         Making::Extrude { height, both } => {
             ui.label("Pulled up by");
@@ -161,10 +193,11 @@ pub(super) fn making_fields(ui: &mut Ui, body: &mut Body) {
         Making::Loft { straight, .. } => {
             ui.checkbox(straight, "Straight from sketch to sketch");
         }
+        Making::Hatch(hatch) => hatch_fields(ui, hatch),
     });
-    if making != *solid.making() {
-        // INTENTIONAL: a shape that can't be made stays as it was.
-        let _ = body.set_making(making);
+    match making == now {
+        true => None,
+        false => body.set_making(making).err(),
     }
 }
 
@@ -219,6 +252,29 @@ mod tests {
         let plate = (2400.0 - 64.0 * pi) * 6.0;
         assert!((volume(0) / plate - 1.0).abs() < 5e-3);
         assert!((volume(1) / (96.0 * pi * 5.0) - 1.0).abs() < 5e-3);
+    }
+
+    #[test]
+    fn test_a_hatch_is_made_as_one_step_and_says_why_it_cannot_be() {
+        let mut tab = DesignTab::default();
+        let sketch = draw(&mut tab, |s| {
+            s.add_rectangle(Vec2::new(0.0, 0.0), Vec2::new(30.0, 20.0));
+        });
+        let solid = Hatch {
+            line: 1.6,
+            ..Hatch::default()
+        };
+        tab.make_solid(|d| d.hatch(sketch, solid));
+        let why = tab.take_refusal().expect("a reason");
+        assert!(why.contains("wide"), "{why}");
+        assert_eq!(tab.doc.design().sketches.len(), 1);
+        let lines = tab.solids.hatch;
+        assert!((lines.height, lines.line, lines.spacing()) == (0.6, 0.8, 1.6));
+        tab.make_solid(|d| d.hatch(sketch, lines));
+        assert_eq!(tab.undo_name().as_deref(), Some("Added Hatch"));
+        tab.undo();
+        assert!(tab.doc.design().bodies.is_empty());
+        assert_eq!(tab.doc.design().sketches.len(), 1);
     }
 
     #[test]

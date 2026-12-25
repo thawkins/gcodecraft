@@ -9,6 +9,7 @@
 use super::project_ui::ProjectAction;
 use super::GcodeCraftApp;
 use crate::design::io::Imported;
+use crate::design::relief::Relief;
 use std::path::PathBuf;
 use std::sync::mpsc;
 
@@ -18,6 +19,8 @@ pub(super) enum Picked {
     Models(Vec<PathBuf>),
     /// Models read for the design.
     DesignModels(Imported),
+    /// A picture read for the design as a relief, with its file's name.
+    Relief(String, Relief),
     /// Something the dialog's thread could not do, and why.
     Failed(String),
     /// A project to open.
@@ -69,15 +72,18 @@ impl GcodeCraftApp {
         match answer {
             Some(Picked::Models(paths)) => self.load_paths(&paths),
             Some(Picked::DesignModels(imported)) => self.add_imported(imported),
+            Some(Picked::Relief(name, relief)) => self.add_relief(name, relief),
             Some(Picked::Failed(why)) => self.status = why,
             Some(Picked::OpenProject(path)) => self.open_project(&path),
             Some(Picked::SaveProject { path, then }) => {
                 let closing = self.close_requested;
                 self.save_to(&crate::project::with_project_extension(path));
-                if let Some(action) = then.filter(|_| !self.has_unsaved_changes()) {
-                    self.run(action);
-                } else if closing && !self.has_unsaved_changes() {
-                    self.finish_close();
+                // Closing the window goes before a New or Open that was still waiting.
+                match then {
+                    _ if self.has_unsaved_changes() => {}
+                    _ if closing => self.finish_close(),
+                    Some(action) => self.run(action),
+                    None => {}
                 }
             }
             Some(Picked::Export { path, bytes, notes }) => self.write_export(&path, &bytes, &notes),

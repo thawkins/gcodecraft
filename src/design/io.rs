@@ -299,9 +299,8 @@ pub fn write(
 ) -> Result<Vec<u8>, String> {
     let parts = |shapes: Vec<Shape>| {
         let mut parts: Vec<Part> = shapes.into_iter().map(Shape::into_part).collect();
-        let points = parts.iter_mut().flat_map(|p| &mut p.mesh.triangles);
-        for v in points.flatten() {
-            *v = *v + origin;
+        for part in &mut parts {
+            part.mesh = std::mem::take(&mut part.mesh).moved(origin);
         }
         parts
     };
@@ -328,7 +327,7 @@ pub fn join_overlapping(shapes: Vec<Shape>, by_colour: bool) -> Result<Vec<Shape
             let (other_shape, other_bounds, other) = &joined[i];
             let shares = (!by_colour || other_shape.colour == shape.colour)
                 && boxes_meet(&bounds, other_bounds)
-                && !solid.intersection(other).to_mesh().triangles.is_empty();
+                && !solid.intersection(other).to_mesh().triangles().is_empty();
             if !shares {
                 i += 1;
                 continue;
@@ -367,7 +366,7 @@ pub fn join_overlapping(shapes: Vec<Shape>, by_colour: bool) -> Result<Vec<Shape
         if let Some(left) = left {
             shape.mesh = left.to_mesh();
         }
-        if !shape.mesh.triangles.is_empty() {
+        if !shape.mesh.triangles().is_empty() {
             done.push(shape);
         }
     }
@@ -625,10 +624,10 @@ mod tests {
         };
         let mut open = cube.clone();
         // One triangle alone can't be closed.
-        open.mesh.triangles.truncate(1);
+        open.mesh = Mesh::new(cube.mesh.triangles()[..1].to_vec());
         let stl = |p: &Part| formats::write_stl(std::slice::from_ref(p));
         let mut holed = cube.clone();
-        holed.mesh.triangles.remove(0);
+        holed.mesh = Mesh::new(cube.mesh.triangles()[1..].to_vec());
         let paths = [
             folder.file("one.stl", &stl(&cube)),
             folder.file("torn.stl", &stl(&open)),

@@ -248,7 +248,7 @@ fn seen_from(view: &ViewOf, meshes: &[&Mesh], edges: &[Edges]) -> lineart::Lines
         .map(|ends| ends.map(|p| view.place(p)))
         .filter(|[a, b]| (a[0] - b[0]).hypot(a[1] - b[1]) > 1e-3)
         .collect();
-    let triangles = meshes.iter().flat_map(|m| &m.triangles);
+    let triangles = meshes.iter().flat_map(|m| m.triangles());
     let facing = triangles.filter(|t| {
         let normal = (t[1] - t[0]).cross(t[2] - t[0]);
         normal.dot(view.towards) > 0.0

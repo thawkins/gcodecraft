@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::design::drawing::{snapped, trim, Pen, Stroke, MAX_SIDES};
+use crate::design::handoff;
 use crate::design::pieces::Piece;
 use crate::design::primitive::MAX_SIZE_MM;
 use crate::design::sketch::{Form, Rule, Sketch, Vec2};
@@ -159,6 +160,11 @@ impl DesignTab {
             Some(at) => self.place(at),
             None => Some(format!("Type {}, such as 20, 45.", now.stroke.typed_hint())),
         }
+    }
+
+    /// Whether numbers typed over the view are the size of what is being drawn.
+    pub(super) fn takes_sizes(&self) -> bool {
+        self.tool == Tool::Sketch && self.sketching.stroke.pen.draws()
     }
 
     /// With the Sketch tool: numbers typed over the view are the size of what is being
@@ -520,6 +526,48 @@ impl DesignTab {
         self.settle();
         self.sketching.take_pen(Pen::Pick);
         refused
+    }
+
+    /// Makes a sketch of the outline of the selected bodies, as one undo step, and opens it.
+    /// Says what went wrong, if anything did.
+    pub(super) fn outline_selected(&mut self) -> Option<String> {
+        match self.convert(Design::outline_to_sketch) {
+            Ok(id) => {
+                self.open_sketch(Some(id));
+                None
+            }
+            Err(why) => Some(why),
+        }
+    }
+
+    /// Puts one rectangle in the place of the selected bodies, as one undo step, and selects
+    /// it. Says what went wrong, if anything did.
+    pub(super) fn selected_to_rectangle(&mut self) -> Option<String> {
+        match self.convert(Design::replace_by_rectangle) {
+            Ok(id) => {
+                self.selection.set(Some(id));
+                None
+            }
+            Err(why) => Some(why),
+        }
+    }
+
+    /// Makes something of the selected bodies' finished shapes, as one undo step.
+    fn convert<T>(
+        &mut self,
+        make: impl FnOnce(&mut Design, &[BodyId], &Scene) -> Result<T, String>,
+    ) -> Result<T, String> {
+        self.settle();
+        self.scene.update(&self.doc);
+        if !self.scene.is_current(&self.doc) {
+            return Err(handoff::NOT_READY.into());
+        }
+        // On a copy, so that nothing counts as changed when it can't be made.
+        let mut design = self.doc.design().clone();
+        let made = make(&mut design, self.selection.ids(), &self.scene)?;
+        let changed = self.try_change(|d| *d = design);
+        self.settle();
+        changed.map(|()| made).map_err(|e| e.to_string())
     }
 
     /// Lays a picture under the open sketch, or under a new one, as one undo step.

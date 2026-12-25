@@ -32,7 +32,7 @@ impl ShapeIcon {
         // out. The slack keeps lines that lie on the shape.
         let in_sight = |[a, b]: &[Vec3; 2]| {
             let to_line = (*a + *b) * 0.5 - view.eye;
-            PlacedObject::face_hit_triangles(&mesh.triangles, view.eye, to_line)
+            PlacedObject::face_hit_triangles(mesh.triangles(), view.eye, to_line)
                 .is_none_or(|(_, along)| along > 0.99)
         };
         let lines: Vec<[Pos2; 2]> = Edges::of(&mesh)

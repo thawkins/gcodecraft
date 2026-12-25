@@ -55,13 +55,13 @@ impl Stretch {
         let (base, moved) = (from + self.through, self.along * self.by);
         let height = |p: Vec3| (p - base).dot(self.along);
         let beyond = |p: Vec3| height(p) > ON_PLANE_MM;
-        let mut triangles: Vec<Triangle> = Vec::with_capacity(mesh.triangles.len());
+        let mut triangles: Vec<Triangle> = Vec::with_capacity(mesh.triangles().len());
         let mut add = |t: Triangle| {
             if t[0] != t[1] && t[1] != t[2] && t[2] != t[0] {
                 triangles.push(t);
             }
         };
-        for t in &mesh.triangles {
+        for t in mesh.triangles() {
             // What the plane leaves of the triangle on both sides, and where its outline
             // goes through the plane: first up, then down.
             let (mut low, mut high) = (Vec::with_capacity(4), Vec::with_capacity(4));
@@ -93,7 +93,7 @@ impl Stretch {
                 add([q, p + moved, q + moved]);
             }
         }
-        Mesh { triangles }
+        Mesh::new(triangles)
     }
 }
 
@@ -470,11 +470,11 @@ mod tests {
         let body = design.body(id).expect("the group");
         let after = body.solid().expect("a solid").to_mesh();
         assert!(is_watertight(&after));
-        assert!(after.triangles.len() * 2 < before.triangles.len());
+        assert!(after.triangles().len() * 2 < before.triangles().len());
         // Every point there was is still near an edge of the new shape.
         let edges = || {
             let of = |t: &Triangle| [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])];
-            after.triangles.iter().flat_map(of)
+            after.triangles().iter().flat_map(of)
         };
         let off = |p: &Vec3| {
             let to = |(a, b): (Vec3, Vec3)| {
@@ -484,7 +484,7 @@ mod tests {
             edges().map(to).fold(f32::MAX, f32::min)
         };
         let most = before
-            .triangles
+            .triangles()
             .iter()
             .flatten()
             .map(off)

@@ -96,7 +96,7 @@ mod tests {
     /// The nearest and farthest a body reaches in front of a face.
     fn reach(body: &Body, face: &Face) -> (f32, f32) {
         let mesh = body.placed_mesh();
-        let past = mesh.triangles.iter().flatten();
+        let past = mesh.triangles().iter().flatten();
         let past = past.map(|p| (*p - face.middle).dot(face.normal));
         past.fold((f32::MAX, f32::MIN), |(low, high), d| {
             (low.min(d), high.max(d))
@@ -106,12 +106,12 @@ mod tests {
     #[test]
     fn test_a_body_touches_each_face_it_is_set_down_on() {
         let target = turned_box().placed_mesh();
-        for i in 0..target.triangles.len() {
-            let face = Face::of(&target.triangles, i).expect("a face");
+        for i in 0..target.triangles().len() {
+            let face = Face::of(target.triangles(), i).expect("a face");
             for sink in [false, true] {
                 let mut body = block(8.0, 6.0, 12.0);
                 let mesh = body.placed_mesh();
-                let by = set_down(&[&mesh.triangles], face.middle, face.normal, sink);
+                let by = set_down(&[mesh.triangles()], face.middle, face.normal, sink);
                 body.position = body.position + by.expect("a move");
                 let (near, far) = reach(&body, &face);
                 let touching = if sink { far } else { near };
@@ -148,14 +148,14 @@ mod tests {
         let mut start = block(12.0, 9.0, 7.0);
         start.rotation = Vec3::new(-20.0, 15.0, 80.0);
         let mesh = start.placed_mesh();
-        for i in 0..still.triangles.len() {
-            let target = Face::of(&still.triangles, i).expect("a face");
-            for j in 0..mesh.triangles.len() {
-                let face = Face::of(&mesh.triangles, j).expect("a face");
+        for i in 0..still.triangles().len() {
+            let target = Face::of(still.triangles(), i).expect("a face");
+            for j in 0..mesh.triangles().len() {
+                let face = Face::of(mesh.triangles(), j).expect("a face");
                 for centred in [false, true] {
                     let mut body = start.clone();
                     face_to_face(&mut body, &face, &target, 0.4, centred);
-                    let now = Face::of(&body.placed_mesh().triangles, j).expect("a face");
+                    let now = Face::of(body.placed_mesh().triangles(), j).expect("a face");
                     let (near, _) = reach(&body, &target);
                     assert!((near - 0.4).abs() < 5e-3, "{i} {j}: {near}");
                     assert!(now.normal.dot(target.normal) < -0.999_99);
@@ -172,7 +172,7 @@ mod tests {
         let mesh = body.placed_mesh();
         let point = Vec3::new(3.0, 4.0, 20.0);
         let up = Vec3::new(0.0, 0.0, 1.0);
-        let by = |sink| set_down(&[&mesh.triangles], point, up, sink).expect("a move");
+        let by = |sink| set_down(&[mesh.triangles()], point, up, sink).expect("a move");
         assert!((by(false) - Vec3::new(3.0, 4.0, 20.0)).length() < 1e-4);
         assert!((by(true) - Vec3::new(3.0, 4.0, 8.0)).length() < 1e-4);
         assert!(set_down(&[], point, up, false).is_none());
@@ -180,12 +180,12 @@ mod tests {
 
     #[test]
     fn test_each_face_of_a_turned_box_can_be_laid_on_the_plate() {
-        let faces = turned_box().placed_mesh().triangles.len();
+        let faces = turned_box().placed_mesh().triangles().len();
         for i in 0..faces {
             let mut body = turned_box();
-            let face = Face::of(&body.placed_mesh().triangles, i).expect("a face");
+            let face = Face::of(body.placed_mesh().triangles(), i).expect("a face");
             lay_down(&mut body, face.normal);
-            let laid = body.placed_mesh().triangles[i];
+            let laid = body.placed_mesh().triangles()[i];
             assert!(laid.iter().all(|p| p.z.abs() < 5e-3), "face {i}: {laid:?}");
             assert_eq!((body.position.x, body.position.y), (5.0, -8.0));
         }

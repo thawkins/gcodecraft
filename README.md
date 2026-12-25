@@ -15,14 +15,17 @@ printer or slicer maker.
 
 **Designing models**
 - The Design tab builds models from nine basic shapes, moved, sized and turned with
-  on-screen handles or exact numbers.
+  on-screen handles or exact numbers. Flat shapes are dragged out with the Draw tool, as
+  solids or as pockets.
 - Group shapes, with holes cut out of solids; intersect, merge and mirror them. Round,
   bevel and hollow them, split them, or draw sketches and pull them up into solids.
-- Ready-made parts with adjustable sizes: threads, screws, gears, hinges, boxes with lids,
-  Gridfinity bins, text and more.
+- Ready-made parts with adjustable sizes: threads, screws, gears, sprockets, timing pulleys,
+  brackets, hinges, boxes with lids, Gridfinity bins, text in any installed font and more.
+- Pictures become reliefs, and sketches can be filled with hatch lines.
+- Print settings such as walls and infill can be set on a shape while designing it.
 - A print check for thin walls and overhangs, face colours, several plates, and lengths in
   mm or inches. Ctrl+K finds any command by name.
-- Import STL, OBJ, 3MF and STEP files as shapes, and export the design in the same formats,
+- Import STL, OBJ, 3MF and STEP files as shapes and SVG and DXF drawings as sketches, and export the design in the same formats,
   its outline as SVG or DXF, the view as SVG or PNG, and a 1:1 drawing as PDF or SVG.
 - One click sends the design to Prepare or slices it. The design is saved in the project.
 

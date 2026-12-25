@@ -9,6 +9,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Flat shapes on the Parts card of the Design tab: rectangle or slot, circle, ellipse,
+  line, triangle and polygon, each with a height, an offset and Keep original to leave
+  only a wall; rectangles, triangles and polygons can have round or chamfered corners.
+  Sizing one in the view changes its own numbers.
+- A Draw tool (D) in the Design tab that drags those flat shapes out on the plate or the
+  workplane, as a solid or as a pocket cut out of the solid under it.
+- Sprockets for the usual roller chains, timing pulleys with simple teeth, L- and
+  U-brackets, and a list of standard modules for gears in the Design tab.
+- Cut, copy and paste in the Design tab (Ctrl+X, C, V), also between plates and projects.
+  The right-click menu has them too, and pastes where it was opened; it now selects the
+  shape it opens on.
+- Outline to sketch in the Design tab, which makes a sketch of what the selected shapes cover
+  seen from above, with round parts as circles and arcs, and To rectangle, which puts one
+  flat rectangle in their place. Both are in the right-click menu and the command search.
+- Hatch in the Design tab, beside Extrude: fills the closed outlines of a sketch with
+  parallel raised lines, or grooves when it is a hole. Height, line width, lines per inch
+  and direction can be changed afterwards, and it follows its sketch.
+- Reliefs in the Design tab: "Relief from a picture" on the Shapes card makes a height map
+  of a PNG or JPEG file, thick where it is dark, with a lowest and highest place, a
+  resolution, and four ways to dither it into two heights. Intersect clips one to a shape.
+- Numbers in the window have at most three decimals. Files keep their full precision.
+- The Design view zooms with + and -, "Fit to shapes" in the command search (Ctrl+K) shows
+  all of the selection or of all shapes, and the pointer's place is written at the lower left.
+- Quick turns by 45, 90 and 180 degrees in the right-click menu, keys to align shapes
+  (Alt+L, R, T, O, C, V) and Ctrl+G to bundle them.
+- A shape in the Design tab can have print settings of its own, such as its walls and
+  infill, on the Properties card. They go with it to Prepare and win over a value set there
+  for the same setting; other settings made in Prepare stay when the design is sent again.
+- With several shapes selected in the Design tab, the Properties card moves, turns and
+  colours all of them, makes them holes, and changes the measurements they have in common;
+  `---` stands for a value that differs. "Lock X to Y" keeps a shape's proportions while a
+  size is typed.
+- Text and name tags in the Design tab can use any installed font, bold and italic, and
+  have several lines (Shift+Enter). A font that is missing on another computer is named
+  in a warning, and the text is shown in a built-in font.
 - Added the MIT `LICENSE` file to the project root.
 - Chose the geometry kernel for the planned Design tab (`manifold-rust`) and added its
   test suite. Release downloads now carry its licence in a `licenses` folder.
@@ -33,7 +68,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   rectangles, polygons and smooth curves, with typed sizes, and trimmed; lengths,
   angles and radii can be fixed, and lines or circles kept equal. A
   photo can be put under a sketch to draw over, or its dark parts traced into lines. SVG and
-  DXF drawings open as sketches. Files named after `--design` open in the design. A sketch
+  DXF drawings open as sketches, with DXF ellipses, splines and blocks and SVG `use`. Files named after `--design` open in the design. A sketch
   can be pulled up into a solid, turned about a line, led along a path or stretched on
   through other sketches, and the solid follows later changes to it. The Parts card
   adds threads, screws and nuts, holes for inserts and magnets, a box with a lid that
@@ -72,8 +107,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A manual for designing, slicing and printing parts, `docs/DESIGN_MANUAL.md`, with six
   worked examples and screenshots.
 
+### Changed
+
+- The Design tab's Properties card is about a third shorter: X, Y and Z of the position,
+  the size, the rotation, the pivot and an array's steps share a row, each with its letter
+  in the colour of its axis. In a narrow panel they go on below each other.
+- Large models answer how big they are and where they stand at once: every mesh keeps the
+  box around it instead of going through all its triangles again.
+
 ### Fixed
 
+- DXF outlines that were smoothed in the drawing program are read without the frame of
+  points they were made from, and shapes in SVG files can be sized in percent. Drawings
+  whose blocks or `use` copies would take minutes to go through are refused with a reason.
+- Nothing can be added beside a design that could not be read until a new one is started;
+  it was left out of the saved project.
+- Keys no longer change the project behind the "Save changes?" question.
+- Small solid areas are printed wherever they are on a layer, such as the floor of a pocket
+  in the middle of a plate. When the nozzle was farther from such an area than the area is
+  wide, its lines were left out, and the pocket had no floor.
+- Closing the window with unsaved changes can be done without saving. The button for it
+  closed nothing and the question came back; it now reads "Quit without saving".
+- Closing a minimised or covered window asks about unsaved changes instead of losing them.
+- Separate parts on a plate are finished one by one on each layer. The nozzle went round
+  all of them once for each kind of line, and each crossing could leave a string.
+- Tree supports hold up sloping undersides, such as the bottom of a ball, where there were
+  none, also steep ones inside a support enforcer, and every overhang where several are
+  above each other. Branches stand on slopes of the model instead of ending in the air, and
+  joined branches stay slim, so they take less plastic. Large flat overhangs slice much
+  faster with them.
 - Picking a tool on the Design tab no longer counts as an unsaved change.
 - The Edges tool now picks visible edges anywhere in the view, not only near its middle.
 - The README licence link now opens the project's `LICENSE` file.

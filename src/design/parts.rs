@@ -2,6 +2,7 @@
 //! part is one table entry: its measurements, sizes to pick from, and how it is built.
 
 mod boxes;
+mod brackets;
 mod decor;
 mod fasteners;
 mod gears;
@@ -9,6 +10,7 @@ mod gridfinity;
 mod hinges;
 mod plates;
 mod pockets;
+mod profiles;
 mod pulleys;
 mod shaping;
 mod thread;
@@ -16,10 +18,11 @@ mod writing;
 
 use super::body::{Body, BodyKind};
 use super::check_triangles;
-use super::group::Surface;
-use super::kernel::is_watertight;
+use super::group::{Surface, ALIKE};
+use super::kernel::{is_watertight, Kernel, RustManifold};
+use super::sketch::Vec2;
 use super::{BodyId, Design};
-use crate::geometry::Vec3;
+use crate::geometry::{Bounds, Vec3};
 use crate::model::Mesh;
 
 /// What kind of number a measurement is, with the least and most it can be.
@@ -35,6 +38,9 @@ pub enum What {
     /// Something typed, kept as the values' text: a sort can have one of these. This is
     /// what a new part has.
     Text(&'static str),
+    /// The name of an installed font family, kept as the values' family; empty for none. A
+    /// sort can have one of these.
+    Family,
 }
 
 /// One measurement of a part.
@@ -76,6 +82,10 @@ pub struct Preset {
     values: &'static [f64],
 }
 
+const fn preset(name: &'static str, values: &'static [f64]) -> Preset {
+    Preset { name, values }
+}
+
 /// One sort of part.
 #[derive(Debug)]
 pub struct Sort {
@@ -103,6 +113,12 @@ impl PartialEq for Sort {
 
 /// Every sort of part, in the order of the window.
 pub static SORTS: &[&Sort] = &[
+    &profiles::RECTANGLE,
+    &profiles::CIRCLE,
+    &profiles::ELLIPSE,
+    &profiles::LINE,
+    &profiles::TRIANGLE,
+    &profiles::POLYGON,
     &fasteners::STUD,
     &fasteners::TAPPED_HOLE,
     &fasteners::HEX_SCREW,
@@ -120,7 +136,9 @@ pub static SORTS: &[&Sort] = &[
     &gears::SPUR,
     &gears::WORM,
     &gears::WHEEL,
+    &gears::SPROCKET,
     &pulleys::BELT,
+    &pulleys::TIMING,
     &pulleys::V_GROOVE,
     &pulleys::ROPE,
     &plates::PATTERN_PLATE,
@@ -128,6 +146,8 @@ pub static SORTS: &[&Sort] = &[
     &plates::HOLE_RING,
     &plates::FAN_GRILLE,
     &plates::FAN_DUCT,
+    &brackets::ANGLE,
+    &brackets::CHANNEL,
     &writing::TEXT,
     &writing::NAME_TAG,
     &decor::SPRING,
@@ -135,12 +155,19 @@ pub static SORTS: &[&Sort] = &[
     &decor::CUTTER,
 ];
 
+/// The flat shapes, which can be dragged out on the plate.
+pub fn flat_sorts() -> impl Iterator<Item = &'static Sort> {
+    let flat = |s: &&Sort| s.family == profiles::FAMILY;
+    SORTS.iter().copied().filter(flat)
+}
+
 /// The measurements of one part, in the order of its sort's fields.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Values {
     sort: &'static Sort,
     numbers: Vec<f64>,
     text: String,
+    family: String,
 }
 
 impl Values {
@@ -148,13 +175,15 @@ impl Values {
         let numbers = sort.fields.iter().map(|f| f.new).collect();
         let typed = |f: &Field| match f.what {
             What::Text(new) => Some(new),
-            What::Length(..) | What::Count(..) | What::Angle(..) | What::Choice(_) => None,
+            What::Length(..) | What::Count(..) | What::Angle(..) => None,
+            What::Choice(_) | What::Family => None,
         };
         let text = sort.fields.iter().find_map(typed).unwrap_or_default();
         Self {
             sort,
             numbers,
             text: text.into(),
+            family: String::new(),
         }
     }
 
@@ -169,6 +198,22 @@ impl Values {
 
     pub fn set_text(&mut self, text: &str) {
         self.text = text.into();
+    }
+
+    /// The installed font family that was picked, which another computer may not have.
+    /// Empty for the program's own fonts.
+    pub fn family(&self) -> &str {
+        &self.family
+    }
+
+    /// What is wrong with the font of a text, if anything is.
+    pub fn font_problem(&self) -> Option<String> {
+        let has_font = self.sort.fields.iter().any(|f| f.what == What::Family);
+        has_font.then(|| writing::font_problem(self))?
+    }
+
+    pub fn set_family(&mut self, family: &str) {
+        self.family = family.into();
     }
 
     /// The fields with their numbers, to change.
@@ -192,6 +237,13 @@ impl Values {
         if let Some((_, now)) = field {
             *now = value;
         }
+    }
+
+    /// The outline of a flat shape, around the middle of its numbers.
+    pub fn outline(&self) -> Result<Vec<Vec<Vec2>>, String> {
+        let mesh = (self.sort.build)(self)?;
+        let middle = f64::from(mesh.bounds().center().z);
+        Ok(RustManifold::from_mesh(&mesh)?.section(middle).outlines())
     }
 
     /// Takes over a size that can be bought.
@@ -218,7 +270,7 @@ impl Values {
             *value = match field.what {
                 What::Length(least, most) | What::Angle(least, most) => v.clamp(least, most),
                 What::Count(least, most) => v.round().clamp(least.into(), most.into()),
-                What::Text(_) => 0.0,
+                What::Text(_) | What::Family => 0.0,
                 What::Choice(names) => v.round().clamp(0.0, names.len() as f64 - 1.0),
             };
         }
@@ -248,7 +300,7 @@ impl Part {
     pub fn of(mut values: Values, mirrored: bool) -> Result<Self, String> {
         values.clamp();
         let mesh = (values.sort.build)(&values)?;
-        check_triangles(mesh.triangles.len()).map_err(|e| e.to_string())?;
+        check_triangles(mesh.triangles().len()).map_err(|e| e.to_string())?;
         let (result, middle) = Surface::checked(mesh)?;
         if !is_watertight(result.mesh()) {
             return Err("The part does not stay closed with these measurements.".into());
@@ -260,6 +312,21 @@ impl Part {
             middle,
         };
         Ok(if mirrored { part.mirrored() } else { part })
+    }
+
+    /// A flat rectangle of this size, or the reason why it can't have it.
+    pub fn rectangle(size: Vec3) -> Result<Self, String> {
+        let mut values = Values::new(&profiles::RECTANGLE);
+        for (key, mm) in [("x", size.x), ("y", size.y), ("height", size.z)] {
+            values.set(key, mm.into());
+        }
+        let part = Self::of(values, false)?;
+        // A side at its limit can be a rounding error past it.
+        let off = part.size() - size;
+        match [off.x, off.y, off.z].iter().all(|v| v.abs() < 1e-3) {
+            true => Ok(part),
+            false => Err("A flat rectangle can be 0.01 to 1000 mm on each side.".into()),
+        }
     }
 
     pub fn values(&self) -> &Values {
@@ -278,13 +345,19 @@ impl Part {
         self.result.mesh().clone()
     }
 
-    /// The same as high as this, when it has a length to change. Its other measurements
-    /// stay: a stretched thread would fit nothing.
+    /// The box around it once it is turned.
+    pub(super) fn bounds(&self, rotation: Vec3) -> Bounds {
+        self.result.bounds_when(ALIKE, rotation)
+    }
+
+    /// The same as high as this, when it has a length to change, and for a flat shape as
+    /// wide and deep. Other measurements stay: a stretched thread would fit nothing.
     pub fn with_size(&self, size: Vec3) -> Self {
         let Some(key) = self.values.sort.tall else {
             return self.clone();
         };
         let mut values = self.values.clone();
+        profiles::sized(&mut values, self.size(), size);
         let more = f64::from(size.z - self.size().z);
         values.set(key, values.get(key) + more);
         Self::of(values, self.mirrored).unwrap_or_else(|_| self.clone())
@@ -316,6 +389,31 @@ impl Body {
 }
 
 impl Design {
+    /// Adds a part with its foot at this place on the workplane, or on the plate when there
+    /// is none, turned by so many degrees there.
+    pub fn add_part_at(
+        &mut self,
+        values: Values,
+        foot: Vec3,
+        degrees: f32,
+        hole: bool,
+    ) -> Result<BodyId, String> {
+        let part = Part::of(values, false)?;
+        let rotation = Vec3::new(0.0, 0.0, degrees);
+        let middle = foot + part.middle.turned(rotation);
+        let label = part.values.sort.label;
+        let id = self.add_body(label.into(), BodyKind::Part(part), middle);
+        let plane = self.workplane;
+        if let Some(body) = self.body_mut(id) {
+            body.rotation = rotation;
+            body.hole = hole;
+            if let Some(plane) = plane {
+                plane.place(body);
+            }
+        }
+        Ok(id)
+    }
+
     /// Adds a new part standing on the workplane, or at the middle of the active plate.
     pub fn add_part(&mut self, sort: &'static Sort) -> Result<BodyId, String> {
         let part = Part::of(Values::new(sort), false)?;
@@ -341,7 +439,6 @@ impl Design {
 
 #[cfg(test)]
 mod tests {
-    use super::super::kernel::{Kernel, RustManifold};
     use super::super::{file, DesignDoc};
     use super::*;
 
@@ -394,6 +491,39 @@ mod tests {
         assert!(DesignDoc::new(design).is_ok());
         v["bodies"][0]["part"] = "cog".into();
         assert!(file::from_json(&v).is_err_and(|e| e.contains("cog")));
+    }
+
+    #[test]
+    fn test_the_family_name_survives_saving_and_older_texts_open_unchanged() {
+        let mut design = Design::default();
+        let id = design.add_part(&writing::TEXT).expect("a text");
+        let plain = file::to_json(&design);
+        let mut older = plain.clone();
+        let params = older["bodies"][0]["params"].as_object_mut();
+        let params = params.expect("the measurements");
+        for key in ["family", "bold", "italic"] {
+            assert!(params.remove(key).is_some(), "{key}");
+        }
+        let back = file::from_json(&older).expect("a design");
+        assert_eq!(back.bodies, design.bodies);
+        assert_eq!(back.bodies[0].kind.size(), design.bodies[0].kind.size());
+
+        let body = design.body_mut(id).expect("a body");
+        let BodyKind::Part(part) = &body.kind else {
+            panic!("a part");
+        };
+        let mut values = part.values().clone();
+        values.set_family("No Such Font");
+        // With a letter that only the missing font has.
+        values.set_text("two\nlines \u{e01}");
+        body.set_part(values).expect("a text");
+        let back = file::from_json(&file::to_json(&design)).expect("a design");
+        assert_eq!(back.bodies, design.bodies);
+        let BodyKind::Part(part) = &back.bodies[0].kind else {
+            panic!("a part");
+        };
+        assert_eq!(part.values().family(), "No Such Font");
+        assert_eq!(part.values().text(), "two\nlines \u{e01}");
     }
 
     #[test]

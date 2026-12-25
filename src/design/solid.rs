@@ -3,12 +3,17 @@
 
 use super::body::{Body, BodyKind};
 use super::exact;
-use super::group::{factors, scaled, Surface};
-use super::primitive::{within, MAX_SIZE_MM, MIN_SIZE_MM};
+use super::flat;
+use super::group::{factors, scaled, shared_print, Surface};
+use super::hatch::Hatch;
+use super::parts::Part;
+use super::pieces::check_lines;
+use super::primitive::{within, Primitive, MAX_SIZE_MM, MIN_SIZE_MM};
+use super::scene::{Evaluated, Scene};
 use super::sketch::{Form, Sketch, Vec2};
 use super::workplane::{BasePlane, Workplane};
 use super::{check_triangles, BodyId, Design, SketchId};
-use crate::geometry::Vec3;
+use crate::geometry::{Bounds, Vec3};
 use crate::model::{rotation_inside, rotation_mirrored, rotation_undone, Mesh};
 
 /// The line that a revolved outline turns about.
@@ -70,6 +75,18 @@ pub enum Making {
         through: Vec<Sketch>,
         straight: bool,
     },
+    /// Filled with lines.
+    Hatch(Hatch),
+}
+
+/// A size in this range that keeps its sign.
+pub(super) fn signed_size(v: f32, most: f32, least: f32) -> f32 {
+    let size = within(v.abs(), least, most, least);
+    if v < 0.0 {
+        -size
+    } else {
+        size
+    }
 }
 
 impl Making {
@@ -80,13 +97,14 @@ impl Making {
             Self::Revolve { .. } => "Revolved shape",
             Self::Sweep { .. } => "Sweep",
             Self::Loft { .. } => "Loft",
+            Self::Hatch(_) => "Hatch",
         }
     }
 
     /// The sketches besides the first one.
     pub fn others(&self) -> &[Sketch] {
         match self {
-            Self::Extrude { .. } | Self::Revolve { .. } => &[],
+            Self::Extrude { .. } | Self::Revolve { .. } | Self::Hatch(_) => &[],
             Self::Sweep { path } => std::slice::from_ref(path),
             Self::Loft { through, .. } => through,
         }
@@ -94,7 +112,7 @@ impl Making {
 
     fn others_mut(&mut self) -> &mut [Sketch] {
         match self {
-            Self::Extrude { .. } | Self::Revolve { .. } => &mut [],
+            Self::Extrude { .. } | Self::Revolve { .. } | Self::Hatch(_) => &mut [],
             Self::Sweep { path } => std::slice::from_mut(path),
             Self::Loft { through, .. } => through,
         }
@@ -102,20 +120,36 @@ impl Making {
 
     /// Brings its numbers into their allowed ranges.
     fn clamp(&mut self) {
-        let sized = |v: f32, most: f32, least: f32| {
-            let size = within(v.abs(), least, most, least);
-            if v < 0.0 {
-                -size
-            } else {
-                size
-            }
-        };
         match self {
-            Self::Extrude { height, .. } => *height = sized(*height, MAX_SIZE_MM, MIN_SIZE_MM),
-            Self::Revolve { degrees, .. } => *degrees = sized(*degrees, 360.0, 1.0),
+            Self::Extrude { height, .. } => {
+                *height = signed_size(*height, MAX_SIZE_MM, MIN_SIZE_MM)
+            }
+            Self::Revolve { degrees, .. } => *degrees = signed_size(*degrees, 360.0, 1.0),
+            Self::Hatch(hatch) => hatch.clamp(),
             Self::Sweep { .. } | Self::Loft { .. } => {}
         }
         self.others_mut().iter_mut().for_each(Sketch::clamp);
+    }
+
+    /// How far it is pulled up from the sheet, when that is all that makes it high.
+    fn height_mut(&mut self) -> Option<&mut f32> {
+        match self {
+            Self::Extrude { height, .. } => Some(height),
+            Self::Hatch(hatch) => Some(&mut hatch.height),
+            Self::Revolve { .. } | Self::Sweep { .. } | Self::Loft { .. } => None,
+        }
+    }
+
+    /// The same, with what is measured across the sheet stretched by these factors, but not
+    /// the other sketches.
+    fn stretched(&self, by: Vec3) -> Self {
+        match self {
+            Self::Hatch(hatch) => Self::Hatch(hatch.stretched(by)),
+            Self::Extrude { .. }
+            | Self::Revolve { .. }
+            | Self::Sweep { .. }
+            | Self::Loft { .. } => self.clone(),
+        }
     }
 }
 
@@ -139,8 +173,14 @@ impl SketchSolid {
         making.clamp();
         sketch.plane = BasePlane::Plate.into();
         sketch.solid = None;
-        let mesh = exact::sketch_mesh(&sketch, &making)?;
-        check_triangles(mesh.triangles.len()).map_err(|e| e.to_string())?;
+        let mesh = match &making {
+            Making::Hatch(hatch) => hatch.mesh(&sketch)?,
+            Making::Extrude { .. }
+            | Making::Revolve { .. }
+            | Making::Sweep { .. }
+            | Making::Loft { .. } => exact::sketch_mesh(&sketch, &making)?,
+        };
+        check_triangles(mesh.triangles().len()).map_err(|e| e.to_string())?;
         let (result, middle) = Surface::checked(mesh)?;
         let solid = Self {
             sketch,
@@ -161,8 +201,14 @@ impl SketchSolid {
         &self.making
     }
 
-    /// How much it was stretched since it was made. The height of an extrusion changes
-    /// instead.
+    /// How it is made, with the numbers that can be measured on it as it is now: the lines
+    /// of a stretched hatch are wider.
+    pub fn seen_making(&self) -> Making {
+        self.making.stretched(self.scale)
+    }
+
+    /// How much it was stretched since it was made. The height of an extrusion or a hatch
+    /// changes instead.
     pub fn scale(&self) -> Vec3 {
         self.scale
     }
@@ -171,7 +217,10 @@ impl SketchSolid {
     pub fn even_scale(&self) -> Option<f32> {
         let by = self.scale;
         let same = |a: f32, b: f32| (a - b).abs() <= 1e-4 * a;
-        let upright = matches!(self.making, Making::Extrude { .. }) || same(by.x, by.z);
+        let upright = match self.making {
+            Making::Extrude { .. } | Making::Hatch(_) => true,
+            Making::Revolve { .. } | Making::Sweep { .. } | Making::Loft { .. } => same(by.x, by.z),
+        };
         (same(by.x, by.y) && upright).then_some(by.x)
     }
 
@@ -190,13 +239,18 @@ impl SketchSolid {
         self.result.stretched(self.scale)
     }
 
+    /// The box around the finished shape once it is turned.
+    pub(super) fn bounds(&self, rotation: Vec3) -> Bounds {
+        self.result.bounds_when(self.scale, rotation)
+    }
+
     /// The same made this size.
     pub fn with_size(&self, size: Vec3) -> Self {
         let mut new = Self {
             scale: factors(self.result.size(), size),
             ..self.clone()
         };
-        if let Making::Extrude { height, .. } = &mut new.making {
+        if let Some(height) = new.making.height_mut() {
             let by = Vec3::new(1.0, 1.0, std::mem::replace(&mut new.scale.z, 1.0));
             if by.z != 1.0 {
                 *height *= by.z;
@@ -241,14 +295,19 @@ impl SketchSolid {
 }
 
 impl Body {
-    /// Makes the solid anew in another way; its sketch stays where it is. Gives the reason
-    /// when it can't be.
+    /// Makes the solid anew in another way, with numbers as in `seen_making`; its sketch
+    /// stays where it is. Gives the reason when it can't be.
     pub fn set_making(&mut self, making: Making) -> Result<(), String> {
         let BodyKind::Sketch(solid) = &self.kind else {
             return Ok(());
         };
         let sheet = solid.sheet(self);
-        let new = SketchSolid::of(solid.sketch.clone(), making, solid.scale)?;
+        let by = solid.scale;
+        let making = making.stretched(Vec3::new(1.0 / by.x, 1.0 / by.y, 1.0));
+        if matches!(&making, Making::Hatch(h) if h.is_out_of_range()) {
+            return Err("The lines can't be that size on a hatch stretched this much.".into());
+        }
+        let new = SketchSolid::of(solid.sketch.clone(), making, by)?;
         self.position = sheet.point(scaled(new.middle, new.scale));
         self.kind = BodyKind::Sketch(new);
         Ok(())
@@ -277,6 +336,14 @@ fn put_back(sheet: &Workplane, sketch: &Sketch) -> Workplane {
     }
 }
 
+/// The box around these shapes.
+fn around(shapes: &[(&Body, &Evaluated)]) -> Bounds {
+    let corners = shapes
+        .iter()
+        .flat_map(|(_, s)| [s.bounds.min, s.bounds.max]);
+    Bounds::of(corners)
+}
+
 impl Design {
     fn sketch(&self, id: SketchId) -> Result<&Sketch, String> {
         let found = self.sketches.iter().find(|s| s.id == id);
@@ -297,6 +364,11 @@ impl Design {
         degrees: f32,
     ) -> Result<BodyId, String> {
         self.make_solid(sketch, Making::Revolve { about, degrees }, &[])
+    }
+
+    /// As `extrude`, but fills the closed areas of the sketch with lines.
+    pub fn hatch(&mut self, sketch: SketchId, hatch: Hatch) -> Result<BodyId, String> {
+        self.make_solid(sketch, Making::Hatch(hatch), &[])
     }
 
     /// As `extrude`, but leads the sketch along the line in another one, which goes into the
@@ -345,7 +417,7 @@ impl Design {
             position: sheet.point(solid.middle),
             rotation: sheet.rotation,
             kind: BodyKind::Sketch(solid),
-            ..Body::new(body, plate, super::primitive::Primitive::DEFAULTS[0])
+            ..Body::new(body, plate, Primitive::DEFAULTS[0])
         });
         self.sketches
             .retain(|s| s.id != id && !others.contains(&s.id));
@@ -419,6 +491,82 @@ impl Design {
         Ok(ids)
     }
 
+    /// Adds a sketch on the plate with the outline of these bodies seen from above, where
+    /// they stand. The bodies stay. Gives the sketch's id, or the reason why it can't be.
+    pub fn outline_to_sketch(&mut self, ids: &[BodyId], scene: &Scene) -> Result<SketchId, String> {
+        let shapes = self.finished(ids, scene)?;
+        let meshes = shapes.iter().map(|(_, shape)| &shape.mesh);
+        let pieces = flat::pieces(&flat::from_above(meshes)?.0);
+        check_lines(pieces.len())?;
+        // The outline has its corner at zero.
+        let corner = around(&shapes).min;
+        let mut sketch = self.blank_sketch();
+        sketch.plane = BasePlane::Plate.into();
+        sketch.add_in_place(&pieces);
+        for point in &mut sketch.points {
+            *point = *point + Vec2::new(corner.x.into(), corner.y.into());
+        }
+        let id = sketch.id;
+        self.put_sketch(sketch);
+        Ok(id)
+    }
+
+    /// Puts one flat rectangle, as large as the box around these bodies, in their place. It
+    /// has the colour of the first solid among them, and is a hole when all of them are.
+    /// Gives its id, or the reason why it can't be.
+    pub fn replace_by_rectangle(
+        &mut self,
+        ids: &[BodyId],
+        scene: &Scene,
+    ) -> Result<BodyId, String> {
+        let shapes = self.finished(ids, scene)?;
+        let around = around(&shapes);
+        let part = Part::rectangle(around.size())?;
+        let mut bodies = shapes.iter().map(|(body, _)| *body);
+        let first = bodies
+            .clone()
+            .find(|b| !b.hole)
+            .or(shapes.first().map(|s| s.0));
+        let first = first.ok_or("Select a shape first.")?;
+        let new = Body {
+            name: part.values().sort().label.into(),
+            position: around.center(),
+            colour: first.colour,
+            hole: first.hole,
+            print: shared_print(bodies.clone()),
+            bundle: first
+                .bundle
+                .filter(|b| bodies.all(|m| m.bundle == Some(*b))),
+            kind: BodyKind::Part(part),
+            ..Body::new(BodyId(self.next_id), first.plate, Primitive::DEFAULTS[0])
+        };
+        self.next_id += 1;
+        self.hand_notes_over(ids, &new);
+        let is_gone = |b: &Body| ids.contains(&b.id);
+        let at = self.bodies.iter().position(is_gone).unwrap_or_default();
+        self.bodies.retain(|b| !is_gone(b));
+        self.sketches
+            .retain(|s| s.solid.is_none_or(|b| !ids.contains(&b)));
+        let id = new.id;
+        self.bodies.insert(at, new);
+        Ok(id)
+    }
+
+    /// These bodies with their finished shapes, or the reason why one has none.
+    fn finished<'a>(
+        &'a self,
+        ids: &[BodyId],
+        scene: &'a Scene,
+    ) -> Result<Vec<(&'a Body, &'a Evaluated)>, String> {
+        let shape = |body: &'a Body| match (scene.error(body.id), scene.body(body.id)) {
+            (None, Some(shape)) => Ok((body, shape)),
+            (Some(why), _) => Err(format!("\"{}\" can't be used: {why}", body.title())),
+            (None, None) => Err(format!("\"{}\" has no finished shape.", body.title())),
+        };
+        let bodies = ids.iter().filter_map(|id| self.body(*id));
+        bodies.map(shape).collect()
+    }
+
     /// Makes the body that a sketch belongs to anew from it. While that can't be done, as
     /// with an open outline, the body stays as it was and the reason is given.
     pub fn follow_sketch(&mut self, id: SketchId) -> Result<(), String> {
@@ -430,7 +578,7 @@ impl Design {
             return Ok(());
         };
         // The sketch has the size of the body; what goes with it gets that too.
-        let mut making = solid.making.clone();
+        let mut making = solid.seen_making();
         let by = solid.scale.x;
         for other in making.others_mut() {
             other.plane.base = other.plane.base * by;
@@ -459,7 +607,10 @@ impl Design {
 #[cfg(test)]
 mod tests {
     use super::super::feature::Feature;
-    use super::super::kernel::Kernel;
+    use super::super::kernel::{Kernel, RustManifold};
+    use super::super::notes::Anchor;
+    use super::super::parts::{Values, SORTS};
+    use super::super::sketch::MAX_PARTS;
     use super::super::{file, DesignDoc};
     use super::*;
     use std::f64::consts::PI;
@@ -778,5 +929,221 @@ mod tests {
             assert!(far < 1e-2, "{far}");
         }
         assert!(DesignDoc::new(d).is_ok());
+    }
+
+    /// The design with its shapes worked out.
+    fn worked_out(design: Design) -> (DesignDoc, Scene) {
+        let (mut doc, mut scene) = (DesignDoc::default(), Scene::default());
+        doc.edit(|d| *d = design).expect("valid");
+        scene.settle(&doc);
+        (doc, scene)
+    }
+
+    fn values(id: &str) -> Values {
+        Values::new(SORTS.iter().find(|s| s.id == id).expect("a sort"))
+    }
+
+    fn round(radius: f32) -> Primitive {
+        Primitive::Cylinder {
+            radius,
+            height: 6.0,
+            sides: 64,
+        }
+    }
+
+    fn bounds_on_plate(sketch: &Sketch) -> (Vec2, Vec2) {
+        let places = (0..sketch.curves.len()).flat_map(|i| sketch.flattened(i, 1e-4));
+        let (xs, ys): (Vec<f64>, Vec<f64>) = places.map(|p| (p.x, p.y)).unzip();
+        let least = |v: &[f64]| v.iter().copied().fold(f64::INFINITY, f64::min);
+        let most = |v: &[f64]| v.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        (at(least(&xs), least(&ys)), at(most(&xs), most(&ys)))
+    }
+
+    #[test]
+    fn test_a_text_becomes_a_sketch() {
+        let mut design = Design::default();
+        let text = values("text");
+        let foot = Vec3::new(20.0, -30.0, 0.0);
+        let id = design.add_part_at(text, foot, 0.0, false).expect("a text");
+        let (doc, scene) = worked_out(design);
+        let was = scene.body(id).expect("worked out").clone();
+        let mut design = doc.design().clone();
+        let sketch = design.outline_to_sketch(&[id], &scene).expect("a sketch");
+        assert_eq!(design.bodies.len(), 1, "the text stays");
+        let made = design.extrude(sketch, was.bounds.size().z, false);
+        let made = design.body(made.expect("closed outlines")).expect("a body");
+        let solid = made.solid().expect("a solid");
+        // The arcs go round a little outside of the text's short straight sides.
+        let volume = solid.volume();
+        assert!((volume / was.volume - 1.0).abs() < 2e-3, "{volume}");
+        let text = RustManifold::from_mesh(&was.mesh).expect("solid").shadow();
+        for (one, other) in [(solid.shadow(), text.clone()), (text, solid.shadow())] {
+            let outside = one.without(&other.grown_round(0.02, 32)).area();
+            assert!(outside < 1e-6, "{outside}");
+        }
+        assert!((made.bounds().center() - was.bounds.center()).length() < 1e-2);
+    }
+
+    #[test]
+    fn test_round_parts_stay_round() {
+        let mut design = Design::default();
+        let id = design.add_primitive(round(10.0));
+        design.body_mut(id).expect("a body").position = Vec3::new(30.0, 12.0, 3.0);
+        let (doc, scene) = worked_out(design);
+        let mut design = doc.design().clone();
+        // On the plate, wherever the workplane is.
+        design.workplane = Some(lifted(BasePlane::Front, 5.0));
+        let id = design.outline_to_sketch(&[id], &scene).expect("a sketch");
+        let sketch = design.sketch(id).expect("in the design");
+        assert_eq!(sketch.plane, BasePlane::Plate.into());
+        let [curve] = sketch.curves.as_slice() else {
+            panic!("{:?}", sketch.curves);
+        };
+        let Form::Circle { middle, radius } = curve.form else {
+            panic!("{curve:?}");
+        };
+        assert!((radius - 10.0).abs() < 1e-3);
+        assert!((sketch.points[middle] - at(30.0, 12.0)).length() < 1e-3);
+    }
+
+    #[test]
+    fn test_a_turned_mesh_keeps_its_place() {
+        let mut design = Design::default();
+        let id = design.add_primitive(round(10.0));
+        let body = design.body_mut(id).expect("a body");
+        body.position = Vec3::new(-41.0, 17.0, 20.0);
+        body.rotation = Vec3::new(35.0, 20.0, 70.0);
+        body.kind = BodyKind::Mesh(Surface::centred(body.kind.mesh()).0);
+        let (doc, scene) = worked_out(design);
+        let mut design = doc.design().clone();
+        let bounds = scene.body(id).expect("worked out").bounds;
+        let id = design.outline_to_sketch(&[id], &scene).expect("a sketch");
+        let (low, high) = bounds_on_plate(design.sketch(id).expect("a sketch"));
+        let on_plate = |p: Vec3| at(p.x.into(), p.y.into());
+        assert!((low - on_plate(bounds.min)).length() < 1e-2, "{low:?}");
+        assert!((high - on_plate(bounds.max)).length() < 1e-2, "{high:?}");
+    }
+
+    #[test]
+    fn test_too_many_parts_are_refused() {
+        let mesh = Mesh::joined((0..=MAX_PARTS / 4).map(|i| {
+            let place = Vec3::new((i % 100) as f32, (i / 100) as f32, 0.0) * 2.0;
+            Mesh::cube(Vec3::new(1.0, 1.0, 1.0)).moved(place)
+        }));
+        let mut design = Design::default();
+        let id = design.add_primitive(round(10.0));
+        design.body_mut(id).expect("a body").kind = BodyKind::Mesh(Surface::centred(mesh).0);
+        let (doc, scene) = worked_out(design);
+        let mut design = doc.design().clone();
+        let why = design
+            .outline_to_sketch(&[id], &scene)
+            .expect_err("refused");
+        assert!(why.contains("too many for a sketch"), "{why}");
+        assert_eq!(design, *doc.design());
+    }
+
+    #[test]
+    fn test_to_rectangle() {
+        use crate::settings_registry::Value;
+        let mut design = Design::default();
+        let ids = [20.0, 40.0].map(|x| {
+            let id = design.add_primitive(round(10.0));
+            let body = design.body_mut(id).expect("a body");
+            body.position = Vec3::new(x, 5.0, 8.0);
+            body.colour = [1, 2, 3];
+            body.print.set("walls", Value::Count(5));
+            id
+        });
+        let (mut doc, scene) = worked_out(design);
+        let made = doc
+            .edit(|d| d.replace_by_rectangle(&ids, &scene))
+            .expect("valid");
+        let made = made.expect("a rectangle");
+        let [body] = doc.design().bodies.as_slice() else {
+            panic!("one body");
+        };
+        assert_eq!((body.id, body.colour, body.hole), (made, [1, 2, 3], false));
+        assert_eq!(body.print.get("walls"), Some(Value::Count(5)));
+        let BodyKind::Part(part) = &body.kind else {
+            panic!("a flat shape");
+        };
+        assert_eq!(part.values().sort().id, "flat-rectangle");
+        assert!((body.kind.size() - Vec3::new(40.0, 20.0, 6.0)).length() < 1e-3);
+        assert!((body.position - Vec3::new(30.0, 5.0, 8.0)).length() < 1e-3);
+    }
+
+    #[test]
+    fn test_a_box_too_large_for_a_rectangle_is_refused() {
+        let mut design = Design::default();
+        let ids = [-600.0, 600.0].map(|x| {
+            let id = design.add_primitive(round(10.0));
+            design.body_mut(id).expect("a body").position.x = x;
+            id
+        });
+        let (doc, scene) = worked_out(design);
+        let mut design = doc.design().clone();
+        let why = design
+            .replace_by_rectangle(&ids, &scene)
+            .expect_err("refused");
+        assert!(why.contains("1000 mm"), "{why}");
+        assert_eq!(design, *doc.design());
+    }
+
+    #[test]
+    fn test_a_rectangle_takes_over_notes_bundle_and_place() {
+        let mut design = Design::default();
+        let ids = [0.0, 30.0, 60.0].map(|x| {
+            let id = design.add_primitive(round(10.0));
+            design.body_mut(id).expect("a body").position.x = x;
+            id
+        });
+        design.bundle(&ids);
+        let bundle = design.body(ids[0]).expect("a body").bundle;
+        assert!(bundle.is_some());
+        let noted = Vec3::new(30.0, 0.0, 3.0);
+        let anchor = Anchor::on(design.body(ids[1]).expect("a body"), noted);
+        design.add_note(anchor, "Here");
+        design.body_mut(ids[0]).expect("a body").hole = true;
+        design.body_mut(ids[1]).expect("a body").colour = [9, 8, 7];
+        let (mut doc, scene) = worked_out(design);
+        let made = doc.edit(|d| d.replace_by_rectangle(&ids[..2], &scene));
+        let made = made.expect("valid").expect("a rectangle");
+        let design = doc.design();
+        assert_eq!(design.bodies[0].id, made, "at the first one's place");
+        assert_eq!(design.bodies[0].bundle, bundle);
+        assert_eq!(design.bodies[0].colour, [9, 8, 7], "of the first solid");
+        let [note] = design.notes.as_slice() else {
+            panic!("the note is gone");
+        };
+        let (_, at) = design.note_place(note).expect("on the rectangle");
+        assert!((at - noted).length() < 1e-3, "{at:?}");
+    }
+
+    #[test]
+    fn test_a_rectangle_can_be_as_thin_as_its_smallest_size() {
+        for x in [0.0, 12.3, -77.7, 101.0] {
+            let mut design = Design::default();
+            let id = design.add_primitive(Primitive::Box {
+                x: 0.01,
+                y: 20.0,
+                z: 5.0,
+            });
+            design.body_mut(id).expect("a body").position.x = x;
+            let (doc, scene) = worked_out(design);
+            let mut design = doc.design().clone();
+            assert!(design.replace_by_rectangle(&[id], &scene).is_ok(), "at {x}");
+        }
+    }
+
+    #[test]
+    fn test_a_replaced_body_takes_its_open_sketch_along() {
+        let mut design = Design::default();
+        let sketch = draw(&mut design, BasePlane::Plate.into(), plate);
+        let id = design.extrude(sketch, 5.0, false).expect("a solid");
+        design.edit_sketch_of(id).expect("its sketch");
+        let (doc, scene) = worked_out(design);
+        let mut design = doc.design().clone();
+        design.replace_by_rectangle(&[id], &scene).expect("made");
+        assert!(design.sketches.is_empty());
     }
 }

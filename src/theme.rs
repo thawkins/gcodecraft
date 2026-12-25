@@ -1,5 +1,6 @@
 //! Colours and the overall look of the app (a calm dark theme with a teal accent).
 
+use crate::design::units::MOST_DECIMALS;
 use crate::slicer::PathKind;
 use eframe::egui::{self, Color32, CornerRadius, Stroke};
 
@@ -135,5 +136,35 @@ pub fn apply(ctx: &egui::Context) {
         s.spacing.item_spacing = egui::vec2(8.0, 6.0);
         s.spacing.button_padding = egui::vec2(10.0, 5.0);
         s.spacing.slider_width = 104.0;
+        s.number_formatter = egui::style::NumberFormatter::new(|value, decimals| {
+            let most = |d: &usize| (*d).min(MOST_DECIMALS);
+            let decimals = most(decimals.start())..=most(decimals.end());
+            egui::emath::format_with_decimals_in_range(value, decimals)
+        });
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_number_fields_show_no_more_than_three_decimals() {
+        let ctx = egui::Context::default();
+        apply(&ctx);
+        let (mut plain, mut fixed, mut slid) = (1.234_567_89_f64, 2.345_678_9_f64, 3.456_789);
+        let mut drawn = ctx.run_ui(egui::RawInput::default(), |ui| {
+            ui.add(egui::DragValue::new(&mut plain).speed(1e-5));
+            ui.add(egui::DragValue::new(&mut fixed).fixed_decimals(5));
+            ui.add(egui::Slider::new(&mut slid, 0.0..=5.0).fixed_decimals(5));
+        });
+        drawn.textures_delta.clear();
+        let texts = drawn.shapes.iter().filter_map(|s| match &s.shape {
+            egui::Shape::Text(text) => Some(text.galley.text().to_owned()),
+            _ => None,
+        });
+        let texts = texts.filter(|t| !t.is_empty());
+        assert_eq!(texts.collect::<Vec<_>>(), ["1.235", "2.346", "3.457"]);
+        assert_eq!(plain, 1.234_567_89, "only what is shown");
+    }
 }

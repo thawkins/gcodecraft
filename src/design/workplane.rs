@@ -194,13 +194,13 @@ mod tests {
         let body = design.body_mut(id).expect("the body");
         body.position.x = 40.0;
         let mesh = body.placed_mesh();
-        let slope = (0..mesh.triangles.len())
-            .filter_map(|i| Face::of(&mesh.triangles, i))
+        let slope = (0..mesh.triangles().len())
+            .filter_map(|i| Face::of(mesh.triangles(), i))
             .find(|f| f.normal.z > 0.1 && f.normal.z < 0.9)
             .expect("a sloping face");
         assert_eq!(slope.triangles.len(), 2);
         assert!(near(slope.middle, Vec3::new(40.0, 0.0, 10.0)));
-        assert!(Face::of(&mesh.triangles, 9999).is_none());
+        assert!(Face::of(mesh.triangles(), 9999).is_none());
     }
 
     #[test]

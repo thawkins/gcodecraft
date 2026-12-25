@@ -63,6 +63,11 @@ impl Overrides {
         self.0.get(key).copied()
     }
 
+    /// The overridden settings: their keys and values.
+    pub fn iter(&self) -> impl Iterator<Item = (&'static str, Value)> + '_ {
+        self.0.iter().map(|(key, v)| (*key, *v))
+    }
+
     /// How many settings are overridden.
     pub fn len(&self) -> usize {
         self.0.len()

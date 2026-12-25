@@ -84,6 +84,18 @@ impl Design {
         }
     }
 
+    /// Pins the notes of these bodies to another one, where they are now.
+    pub(super) fn hand_notes_over(&mut self, from: &[BodyId], to: &Body) {
+        let mut notes = std::mem::take(&mut self.notes);
+        for note in &mut notes {
+            let is_theirs = matches!(note.anchor, Anchor::Body { id, .. } if from.contains(&id));
+            if let Some((_, at)) = self.note_place(note).filter(|_| is_theirs) {
+                note.anchor = Anchor::on(to, at);
+            }
+        }
+        self.notes = notes;
+    }
+
     /// Pins notes to what their bodies became since `before`: a group that holds the body
     /// now, or the nearest of the bodies that came out of a group. The notes of deleted
     /// bodies go with them.

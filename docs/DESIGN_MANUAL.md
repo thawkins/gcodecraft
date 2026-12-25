@@ -100,6 +100,9 @@ new one and press `Enter`.
 
 - **Position** is measured from the front left corner of the plate. The middle of a
   220 x 220 plate is X 110, Y 110.
+- **Position**, **Size** and **Rotate** each have a box for X, Y and Z. This manual writes the
+  **X** box in the **Size** row as **Size X**. The screenshots are from a slightly earlier
+  version, in which each box had a row of its own.
 - **Position of** chooses which point those numbers describe: the **Middle** of the shape,
   or its **Left, front, bottom** corner.
 - **Size Z** grows upwards. The underside stays where it is.

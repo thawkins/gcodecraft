@@ -9,7 +9,9 @@ pub mod array;
 pub mod body;
 pub mod bundle;
 pub mod check;
+pub mod clipboard;
 pub mod cut;
+pub mod draw;
 pub mod drawing;
 mod dxf;
 pub mod exact;
@@ -17,8 +19,10 @@ pub mod feature;
 pub mod file;
 pub mod fixture;
 pub mod flat;
+pub mod fonts;
 pub mod group;
 pub mod handoff;
+pub mod hatch;
 pub mod io;
 pub mod kernel;
 pub mod library;
@@ -35,6 +39,7 @@ pub mod pieces;
 pub mod place;
 pub mod plates;
 pub mod primitive;
+pub mod relief;
 pub mod rib;
 pub mod scene;
 pub mod section;
@@ -130,6 +135,8 @@ pub enum DesignError {
     TooManyTriangles(usize),
     /// An earlier state is being looked at, which is not to be changed.
     LookingBack,
+    /// The project has a design that could not be read, which a new one would replace.
+    Unread,
 }
 
 impl fmt::Display for DesignError {
@@ -150,6 +157,7 @@ impl fmt::Display for DesignError {
             Self::LookingBack => {
                 write!(f, "This is an earlier state. Go on from here to change it.")
             }
+            Self::Unread => write!(f, "Start a new design first: this one could not be read."),
             Self::TooManyTriangles(count) => write!(
                 f,
                 "The shape has {count} triangles; the most allowed is {MAX_TRIANGLES}."
@@ -247,11 +255,15 @@ impl Design {
         id
     }
 
+    /// The workplane, or the plate when there is none.
+    pub fn sheet(&self) -> Workplane {
+        self.workplane.unwrap_or(BasePlane::Plate.into())
+    }
+
     /// An empty sketch on the workplane, or on the plate when there is none. It is not in the
     /// design until it is put there.
     pub fn blank_sketch(&self) -> Sketch {
-        let plane = self.workplane.unwrap_or(BasePlane::Plate.into());
-        let mut sketch = Sketch::new(SketchId(self.next_id), self.active_plate, plane);
+        let mut sketch = Sketch::new(SketchId(self.next_id), self.active_plate, self.sheet());
         sketch.name = format!("Sketch {}", self.sketches.len() + 1);
         sketch
     }

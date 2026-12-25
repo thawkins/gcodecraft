@@ -314,6 +314,19 @@ impl Sketch {
         }
     }
 
+    /// The corners of a closed outline, with its curves in short straight lines.
+    pub(super) fn corners(&self, outline: &Outline) -> Vec<Vec2> {
+        let part = |(curve, forward): &(usize, bool)| {
+            let mut points = self.flattened(*curve, FLATTEN_MM);
+            if !forward {
+                points.reverse();
+            }
+            points.pop();
+            points
+        };
+        outline.iter().flat_map(part).collect()
+    }
+
     /// The areas that its closed outlines go round. An outline inside another is a hole
     /// in it, and one inside a hole is an area again.
     pub fn profiles(&self) -> Result<Vec<Profile>, String> {
@@ -321,18 +334,7 @@ impl Sketch {
         if outlines.is_empty() {
             return Err("The sketch has no closed outline.".into());
         }
-        let flat = |o: &Outline| -> Vec<Vec2> {
-            let part = |(curve, forward): &(usize, bool)| {
-                let mut points = self.flattened(*curve, FLATTEN_MM);
-                if !forward {
-                    points.reverse();
-                }
-                points.pop();
-                points
-            };
-            o.iter().flat_map(part).collect()
-        };
-        let flat: Vec<Vec<Vec2>> = outlines.iter().map(flat).collect();
+        let flat: Vec<Vec<Vec2>> = outlines.iter().map(|o| self.corners(o)).collect();
         for (i, a) in flat.iter().enumerate() {
             if touches_itself(a) || flat[..i].iter().any(|b| cross(a, b)) {
                 return Err("Two outlines of the sketch cross each other.".into());

@@ -8,6 +8,7 @@ mod acceptance;
 mod checking;
 mod commands;
 mod cutting;
+mod drawing;
 mod edges;
 mod looking;
 mod marks;
@@ -15,10 +16,14 @@ mod measuring;
 mod notes;
 mod own_shapes;
 mod painting;
+#[cfg(test)]
+mod parity;
 mod parts;
 mod pivot;
 mod plates;
 mod properties;
+mod reliefs;
+mod several;
 mod sketching;
 mod solids;
 mod tree;
@@ -46,11 +51,13 @@ use crate::design::{
 use crate::geometry::Bounds;
 use crate::gizmo::{Frame, Handle, Tool};
 use crate::history::History;
+use commands::Command;
 use properties::{Grouping, MeasuredFrom};
 use viewing::length_value;
 pub(super) use viewing::Screen;
 
 const HINT: &str = "Click a shape to select it · drag it or its handles to move (M), scale (S) or rotate (R) · Alt-drag to copy · drag empty space to turn the view · right-drag to pan · scroll to zoom";
+const DRAW_HINT: &str = "Drag to draw a shape · Shift for equal sides · Alt to leave out the grid · right-drag to pan · scroll to zoom · pick another tool to turn the view";
 
 /// Bodies being moved, sized or turned with the mouse.
 struct BodyDrag {
@@ -87,7 +94,11 @@ pub(super) struct DesignTab {
     /// The design as it was before the change going on now (a drag, a number being
     /// typed), which becomes one undo step when it ends.
     before: Option<DesignDoc>,
+    /// The shapes on the Properties card.
+    card: several::Card,
     measured_from: MeasuredFrom,
+    /// Whether a typed width changes the depth in proportion, and the other way round.
+    lock_x_to_y: bool,
     /// Whether mirroring adds a copy.
     mirror_copy: bool,
     grouping: Option<Grouping>,
@@ -97,6 +108,12 @@ pub(super) struct DesignTab {
     export_joined: bool,
     /// What shapes snap to, with the units of lengths.
     grid: snap::Grid,
+    /// How wide the printer's nozzle is, in mm.
+    nozzle: f32,
+    /// The plate's print settings, which a shape prints with unless it has its own.
+    plate_settings: PrintSettings,
+    /// The shape for which "Use plate settings" was unticked, to give it its own.
+    own_print: Option<BodyId>,
     /// Whether shapes move and turn along their own axes.
     own_axes: bool,
     /// How much the view shows besides the shapes.
@@ -128,6 +145,7 @@ pub(super) struct DesignTab {
     sketching: sketching::Sketching,
     solids: solids::Solids,
     painting: painting::Painting,
+    drawing: drawing::Drawing,
     /// Where the right-click menu was opened.
     clicked: Option<marks::Clicked>,
     /// The gap the Align tool leaves, in mm, and whether it brings the middles together.
@@ -150,12 +168,17 @@ impl Default for DesignTab {
             view_cache: ViewCache::default(),
             history: History::new(UNDO_STEPS),
             before: None,
+            card: Default::default(),
             measured_from: MeasuredFrom::default(),
+            lock_x_to_y: false,
             mirror_copy: false,
             grouping: None,
             export_selected: false,
             export_joined: true,
             grid: Default::default(),
+            nozzle: 0.4,
+            plate_settings: PrintSettings::default(),
+            own_print: None,
             own_axes: false,
             detail: Detail::default(),
             screen: Screen::default(),
@@ -176,6 +199,7 @@ impl Default for DesignTab {
             sketching: Default::default(),
             solids: Default::default(),
             painting: Default::default(),
+            drawing: Default::default(),
             clicked: None,
             align_gap: 0.0,
             align_centred: true,
@@ -231,7 +255,7 @@ impl DesignTab {
 
     /// Whether the design changed since the project was last saved or opened.
     pub(super) fn is_changed(&self) -> bool {
-        self.latest().revision() != self.saved
+        self.latest().revision() != self.saved || self.drawing.is_working()
     }
 
     /// Fills the empty design with a demo and selects its bodies.
@@ -259,6 +283,9 @@ impl DesignTab {
         if self.is_looking_back() {
             return Err(DesignError::LookingBack);
         }
+        if self.unread.is_some() {
+            return Err(DesignError::Unread);
+        }
         let before = self.doc.clone();
         let answer = self.doc.edit(change)?;
         self.before.get_or_insert(before);
@@ -285,7 +312,8 @@ impl DesignTab {
             && self.mark_drag.is_none()
             && !self.pivot_drag
             && !self.sketching.is_dragging()
-            && (self.before.is_some() || self.history.can_undo())
+            && !self.drawing.is_dragging()
+            && (self.before.is_some() || self.history.can_undo() || self.drawing.is_working())
     }
 
     pub(super) fn can_redo(&self) -> bool {
@@ -294,11 +322,15 @@ impl DesignTab {
             && self.mark_drag.is_none()
             && !self.pivot_drag
             && !self.sketching.is_dragging()
+            && !self.drawing.is_dragging()
             && self.history.can_redo()
     }
 
     /// What undo would take back, such as "Moved Box".
     pub(super) fn undo_name(&self) -> Option<String> {
+        if let Some(label) = self.drawing.last_label() {
+            return Some(format!("Added {label}"));
+        }
         let back = self.before.as_ref().or(self.history.undo_state())?;
         Some(steps::describe(back.design(), self.doc.design()))
     }
@@ -324,6 +356,7 @@ impl DesignTab {
             self.first_face = None;
             self.measuring.start_over();
             self.sketching.let_go();
+            self.drawing.let_go();
         }
     }
 
@@ -445,7 +478,7 @@ impl DesignTab {
             return None;
         }
         let hit = view::pick(cam, rect, &self.doc, &self.scene, at)?;
-        let shape = &self.scene.body(hit.body)?.mesh.triangles;
+        let shape = &self.scene.body(hit.body)?.mesh.triangles();
         Some((hit, Face::of(shape, hit.triangle)?))
     }
 
@@ -477,7 +510,7 @@ impl DesignTab {
                 }
                 let shapes: Vec<&[Triangle]> = selected
                     .iter()
-                    .filter_map(|id| Some(self.scene.body(*id)?.mesh.triangles.as_slice()))
+                    .filter_map(|id| Some(self.scene.body(*id)?.mesh.triangles()))
                     .collect();
                 if let Some(by) = place::set_down(&shapes, point, normal, sink) {
                     self.change_selected(|b| b.position = b.position + by);
@@ -564,6 +597,10 @@ impl DesignTab {
 
     /// Goes back one step.
     pub(super) fn undo(&mut self) {
+        // A pocket that is still being cut is the last thing that was done.
+        if self.drawing.forget_last() {
+            return;
+        }
         self.settle();
         if let Some(back) = self.history.undo(self.doc.clone()) {
             self.restore(back);
@@ -607,6 +644,11 @@ impl DesignTab {
 
     /// Whether shapes are still being worked out.
     pub(super) fn is_working(&self) -> bool {
+        self.is_shaping() || self.drawing.is_working()
+    }
+
+    /// Whether shapes are being worked out, not counting pockets that were just drawn.
+    fn is_shaping(&self) -> bool {
         self.scene.progress().is_some() || self.grouping.is_some()
     }
 
@@ -684,6 +726,9 @@ impl GcodeCraftApp {
             if self.design.tool == Tool::Paint {
                 card(ui, "Paint", |ui| self.design.paint_card(ui));
             }
+            if self.design.tool == Tool::Draw {
+                card(ui, "Draw", |ui| self.design.draw_card(ui));
+            }
             if self.design.shows_sketches() {
                 let cam = &mut self.camera;
                 let mut wants_drawing = false;
@@ -698,6 +743,11 @@ impl GcodeCraftApp {
             card(ui, "Shapes", |ui| {
                 if let Some(shape) = self.design.shape_buttons(ui) {
                     self.add_shape(shape);
+                }
+                let button = ui.button("Relief from a picture...");
+                let hint = "A PNG or JPEG file as a height map, dark places high";
+                if button.on_hover_text(hint).clicked() {
+                    self.ask_relief();
                 }
             });
             card(ui, "Parts", |ui| {
@@ -1156,6 +1206,7 @@ impl GcodeCraftApp {
         if let Some(why) = refused.or_else(|| self.design.take_refusal()) {
             self.status = why;
         }
+        let entries = self.menu_entries();
         let (cam, tab) = (&mut self.camera, &mut self.design);
         tab.scene.update(&tab.doc);
         if response.drag_started_by(egui::PointerButton::Primary) {
@@ -1163,6 +1214,7 @@ impl GcodeCraftApp {
             let at = ui.input(|i| i.pointer.press_origin());
             if let Some(at) = at {
                 tab.begin_point_drag(cam, rect, at);
+                tab.begin_drawing(cam, rect, at, keys);
             }
             if let Some(at) = at.filter(|_| tab.picks_shapes()) {
                 let mark = tab.shows(Aid::Guides);
@@ -1177,7 +1229,7 @@ impl GcodeCraftApp {
             drag.at = pointer.unwrap_or(drag.at);
             // A step waits until the last one is drawn; otherwise a shape that takes long
             // to work out would not be seen moving at all.
-            if response.drag_stopped() || !tab.is_working() {
+            if response.drag_stopped() || !tab.is_shaping() {
                 tab.drag_to(cam, rect, keys);
             }
             if !response.dragged() {
@@ -1197,6 +1249,19 @@ impl GcodeCraftApp {
             }
             if !response.dragged() {
                 tab.end_point_drag();
+            }
+        } else if tab.drawing.is_dragging() {
+            if let Some(at) = pointer {
+                tab.draw_to(cam, rect, at, keys);
+            }
+            if !response.dragged() {
+                // Otherwise Escape ended it, or the page was left.
+                if ui.input(|i| i.pointer.primary_released()) {
+                    if let Some(said) = tab.end_drawing() {
+                        self.status = said;
+                    }
+                }
+                tab.drawing.let_go();
             }
         } else if tab.mark_drag.is_some() {
             if let Some(at) = pointer {
@@ -1245,7 +1310,8 @@ impl GcodeCraftApp {
                 tab.note_clicked(cam, rect, at);
             }
         }
-        response.context_menu(|ui| tab.mark_menu(ui));
+        let mut wanted = None;
+        response.context_menu(|ui| wanted = tab.mark_menu(ui, &entries));
         let shown = DesignView {
             doc: &tab.doc,
             scene: &tab.scene,
@@ -1274,6 +1340,7 @@ impl GcodeCraftApp {
         if let Some(drag) = &tab.drag {
             view::draw_guides(&painter, cam, rect, &drag.guides);
         }
+        tab.draw_drawing(&painter, cam, rect, pointer);
         let measured = tab.measure_in_view(&painter, cam, rect, free, response.clicked(), keys);
         if tab.edges_in_view(&painter, cam, rect, free, response.clicked()) {
             ui.ctx().request_repaint();
@@ -1310,6 +1377,14 @@ impl GcodeCraftApp {
         if let Some(text) = measured {
             self.status = text;
         }
+        match wanted {
+            // Where the menu was opened.
+            Some(Command::Paste) => {
+                self.paste_shapes(self.design.clicked.as_ref().map(|c| c.at));
+            }
+            Some(command) => self.run_command(&command),
+            None => {}
+        }
         if response.hovered() {
             let scroll = ui.input(|i| i.smooth_scroll_delta.y);
             if scroll != 0.0 {
@@ -1329,11 +1404,39 @@ impl GcodeCraftApp {
         ui.scope_builder(egui::UiBuilder::new().max_rect(buttons), |ui| {
             self.design_buttons(ui);
         });
-        view_hint(ui, rect, buttons.left() - 16.0, HINT);
+        let hint = if self.design.tool == Tool::Draw {
+            DRAW_HINT
+        } else {
+            HINT
+        };
+        let hint_top = view_hint(ui, rect, buttons.left() - 16.0, hint);
         // As high above the middle of the view as below it.
         const ROOM_FOR_ONE: f32 = 50.0;
-        let above = tools::TOOLS.len() as f32 * ROOM_FOR_ONE / 2.0;
+        // The plate tabs above it, the hint below it, and as much again at the other end.
+        const ROOM_AROUND: f32 = 90.0;
+        let count = tools::TOOLS.len();
+        let fits = count as f32 * ROOM_FOR_ONE + ROOM_AROUND <= rect.height();
+        let columns = if fits { 1 } else { 2 };
+        let above = count.div_ceil(columns) as f32 * ROOM_FOR_ONE / 2.0;
         let strip = egui::pos2(rect.left() + 10.0, rect.center().y - above);
+        let place = pointer
+            .filter(|_| self.design.shows(Aid::Labels))
+            .and_then(|at| self.design.pointer_place(&self.camera, rect, at));
+        if let Some(place) = place {
+            // Beside the tools when they come down this far.
+            let tools_end = strip.y + 2.0 * above + 10.0;
+            let left = match tools_end > hint_top - 24.0 {
+                true => strip.x + columns as f32 * ROOM_FOR_ONE + 16.0,
+                false => rect.left() + 12.0,
+            };
+            ui.painter().text(
+                egui::pos2(left, hint_top - 6.0),
+                egui::Align2::LEFT_BOTTOM,
+                place,
+                egui::FontId::proportional(12.0),
+                theme::TEXT,
+            );
+        }
         let hint = |t| match t {
             Tool::Move => {
                 "Drag an arrow, or the shape itself, to move it; Alt leaves out the snapping"
@@ -1357,8 +1460,11 @@ impl GcodeCraftApp {
             }
             Tool::Sketch => "Draw lines and curves on the plate or the workplane",
             Tool::Paint => "Click faces to give them a colour",
+            Tool::Draw => {
+                "Drag out a rectangle, circle or other flat shape on the plate or the workplane"
+            }
         };
-        if let Some(tool) = tool_strip(ui, strip, &tools::TOOLS, self.design.tool, hint) {
+        if let Some(tool) = tool_strip(ui, strip, &tools::TOOLS, columns, self.design.tool, hint) {
             self.design.pick_tool(tool);
         }
         self.design.looking_bar(ui, rect);
@@ -1580,8 +1686,8 @@ mod tests {
         tab.align_selected(Axis::Y, Part::High);
         tab.scene.settle(&tab.doc);
         let wedge = tab.scene.body(ids[1]).expect("a shape").clone();
-        let slope = (0..wedge.mesh.triangles.len())
-            .filter_map(|i| Some((i, Face::of(&wedge.mesh.triangles, i)?)))
+        let slope = (0..wedge.mesh.triangles().len())
+            .filter_map(|i| Some((i, Face::of(wedge.mesh.triangles(), i)?)))
             .find(|(_, f)| f.normal.z > 0.1 && f.normal.z < 0.9)
             .expect("a slope");
         let hit = |(triangle, face): &(usize, Face)| Hit {
@@ -1602,7 +1708,7 @@ mod tests {
         assert!((bounds(1).min.z - bounds(0).min.z).abs() < 0.01);
         assert!((bounds(1).max.y - bounds(0).max.y).abs() < 0.01);
         // The cylinder touches the slope and does not go into it.
-        let triangles = &back.scene.body(ids[2]).expect("a shape").mesh.triangles;
+        let triangles = &back.scene.body(ids[2]).expect("a shape").mesh.triangles();
         let above = |p: &Vec3| (*p - slope.1.middle).dot(slope.1.normal);
         let lowest = triangles
             .iter()
@@ -1725,6 +1831,95 @@ mod tests {
         assert_eq!(app.design.doc.design().bodies.len(), 2);
     }
 
+    /// Where `text` is written in this frame.
+    fn place_of(frame: &egui::FullOutput, text: &str) -> Option<egui::Pos2> {
+        frame.shapes.iter().find_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.text() == text => Some(t.pos + t.galley.size() / 2.0),
+            _ => None,
+        })
+    }
+
+    #[test]
+    fn test_a_changed_project_can_be_left_without_saving() {
+        let mut app = GcodeCraftApp::for_tests();
+        app.add_shape(Primitive::DEFAULTS[0]);
+        // Also when New is waiting for the same answer.
+        app.request(project_ui::ProjectAction::New);
+        let ctx = app.egui_ctx.clone();
+        let frame = |app: &mut GcodeCraftApp, close: bool, events: Vec<egui::Event>| {
+            let mut input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            if close {
+                let window = input.viewports.entry(egui::ViewportId::ROOT).or_default();
+                window.events.push(egui::ViewportEvent::Close);
+            }
+            let mut out = ctx.run_ui(input, |ui| {
+                app.handle_close_request(ui.ctx());
+                app.discard_dialog(ui.ctx());
+            });
+            out.textures_delta.clear();
+            let root = &out.viewport_output[&egui::ViewportId::ROOT];
+            let sent = |c: &egui::ViewportCommand| root.commands.contains(c);
+            let kept = sent(&egui::ViewportCommand::CancelClose);
+            let closes = sent(&egui::ViewportCommand::Close);
+            (out, kept, closes)
+        };
+        assert!(frame(&mut app, true, vec![]).1, "asks first");
+        frame(&mut app, false, vec![]);
+        let shown = frame(&mut app, false, vec![]).0;
+        let at = place_of(&shown, "Quit without saving").expect("the button");
+        let press = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(&mut app, false, vec![egui::Event::PointerMoved(at)]);
+        frame(&mut app, false, vec![press(true)]);
+        assert!(frame(&mut app, false, vec![press(false)]).2, "closes");
+        // The window now asks to be closed: it must not be stopped again.
+        let (after, kept, _) = frame(&mut app, true, vec![]);
+        assert!(!kept);
+        assert!(place_of(&after, "Save changes?").is_none());
+    }
+
+    #[test]
+    fn test_closing_goes_before_a_new_project_that_waits_for_a_save() {
+        let mut app = GcodeCraftApp::for_tests();
+        app.add_shape(Primitive::DEFAULTS[0]);
+        app.close_requested = true;
+        let file = TempProject::new("closing");
+        let (tx, rx) = std::sync::mpsc::channel();
+        let answer = dialogs::Picked::SaveProject {
+            path: file.0.clone(),
+            then: Some(project_ui::ProjectAction::New),
+        };
+        assert!(tx.send(Some(answer)).is_ok());
+        app.file_dialog = Some(rx);
+        app.poll_file_dialog();
+        assert!(app.closing && !app.close_requested);
+        assert_eq!(app.design.doc.design().bodies.len(), 1);
+    }
+
+    #[test]
+    fn test_closing_a_minimised_window_asks_about_unsaved_work() {
+        let mut app = GcodeCraftApp::for_tests();
+        app.add_shape(Primitive::DEFAULTS[0]);
+        let ctx = app.egui_ctx.clone();
+        let mut input = egui::RawInput::default();
+        let window = input.viewports.entry(egui::ViewportId::ROOT).or_default();
+        window.events.push(egui::ViewportEvent::Close);
+        // What eframe runs when nothing is to be drawn.
+        let mut frame = eframe::Frame::_new_kittest();
+        let out = ctx.run_logic(&input, |ctx| eframe::App::logic(&mut app, ctx, &mut frame));
+        let sent = &out.viewport_commands[&egui::ViewportId::ROOT];
+        assert!(sent.contains(&egui::ViewportCommand::CancelClose));
+        assert!(sent.contains(&egui::ViewportCommand::Minimized(false)));
+        assert!(app.close_requested);
+    }
+
     #[test]
     fn test_an_unreadable_design_stays_in_the_project_until_it_is_let_go() {
         let file = TempProject::new("unreadable");
@@ -1745,6 +1940,56 @@ mod tests {
         app.save_to(&file.0);
         let again = crate::project::open(&file.0).expect("opened");
         assert_eq!(again.project.design, None);
+    }
+
+    #[test]
+    fn test_nothing_is_added_beside_a_design_that_can_not_be_read() {
+        use commands::Command;
+        let mut app = GcodeCraftApp::for_tests();
+        app.mode = Mode::Design;
+        app.add_shape(Primitive::DEFAULTS[0]);
+        app.run_command(&Command::Copy);
+        let mut project = app.current_project();
+        project.design = Some(serde_json::json!({ "version": 99 }));
+        app.apply_project(project);
+        app.mode = Mode::Design;
+        let shape = Command::Shape(Primitive::DEFAULTS[0]);
+        for command in [Command::Paste, shape, Command::Tool(Tool::Sketch)] {
+            app.run_command(&command);
+            assert!(app.status.starts_with("Start a new design"), "{command:?}");
+        }
+        app.add_shape(Primitive::DEFAULTS[0]);
+        assert!(app.design.doc.design().is_empty());
+        app.design.start_over();
+        app.run_command(&Command::Paste);
+        assert_eq!(app.design.doc.design().bodies.len(), 1);
+    }
+
+    #[test]
+    fn test_keys_do_nothing_behind_the_question_about_saving() {
+        let mut app = GcodeCraftApp::for_tests();
+        app.mode = Mode::Design;
+        app.add_shape(Primitive::DEFAULTS[0]);
+        let mut press = |asks| {
+            app.close_requested = asks;
+            let key = egui::Event::Key {
+                key: egui::Key::Delete,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            };
+            let events = vec![key];
+            let input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            let ctx = egui::Context::default();
+            let mut frame = ctx.run_ui(input, |ui| app.handle_keys_and_drops(ui.ctx()));
+            frame.textures_delta.clear();
+            app.design.doc.design().bodies.len()
+        };
+        assert_eq!((press(true), press(false)), (1, 0));
     }
 
     #[test]
@@ -1789,12 +2034,12 @@ mod tests {
         assert_eq!(press(Mode::Design, egui::Key::Y, ctrl), (1, true));
     }
     /// Waits for the design's shapes, as the page does while it is shown.
-    fn work_out(app: &mut GcodeCraftApp) {
+    pub(super) fn work_out(app: &mut GcodeCraftApp) {
         app.design.settle();
         app.design.scene.settle(&app.design.doc);
     }
 
-    fn finish_slice(app: &mut GcodeCraftApp) {
+    pub(super) fn finish_slice(app: &mut GcodeCraftApp) {
         let start = std::time::Instant::now();
         while app.job.is_some() {
             app.poll_slice(&egui::Context::default());
@@ -1804,6 +2049,60 @@ mod tests {
     }
 
     /// The specification's scenario A1: a box with a hole through it, sent and sliced.
+    #[test]
+    fn test_what_design_last_set_is_undone_and_saved_with_the_plate() {
+        use crate::settings_registry::Value;
+        let infill = |app: &GcodeCraftApp| app.objects[0].overrides.get("infill_percent");
+        let mut app = GcodeCraftApp::for_tests();
+        app.add_shape(Primitive::DEFAULTS[0]);
+        let print = |app: &mut GcodeCraftApp, v: Option<f32>| {
+            app.design.change(|d| {
+                let print = &mut d.bodies[0].print;
+                print.remove("infill_percent");
+                v.map(|v| print.set("infill_percent", Value::Num(v)))
+            });
+            work_out(app);
+            assert!(app.send_design(false), "{}", app.status);
+            app.note_changes(true);
+        };
+        print(&mut app, Some(50.0));
+        app.objects[0].overrides.remove("infill_percent");
+        app.note_changes(true);
+        // Prepare's settings stay the same, but it is no longer Design's.
+        let sliced = app.fingerprint();
+        app.saved_fingerprint = app.project_fingerprint();
+        print(&mut app, None);
+        assert_ne!(app.project_fingerprint(), app.saved_fingerprint, "to save");
+        assert_eq!(app.fingerprint(), sliced, "it prints the same");
+        let set = |app: &mut GcodeCraftApp, v: f32| {
+            app.objects[0]
+                .overrides
+                .set("infill_percent", Value::Num(v));
+            app.note_changes(true);
+        };
+        set(&mut app, 10.0);
+        app.undo();
+        assert_eq!(infill(&app), None);
+        set(&mut app, 15.0);
+        print(&mut app, None);
+        assert_eq!(infill(&app), Some(Value::Num(15.0)), "it is Prepare's own");
+    }
+
+    #[test]
+    fn test_own_print_settings_need_a_new_slice_but_no_new_shape() {
+        use crate::settings_registry::Value;
+        let mut app = GcodeCraftApp::for_tests();
+        app.add_shape(Primitive::DEFAULTS[0]);
+        work_out(&mut app);
+        assert!(app.send_design(false), "{}", app.status);
+        let sliced = app.fingerprint();
+        let walls = |d: &mut Design| d.bodies[0].print.set("walls", Value::Count(6));
+        app.design.change(walls);
+        // Nothing has to be worked out again first.
+        assert!(app.send_design(false), "{}", app.status);
+        assert_ne!(app.fingerprint(), sliced);
+    }
+
     #[test]
     fn test_a_drilled_box_is_sent_and_sliced() {
         use crate::design::group::{combine, GroupOp};

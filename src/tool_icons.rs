@@ -112,6 +112,22 @@ pub fn draw(painter: &egui::Painter, rect: Rect, tool: Tool, color: Color32) {
             let drawn = [tip, at(-0.36, 0.14), at(-0.36, 0.36), at(0.34, 0.36)];
             painter.add(Shape::line(drawn.to_vec(), stroke));
         }
+        Tool::Draw => {
+            // A rectangle with an arrow from the corner where it began to the other one.
+            let at = |x: f32, y: f32| c + Vec2::new(x, y) * s;
+            let (from, to) = (at(-0.34, -0.26), at(0.34, 0.26));
+            painter.rect_stroke(
+                Rect::from_two_pos(from, to),
+                1.0,
+                stroke,
+                egui::StrokeKind::Middle,
+            );
+            painter.circle_filled(from, s * 0.07, color);
+            let d = (to - from).normalized();
+            let tip = to - d * s * 0.08;
+            painter.line_segment([from, tip - d * head * 0.8], stroke);
+            arrow_head(painter, tip, d, head, color);
+        }
         Tool::Paint => {
             // A drop of paint with a shine in it.
             let at = |x: f32, y: f32| c + Vec2::new(x, y) * s;

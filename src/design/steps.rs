@@ -42,6 +42,7 @@ pub fn describe(before: &Design, after: &Design) -> String {
                 | BodyKind::Mesh(_)
                 | BodyKind::Sketch(_)
                 | BodyKind::Part(_)
+                | BodyKind::Relief(_)
                 | BodyKind::Group(_) => "Grouped",
             };
             format!("{verb} {}", all(parts))
@@ -51,6 +52,7 @@ pub fn describe(before: &Design, after: &Design) -> String {
         }
         (new, []) => format!("Added {}", all(new)),
         ([], gone) => format!("Deleted {}", all(gone)),
+        ([_], gone) => format!("Replaced {}", all(gone)),
         (_, _) => "Changed the design".into(),
     }
 }
@@ -62,9 +64,11 @@ fn is_cut(group: &Body, before: &Design) -> bool {
             let new = |m: &Body| m.hole && before.body(m.id).is_none();
             g.op == GroupOp::Join && g.members().iter().any(new)
         }
-        BodyKind::Primitive(_) | BodyKind::Mesh(_) | BodyKind::Sketch(_) | BodyKind::Part(_) => {
-            false
-        }
+        BodyKind::Primitive(_)
+        | BodyKind::Mesh(_)
+        | BodyKind::Sketch(_)
+        | BodyKind::Part(_)
+        | BodyKind::Relief(_) => false,
     }
 }
 
@@ -148,7 +152,11 @@ fn verb(was: &Body, now: &Body) -> &'static str {
     };
     let sketch = |b: &Body| match &b.kind {
         BodyKind::Sketch(solid) => Some(solid.sketch().clone()),
-        BodyKind::Primitive(_) | BodyKind::Mesh(_) | BodyKind::Group(_) | BodyKind::Part(_) => None,
+        BodyKind::Primitive(_)
+        | BodyKind::Mesh(_)
+        | BodyKind::Group(_)
+        | BodyKind::Part(_)
+        | BodyKind::Relief(_) => None,
     };
     let redrawn = sketch(was) != sketch(now);
     let to_plate = |b: &mut Body| {
@@ -203,6 +211,8 @@ fn verb(was: &Body, now: &Body) -> &'static str {
         } else {
             "Made a solid of"
         }
+    } else if with(&|b| b.print = now.print.clone()) {
+        "Changed the print settings of"
     } else if with(&|b| b.visible = now.visible) {
         if now.visible {
             "Showed"

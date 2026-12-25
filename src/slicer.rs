@@ -307,20 +307,28 @@ pub fn slice_modified(
             let c = grid.center(cell % grid.w, cell / grid.w);
             Vec3::new(c.x, c.y, z)
         };
+        let mut asked_for = Vec::new();
         if enforced {
             let enforcers = lifted(&support_volumes.enforcers);
-            points.extend(
-                grid.overhangs(triangles, ENFORCED_OVERHANG_DEG, floor_z)
-                    .into_iter()
-                    .filter(|p| enforcers.iter().any(|v| inside_mesh(v, at(p)))),
-            );
+            asked_for = grid.overhangs(triangles, ENFORCED_OVERHANG_DEG, floor_z);
+            asked_for.retain(|p| enforcers.iter().any(|v| inside_mesh(v, at(p))));
         }
         let blockers = lifted(&support_volumes.blockers);
-        points.retain(|p| !blockers.iter().any(|v| inside_mesh(v, at(p))));
+        for points in [&mut points, &mut asked_for] {
+            points.retain(|p| !blockers.iter().any(|v| inside_mesh(v, at(p))));
+        }
         match settings.support_style {
-            SupportStyle::Grid => grid.supports(&points, &masks, &heights, settings, line_width),
+            SupportStyle::Grid => {
+                points.append(&mut asked_for);
+                grid.supports(&points, &masks, &heights, settings, line_width)
+            }
             SupportStyle::Tree => {
-                tree::tree_supports(&grid, &points, &masks, &heights, settings, line_width)
+                let model = tree::Model {
+                    masks: &masks,
+                    outlines: &outlines,
+                    heights: &heights,
+                };
+                tree::tree_supports(&grid, [&points, &asked_for], &model, settings, line_width)
             }
         }
     } else {
@@ -1239,21 +1247,22 @@ fn distance_to_box(p: Point2, (lo, hi): (Point2, Point2)) -> f32 {
     dx.hypot(dy)
 }
 
+/// The point of the line from `a` to `b` that is nearest to `p`.
+fn nearest_on(p: Point2, a: Point2, b: Point2) -> Point2 {
+    let (dx, dy) = (b.x - a.x, b.y - a.y);
+    let long = dx * dx + dy * dy;
+    if long < 1e-12 {
+        return a;
+    }
+    let t = (((p.x - a.x) * dx + (p.y - a.y) * dy) / long).clamp(0.0, 1.0);
+    Point2::new(a.x + dx * t, a.y + dy * t)
+}
+
 /// The distance from `p` to the nearest edge of the loop `poly`.
 fn distance_to_loop(p: Point2, poly: &[Point2]) -> f32 {
     let n = poly.len();
     (0..n)
-        .map(|i| {
-            let (a, b) = (poly[i], poly[(i + 1) % n]);
-            let (dx, dy) = (b.x - a.x, b.y - a.y);
-            let len2 = dx * dx + dy * dy;
-            let t = if len2 > 0.0 {
-                (((p.x - a.x) * dx + (p.y - a.y) * dy) / len2).clamp(0.0, 1.0)
-            } else {
-                0.0
-            };
-            p.distance(Point2::new(a.x + dx * t, a.y + dy * t))
-        })
+        .map(|i| p.distance(nearest_on(p, poly[i], poly[(i + 1) % n])))
         .fold(f32::MAX, f32::min)
 }
 
@@ -1415,7 +1424,6 @@ pub fn order_open_paths(mut paths: Vec<ToolPath>, from: Option<Point2>) -> Vec<T
             buckets.entry(c).or_default().push((i, k == 1));
         }
     }
-    let max_ring = (hi.0 - lo.0).max(hi.1 - lo.1) + 1;
     let mut used = vec![false; paths.len()];
     let mut slots: Vec<Option<ToolPath>> = paths.into_iter().map(Some).collect();
     let mut out = Vec::with_capacity(slots.len());
@@ -1423,7 +1431,10 @@ pub fn order_open_paths(mut paths: Vec<ToolPath>, from: Option<Point2>) -> Vec<T
     for _ in 0..slots.len() {
         let c = cell(at);
         let mut best: Option<(f32, usize, bool)> = None;
-        for r in 0..=max_ring {
+        // The rings that reach the lines: the nozzle can start far away from all of them.
+        let near = (lo.0 - c.0).max(c.0 - hi.0).max(lo.1 - c.1).max(c.1 - hi.1);
+        let far = (hi.0 - c.0).max(c.0 - lo.0).max(hi.1 - c.1).max(c.1 - lo.1);
+        for r in near.max(0)..=far {
             // Everything in ring r is at least (r - 1) cells away.
             if best.is_some_and(|(d, _, _)| d <= (r - 1).max(0) as f32 * ORDER_CELL_MM) {
                 break;
@@ -1802,6 +1813,22 @@ pub fn contains(poly: &[Point2], p: Point2) -> bool {
 }
 
 fn orient_by_nesting(loops: Vec<Polygon>) -> Vec<Polygon> {
+    let far = Point2::new(f32::MAX, f32::MAX);
+    let boxes: Vec<(Point2, Point2)> = loops
+        .iter()
+        .map(|l| {
+            let start = (far, Point2::new(f32::MIN, f32::MIN));
+            l.iter().fold(start, |(low, high), p| {
+                let low = Point2::new(low.x.min(p.x), low.y.min(p.y));
+                (low, Point2::new(high.x.max(p.x), high.y.max(p.y)))
+            })
+        })
+        .collect();
+    // Most loops are nowhere near each other, and going along them all takes long.
+    let in_box = |j: usize, p: Point2| {
+        let (low, high) = boxes[j];
+        p.x >= low.x && p.x <= high.x && p.y >= low.y && p.y <= high.y
+    };
     let depths: Vec<usize> = loops
         .iter()
         .enumerate()
@@ -1809,7 +1836,7 @@ fn orient_by_nesting(loops: Vec<Polygon>) -> Vec<Polygon> {
             loops
                 .iter()
                 .enumerate()
-                .filter(|(j, o)| *j != i && contains(o, l[0]))
+                .filter(|(j, o)| *j != i && in_box(*j, l[0]) && contains(o, l[0]))
                 .count()
         })
         .collect();
@@ -2568,7 +2595,7 @@ mod tests {
     /// A box `size` with its bottom face centred on `at`.
     fn box_at(size: Vec3, at: Vec3) -> Vec<Triangle> {
         Mesh::cube(size)
-            .triangles
+            .triangles()
             .iter()
             .map(|t| t.map(|v| v + at))
             .collect()
@@ -3030,6 +3057,19 @@ mod tests {
 
     fn of_kind(l: &Layer, kind: PathKind) -> Vec<&ToolPath> {
         l.paths.iter().filter(|p| p.kind == kind).collect()
+    }
+
+    #[test]
+    fn test_no_line_is_lost_when_the_nozzle_is_far_from_all_of_them() {
+        let line = |y: f32| {
+            let ends = vec![Point2::new(0.0, y), Point2::new(5.0, y)];
+            open_path(PathKind::SolidInfill, ends)
+        };
+        for (x, y) in [(-60.0, 40.0), (0.0, 0.0), (300.0, -200.0)] {
+            let lines = (0..10).map(|i| line(i as f32 * 0.4)).collect();
+            let from = Some(Point2::new(x, y));
+            assert_eq!(order_open_paths(lines, from).len(), 10, "from {x}, {y}");
+        }
     }
 
     #[test]
@@ -3631,7 +3671,7 @@ mod tests {
             PlacedObject::new("post", Mesh::cylinder(4.0, 4.0, 5.0, 48)).world_triangles();
         tris.extend(
             Mesh::cylinder(4.0, 9.8, 10.0, 48)
-                .triangles
+                .triangles()
                 .iter()
                 .map(|t| t.map(|v| v + Vec3::new(0.0, 0.0, 5.0))),
         );
@@ -3772,24 +3812,34 @@ mod tests {
     fn test_tree_supports_keep_clear_of_the_model_sides() {
         let tris = bridge_test_model();
         let r = slice(&tris, &tree(), 0.42, &|_| {});
+        let outlines = r.layers.iter();
+        let outlines = outlines.map(|l| layer_outline(&tris, l.z - l.height / 2.0));
+        let outlines: Vec<Vec<Polygon>> = outlines.collect();
+        let inside =
+            |i: usize, p: Point2| outlines[i].iter().filter(|o| contains(o, p)).count() % 2 == 1;
         let mut points = 0;
-        for l in &r.layers {
-            let outline = layer_outline(&tris, l.z - l.height / 2.0);
-            for p in l
-                .paths
-                .iter()
-                .filter(|p| p.kind == PathKind::Support)
-                .flat_map(|p| &p.points)
-            {
-                points += 1;
-                // Outside the model, and the XY gap (1 mm, less a little) clear of it.
-                let inside = outline.iter().filter(|o| contains(o, *p)).count() % 2 == 1;
-                assert!(!inside, "support inside the model at z {}: {p:?}", l.z);
-                let near = outline
-                    .iter()
-                    .map(|o| distance_to_loop(*p, o))
-                    .fold(f32::MAX, f32::min);
-                assert!(near > 0.6, "support {near} mm from the model at z {}", l.z);
+        for (i, l) in r.layers.iter().enumerate() {
+            let supports = l.paths.iter().filter(|p| p.kind == PathKind::Support);
+            for path in supports {
+                let sum = path.points.iter();
+                let sum = sum.fold((0.0, 0.0), |a, q| (a.0 + q.x, a.1 + q.y));
+                let n = path.points.len() as f32;
+                let middle = Point2::new(sum.0 / n, sum.1 / n);
+                // Right under the overhang it holds up, a tip is nearer than the XY gap
+                // (1 mm, less a little); beside the model it never is.
+                let above = (i..(i + 15).min(r.layers.len())).any(|j| {
+                    // Its middle may be just past the edge.
+                    let edge = outlines[j].iter().map(|o| distance_to_loop(middle, o));
+                    inside(j, middle) || edge.fold(f32::MAX, f32::min) < 0.4
+                });
+                let least = if above { 0.05 } else { 0.6 };
+                for p in &path.points {
+                    points += 1;
+                    assert!(!inside(i, *p), "inside the model at z {}: {p:?}", l.z);
+                    let near = outlines[i].iter().map(|o| distance_to_loop(*p, o));
+                    let near = near.fold(f32::MAX, f32::min);
+                    assert!(near > least, "{near} mm from the model at z {}", l.z);
+                }
             }
         }
         assert!(points > 1000, "{points} support points");
@@ -3853,6 +3903,346 @@ mod tests {
         let (high, low) = (branches(top), branches(3));
         assert!(high > 50, "{high} tips");
         assert!(low * 3 < high, "{low} branches low down from {high} tips");
+    }
+
+    /// A ball 40 mm across that touches the plate at one point.
+    fn ball_on_the_plate() -> Vec<Triangle> {
+        let ball = sphere();
+        ball.iter().map(|t| t.map(|p| p * 2.0)).collect()
+    }
+
+    /// A table: a top 50 x 30 x 4 mm, 40 mm up on a leg in its middle.
+    fn table() -> Vec<Triangle> {
+        let mut t = box_at(Vec3::new(10.0, 30.0, 40.0), Vec3::new(0.0, 0.0, 0.0));
+        t.extend(box_at(
+            Vec3::new(50.0, 30.0, 4.0),
+            Vec3::new(0.0, 0.0, 40.0),
+        ));
+        t
+    }
+
+    fn support_circles(layer: &Layer) -> Vec<(Point2, f32)> {
+        let rings = layer.paths.iter();
+        rings
+            .filter(|p| p.kind == PathKind::Support && p.closed)
+            .map(|p| {
+                let n = p.points.len() as f32;
+                let sum = p
+                    .points
+                    .iter()
+                    .fold((0.0, 0.0), |a, q| (a.0 + q.x, a.1 + q.y));
+                let middle = Point2::new(sum.0 / n, sum.1 / n);
+                (middle, middle.distance(p.points[0]) + 0.21)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn test_tree_supports_hold_up_a_sloping_underside() {
+        let tris = ball_on_the_plate();
+        let r = slice(&tris, &tree(), 0.42, &|_| {});
+        // The ball leans out more than the support angle up to about 4 mm.
+        let highest = |s: &PrintSettings| {
+            let r = slice(&tris, s, 0.42, &|_| {});
+            let top = support_layers(&r).last().map(|l| l.0);
+            r.layers[top.expect("supports")].z
+        };
+        let (grid, trees) = (highest(&with_supports(|_| {})), highest(&tree()));
+        assert!(
+            trees >= grid - 0.5,
+            "trees to {trees} mm, grid to {grid} mm"
+        );
+        // All round it, and never in it.
+        for quarter in [(1.0, 1.0), (-1.0, 1.0), (-1.0, -1.0), (1.0, -1.0)] {
+            let here = |c: &(Point2, f32)| c.0.x * quarter.0 > 0.5 && c.0.y * quarter.1 > 0.5;
+            let layers = r
+                .layers
+                .iter()
+                .filter(|l| support_circles(l).iter().any(here));
+            assert!(layers.count() > 8, "{quarter:?}");
+        }
+        for l in &r.layers {
+            let outline = layer_outline(&tris, l.z - l.height / 2.0);
+            for (at, radius) in support_circles(l) {
+                let near = outline.iter().map(|o| distance_to_loop(at, o));
+                let near = near.fold(f32::MAX, f32::min);
+                assert!(!outline.iter().any(|o| contains(o, at)), "in the ball");
+                assert!(near >= radius, "{near} mm at z {} for {radius}", l.z);
+            }
+        }
+    }
+
+    /// Fails when a branch has no other branch, raft or model under it.
+    fn assert_branches_stand(name: &str, tris: &[Triangle], r: &SliceResult) {
+        for i in 1..r.layers.len() {
+            let below = support_circles(&r.layers[i - 1]);
+            let mut raft = r.layers[i - 1].paths.iter();
+            let raft = raft.any(|p| p.kind == PathKind::Raft);
+            // On the model, it stands the bottom gap (one layer) above it.
+            let models = r.layers[i.saturating_sub(2)..i].iter();
+            let models = models.map(|l| layer_outline(tris, l.z - l.height / 2.0));
+            let models: Vec<Vec<Polygon>> = models.collect();
+            for (at, radius) in support_circles(&r.layers[i]) {
+                let inside = |m: &Vec<Polygon>| {
+                    m.iter().filter(|o| contains(o, at)).count() % 2 == 1
+                        || m.iter().any(|o| distance_to_loop(at, o) < radius)
+                };
+                let held = raft
+                    || below.iter().any(|b| b.0.distance(at) < b.1 + radius)
+                    || models.iter().any(inside);
+                assert!(held, "{name}, layer {i}: nothing under {at:?}");
+            }
+        }
+    }
+
+    /// How much of the overhang steeper than `angle` has support within 3 mm of it, 0 to 1.
+    fn held_up(tris: &[Triangle], r: &SliceResult, angle: f32) -> f32 {
+        let grid = Grid::new(&Bounds::of(tris.iter().flatten().copied()));
+        let mut points = grid.overhangs(tris, angle, r.layers[0].z);
+        // Not where one body of the model stands on another.
+        points.retain(|&(cell, h)| {
+            let at = grid.center(cell % grid.w, cell / grid.w);
+            let under = layer_outline(tris, h - 0.05);
+            under.iter().filter(|o| contains(o, at)).count() % 2 == 0
+        });
+        let held = |&&(cell, h): &&(usize, f32)| {
+            let at = grid.center(cell % grid.w, cell / grid.w);
+            let near = r.layers.iter().filter(|l| l.z <= h + 0.01 && l.z > h - 3.0);
+            let mut lines = near.flat_map(|l| &l.paths);
+            lines.any(|p| p.kind == PathKind::Support && distance_to_loop(at, &p.points) < 3.0)
+        };
+        points.iter().filter(held).count() as f32 / points.len().max(1) as f32
+    }
+
+    /// A wedge 30 mm square whose top rises this steeply from its left edge, and a slab
+    /// 30 mm square a little above it.
+    fn slab_over_a_ramp(degrees: f32) -> Vec<Triangle> {
+        let high = 30.0 * degrees.to_radians().tan();
+        let p = |x: f32, y: f32, z: f32| Vec3::new(x, y, z);
+        let (a, b, c, d) = (
+            p(-15.0, -15.0, 0.0),
+            p(15.0, -15.0, 0.0),
+            p(15.0, 15.0, 0.0),
+            p(-15.0, 15.0, 0.0),
+        );
+        let (e, f) = (p(15.0, -15.0, high), p(15.0, 15.0, high));
+        let mut tris = vec![
+            [a, c, b],
+            [a, d, c],
+            [a, e, f],
+            [a, f, d],
+            [b, c, f],
+            [b, f, e],
+            [a, b, e],
+            [d, f, c],
+        ];
+        tris.extend(box_at(p(30.0, 30.0, 3.0), p(0.0, 0.0, high + 6.0)));
+        tris
+    }
+
+    #[test]
+    fn test_no_tree_branch_hangs_in_the_air() {
+        for (name, tris) in [
+            ("ball", ball_on_the_plate()),
+            ("table", table()),
+            ("bridges", bridge_test_model()),
+        ] {
+            let r = slice(&tris, &tree(), 0.42, &|_| {});
+            assert!(held_up(&tris, &r, 50.0) > 0.5, "{name} is not held up");
+            assert_branches_stand(name, &tris, &r);
+        }
+    }
+
+    #[test]
+    fn test_tree_supports_stand_on_a_sloping_model() {
+        for degrees in [2.0, 5.0, 20.0, 45.0, 60.0, 70.0] {
+            let tris = slab_over_a_ramp(degrees);
+            let r = slice(&tris, &tree(), 0.42, &|_| {});
+            let name = format!("{degrees} degrees");
+            let held = held_up(&tris, &r, 50.0);
+            assert!(held > 0.95, "{name}: only {held} held up");
+            assert_branches_stand(&name, &tris, &r);
+            for l in &r.layers {
+                let outline = layer_outline(&tris, l.z - l.height / 2.0);
+                for (at, _) in support_circles(l) {
+                    let around = outline.iter().filter(|o| contains(o, at)).count();
+                    assert!(around % 2 == 0, "{name}: in the model at z {}", l.z);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn test_trees_stand_on_a_gentle_slope_rather_than_slide_down_it() {
+        for degrees in [20.0, 35.0, 45.0] {
+            let tris = slab_over_a_ramp(degrees);
+            let r = slice(&tris, &tree(), 0.42, &|_| {});
+            // The slope's foot, and the slab's edge, are at x = -15.
+            let circles = r.layers.iter().flat_map(support_circles);
+            let past = circles.filter(|(at, _)| at.x < -15.5).count();
+            assert_eq!(past, 0, "{degrees} degrees");
+        }
+    }
+
+    #[test]
+    fn test_overhangs_above_each_other_all_have_trees() {
+        // A slab above a ball, which has an overhang of its own.
+        let mut tris = ball_on_the_plate();
+        tris.extend(box_at(
+            Vec3::new(30.0, 30.0, 3.0),
+            Vec3::new(0.0, 0.0, 45.0),
+        ));
+        for branch in [2.0, 8.0] {
+            for (name, tris) in [("slab", tris.clone()), ("bridges", bridge_test_model())] {
+                let mut s = tree();
+                s.tree_branch_diameter = branch;
+                let r = slice(&tris, &s, 0.42, &|_| {});
+                let held = held_up(&tris, &r, 50.0);
+                assert!(held > 0.9, "{name}, branches of {branch} mm: {held}");
+                assert_branches_stand(name, &tris, &r);
+            }
+        }
+    }
+
+    #[test]
+    fn test_tree_supports_keep_any_top_gap() {
+        for (gap, angle) in [(0.2, 80.0), (1.0, 80.0), (2.0, 50.0), (2.0, 80.0)] {
+            let mut s = tree();
+            (s.support_top_gap, s.support_angle) = (Some(gap), angle);
+            let r = slice(&table(), &s, 0.42, &|_| {});
+            let held = held_up(&table(), &r, angle);
+            assert!(held > 0.95, "gap {gap}, {angle} degrees: {held}");
+        }
+    }
+
+    /// A block 20 mm high that widens from 4 mm up, this many degrees from upright.
+    fn flaring_block(degrees: f32) -> Vec<Triangle> {
+        let wide = 5.0 + 16.0 * degrees.to_radians().tan();
+        let ring = |r: f32, z: f32| {
+            [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)]
+                .map(|(x, y)| Vec3::new(x * r, y * r, z))
+        };
+        let rings = [ring(5.0, 0.0), ring(5.0, 4.0), ring(wide, 20.0)];
+        let mut tris = vec![
+            [rings[0][0], rings[0][2], rings[0][1]],
+            [rings[0][0], rings[0][3], rings[0][2]],
+            [rings[2][0], rings[2][1], rings[2][2]],
+            [rings[2][0], rings[2][2], rings[2][3]],
+        ];
+        for (low, high) in [(rings[0], rings[1]), (rings[1], rings[2])] {
+            for a in 0..4 {
+                let b = (a + 1) % 4;
+                tris.push([low[a], low[b], high[b]]);
+                tris.push([low[a], high[b], high[a]]);
+            }
+        }
+        tris
+    }
+
+    #[test]
+    fn test_enforcers_put_trees_under_steep_faces() {
+        let volumes = SupportVolumes {
+            enforcers: vec![box_at(Vec3::new(60.0, 60.0, 30.0), Vec3::default())],
+            ..Default::default()
+        };
+        let layers = |tris: &[Triangle], volumes: &SupportVolumes| {
+            let mut s = tree();
+            // It would hide the lowest branches.
+            s.support_raft = false;
+            let r = slice_modified(tris, &[], volumes, None, &s, 0.42, &|_| {});
+            (held_up(tris, &r, 10.0), r)
+        };
+        for degrees in [5.0, 12.0, 25.0, 40.0] {
+            let tris = flaring_block(degrees);
+            assert_eq!(layers(&tris, &SupportVolumes::default()).0, 0.0);
+            let (held, r) = layers(&tris, &volumes);
+            assert!(degrees < 25.0 || held > 0.9, "{degrees} degrees: {held}");
+            let name = format!("{degrees} degrees");
+            assert_branches_stand(&name, &tris, &r);
+            // Each reaches the face, and none is in the block.
+            for l in &r.layers {
+                let outline = layer_outline(&tris, l.z - l.height / 2.0);
+                for (at, radius) in support_circles(l) {
+                    let near = outline.iter().map(|o| distance_to_loop(at, o));
+                    let near = near.fold(f32::MAX, f32::min);
+                    assert!(near > radius - 0.01, "{name}: {near} mm at z {}", l.z);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn test_tree_supports_keep_the_bottom_gap() {
+        let mut plate = box_at(Vec3::new(40.0, 40.0, 3.0), Vec3::default());
+        plate.extend(box_at(
+            Vec3::new(30.0, 30.0, 3.0),
+            Vec3::new(0.0, 0.0, 15.0),
+        ));
+        for (name, tris) in [
+            ("a plate", plate),
+            ("5 degrees", slab_over_a_ramp(5.0)),
+            ("30 degrees", slab_over_a_ramp(30.0)),
+            ("60 degrees", slab_over_a_ramp(60.0)),
+            ("80 degrees", slab_over_a_ramp(80.0)),
+        ] {
+            for (gap, branch) in [(0.6, 2.0), (2.0, 2.0), (2.0, 8.0)] {
+                let mut s = tree();
+                s.support_bottom_gap = gap;
+                s.tree_branch_diameter = branch;
+                let r = slice(&tris, &s, 0.42, &|_| {});
+                assert!(held_up(&tris, &r, 50.0) > 0.9, "{name}, gap {gap}");
+                for l in &r.layers {
+                    // The model from the branch's underside down to the gap below it.
+                    let floor = l.z - l.height;
+                    let near = r.layers.iter().map(|m| m.z - m.height / 2.0);
+                    let near = near.filter(|z| *z < floor && *z > floor - gap + l.height);
+                    let near: Vec<Vec<Polygon>> = near.map(|z| layer_outline(&tris, z)).collect();
+                    for (at, radius) in support_circles(l) {
+                        // No part of its underside.
+                        let on = near
+                            .iter()
+                            .flatten()
+                            .any(|o| contains(o, at) || distance_to_loop(at, o) < radius - 0.01);
+                        assert!(!on, "{name}, gap {gap}: too low at z {}", l.z);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn test_trees_stand_on_a_slope_with_a_foot_as_wide_as_a_tip() {
+        for degrees in [20.0, 45.0, 60.0] {
+            let tris = slab_over_a_ramp(degrees);
+            let r = slice(&tris, &tree(), 0.42, &|_| {});
+            let mut feet = 0;
+            for i in 1..r.layers.len() {
+                let below = support_circles(&r.layers[i - 1]);
+                // Only the outermost ring of each branch.
+                let here = support_circles(&r.layers[i]);
+                let outer = |c: &&(Point2, f32)| {
+                    !here.iter().any(|o| o.0.distance(c.0) < 0.01 && o.1 > c.1)
+                };
+                for (at, radius) in here.iter().filter(outer) {
+                    if !below.iter().any(|b| b.0.distance(*at) < b.1 + radius) {
+                        feet += 1;
+                        assert!(*radius >= 0.49, "{degrees} degrees: {radius} mm");
+                    }
+                }
+            }
+            assert!(feet > 0, "{degrees} degrees: nothing stands on the slope");
+        }
+    }
+
+    #[test]
+    fn test_a_tall_table_takes_less_plastic_with_trees() {
+        let tris = table();
+        let length = |s: &PrintSettings| -> f32 {
+            let r = slice(&tris, s, 0.42, &|_| {});
+            support_layers(&r).iter().map(|l| l.1).sum()
+        };
+        let (grid, trees) = (length(&with_supports(|_| {})), length(&tree()));
+        assert!(trees < grid * 0.8, "trees {trees} mm, grid {grid} mm");
     }
 
     #[test]

@@ -67,10 +67,7 @@ pub fn shells(triangles: &[Triangle]) -> Vec<Mesh> {
     for (i, g) in groups.into_iter().enumerate() {
         out[into[i]].get_or_insert_with(Vec::new).extend(g);
     }
-    out.into_iter()
-        .flatten()
-        .map(|triangles| Mesh { triangles })
-        .collect()
+    out.into_iter().flatten().map(Mesh::new).collect()
 }
 
 fn find(parent: &mut [usize], mut i: usize) -> usize {
@@ -95,7 +92,7 @@ mod tests {
 
     fn cube_at(size: f32, at: Vec3) -> Vec<Triangle> {
         Mesh::cube(Vec3::new(size, size, size))
-            .triangles
+            .triangles()
             .iter()
             .map(|t| t.map(|v| v + at))
             .collect()
@@ -107,8 +104,8 @@ mod tests {
         tris.extend(cube_at(5.0, Vec3::new(30.0, 0.0, 0.0)));
         let parts = shells(&tris);
         assert_eq!(parts.len(), 2);
-        assert_eq!(parts[0].triangles, cube_at(10.0, Vec3::default()));
-        assert_eq!(parts[1].triangles.len(), 12);
+        assert_eq!(parts[0].triangles(), cube_at(10.0, Vec3::default()));
+        assert_eq!(parts[1].triangles().len(), 12);
         assert!((parts[1].bounds().center().x - 30.0).abs() < 1e-4);
     }
 
@@ -116,7 +113,7 @@ mod tests {
     fn test_split_one_shell_stays_whole() {
         let parts = shells(&cube_at(10.0, Vec3::default()));
         assert_eq!(parts.len(), 1);
-        assert_eq!(parts[0].triangles.len(), 12);
+        assert_eq!(parts[0].triangles().len(), 12);
     }
 
     #[test]
@@ -133,10 +130,10 @@ mod tests {
         let parts = shells(&tris);
         assert_eq!(parts.len(), 2);
         assert_eq!(
-            parts[0].triangles.len(),
+            parts[0].triangles().len(),
             24,
             "outer and inner walls together"
         );
-        assert_eq!(parts[1].triangles.len(), 12);
+        assert_eq!(parts[1].triangles().len(), 12);
     }
 }
