@@ -115,8 +115,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Separate parts on a plate are finished one by one on each layer. The nozzle went round
   all of them once for each kind of line, and each crossing could leave a string.
 - Tree supports hold up sloping undersides, such as the bottom of a ball, where there were
-  none. Branches no longer end in the air, and joined branches stay slim, so they take less
-  plastic.
+  none, also steep ones inside a support enforcer, and every overhang where several are
+  above each other. Branches stand on slopes of the model instead of ending in the air, and
+  joined branches stay slim, so they take less plastic. Large flat overhangs slice much
+  faster with them.
 - Picking a tool on the Design tab no longer counts as an unsaved change.
 - The README licence link now opens the project's `LICENSE` file.
 
