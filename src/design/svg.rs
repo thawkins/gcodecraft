@@ -216,6 +216,7 @@ struct Reader<'a, 'input> {
 impl<'a, 'input> Reader<'a, 'input> {
     /// Adds what an element draws, with all that is in it.
     fn add(&mut self, node: Node<'a, 'input>, around: Matrix) -> Result<(), String> {
+        self.copies.see(1)?;
         if !node.is_element() {
             return Ok(());
         }
@@ -225,10 +226,8 @@ impl<'a, 'input> Reader<'a, 'input> {
         let own = node.attribute("transform").map(transform);
         let matrix = own.map_or(around, |own| around.after(own));
         // Lengths on the shapes are in the drawing's units, also when a pixel is named.
-        let value = |key: &str| {
-            let numbers = node.attribute(key).map(numbers);
-            numbers.and_then(|n| n.first().copied())
-        };
+        let sheet = self.sheet;
+        let value = |key: &str| length_on(sheet, node, key);
         let get = |key: &str| value(key).unwrap_or(0.0);
         let mut pen = Pen::new(matrix, &mut self.drawing.pieces);
         match node.tag_name().name() {
@@ -354,19 +353,25 @@ impl<'a, 'input> Reader<'a, 'input> {
         Ok(())
     }
 
-    /// A length of an element, which can be a share of the sheet around it.
     fn length(&self, node: Node, key: &str) -> Option<f64> {
-        let text = node.attribute(key)?;
-        let number = *numbers(text).first()?;
-        let whole = match key {
-            "x" | "width" => self.sheet.x,
-            _ => self.sheet.y,
-        };
-        Some(match text.trim_end().ends_with('%') {
-            true => number / 100.0 * whole,
-            false => number,
-        })
+        length_on(self.sheet, node, key)
     }
+}
+
+/// A length of an element, which can be a share of the sheet around it.
+fn length_on(sheet: Vec2, node: Node, key: &str) -> Option<f64> {
+    let text = node.attribute(key)?;
+    let number = *numbers(text).first()?;
+    let whole = match key {
+        "x" | "width" | "cx" | "rx" | "x1" | "x2" => sheet.x,
+        // The mean of both sides, as the standard has it.
+        "r" => sheet.length() / 2.0f64.sqrt(),
+        _ => sheet.y,
+    };
+    Some(match text.trim_end().ends_with('%') {
+        true => number / 100.0 * whole,
+        false => number,
+    })
 }
 
 /// Fits what the `viewBox` of a symbol shows into this size. Also the size of its own sheet.
@@ -695,6 +700,34 @@ mod tests {
     fn arcs(drawing: &Drawing) -> usize {
         let is_arc = |p: &&Piece| matches!(p, Piece::Arc { .. });
         drawing.pieces.iter().filter(is_arc).count()
+    }
+
+    #[test]
+    fn test_shapes_can_be_a_share_of_the_sheet() {
+        let head = r#"width="200mm" height="100mm" viewBox="0 0 200 100""#;
+        is_near(
+            &drawing(head, r#"<rect width="100%" height="50%"/>"#),
+            10_000.0,
+        );
+        let round = drawing(head, r#"<circle cx="50%" cy="50%" r="10"/>"#);
+        let [Piece::Circle { middle, .. }] = round.pieces[..] else {
+            panic!("a circle: {:?}", round.pieces);
+        };
+        assert!((middle - Vec2::new(100.0, -50.0)).length() < 1e-9);
+        // The share of a radius is of the mean of both sides.
+        let whole = (12_500.0f64 * 2.0).sqrt();
+        let round = drawing(head, r#"<circle cx="50%" cy="50%" r="10%"/>"#);
+        is_near(&round, PI * (whole * 0.1).powi(2));
+    }
+
+    #[test]
+    fn test_copies_of_a_group_that_draws_nothing_end_too() {
+        let group = format!(r#"<g id="a">{}</g>"#, "<title/>".repeat(50_000));
+        let text = format!(
+            r##"<svg xmlns="http://www.w3.org/2000/svg">{group}{}</svg>"##,
+            r##"<use href="#a"/>"##.repeat(8000)
+        );
+        assert!(read(&text).is_err_and(|why| why.contains("copies")));
     }
 
     #[test]

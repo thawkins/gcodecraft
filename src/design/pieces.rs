@@ -150,6 +150,8 @@ pub(super) fn as_arc(seen: [Vec2; 5]) -> Option<Piece> {
 pub(super) struct Copies<T> {
     inside: Vec<T>,
     made: usize,
+    /// How many elements the copies had, also those that draw nothing.
+    seen: usize,
 }
 
 impl<T> Default for Copies<T> {
@@ -157,6 +159,7 @@ impl<T> Default for Copies<T> {
         Self {
             inside: Vec::new(),
             made: 0,
+            seen: 0,
         }
     }
 }
@@ -189,6 +192,19 @@ impl<T: PartialEq> Copies<T> {
         check_lines(drawing.pieces.len())?;
         self.inside.push(part);
         Ok(true)
+    }
+
+    /// Counts elements that are gone through, and refuses copies that have too many: they
+    /// would take minutes, even when they draw nothing.
+    pub(super) fn see(&mut self, count: usize) -> Result<(), String> {
+        const MOST: usize = 5_000_000;
+        if !self.inside.is_empty() {
+            self.seen = self.seen.saturating_add(count);
+        }
+        match self.seen > MOST {
+            true => Err("Its copies have too many parts for a sketch.".into()),
+            false => Ok(()),
+        }
     }
 
     pub(super) fn is_inside(&self, part: &T) -> bool {

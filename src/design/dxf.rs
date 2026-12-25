@@ -145,6 +145,7 @@ struct Reader<'a> {
 impl Reader<'_> {
     /// Adds what the entities draw. The matrix leads to mm on the sheet.
     fn add(&mut self, entities: &[Entity], matrix: Matrix) -> Result<(), String> {
+        self.copies.see(entities.len())?;
         // A polyline of the old kind, with its corners so far.
         let mut open: Option<(&Entity, Vec<Corner>)> = None;
         // Those that are hidden now are kept in the file.
@@ -177,7 +178,9 @@ impl Reader<'_> {
                 "LWPOLYLINE" => self.put(polyline(&corners(entity), entity.is_closed()), turned),
                 "POLYLINE" => open = Some((entity, Vec::new())),
                 "VERTEX" => {
-                    if let Some((_, corners)) = &mut open {
+                    // The frame of a smoothed line is kept beside the line itself.
+                    let is_frame = entity.number(70) as i64 & 16 != 0;
+                    if let Some((_, corners)) = open.as_mut().filter(|_| !is_frame) {
                         corners.push((entity.place(10), entity.number(42)));
                     }
                 }
@@ -690,6 +693,30 @@ mod tests {
         let line = "0 LWPOLYLINE, 90 4, 70 1, 10 0, 20 0, 10 4, 20 0, 10 4, 20 4, 10 0, 20 4";
         let drawing = read(&file(5, &[line, "0 CIRCLE, 10 2, 20 2, 40 1"]));
         assert_square_with_hole(&drawing.expect("a drawing"));
+    }
+
+    #[test]
+    fn test_the_frame_of_a_smoothed_polyline_is_no_part_of_it() {
+        let round = (0..36).map(|i| Vec2::polar(10.0, f64::from(i) * TAU / 36.0));
+        let mut line = String::from("0 POLYLINE, 70 5");
+        for p in round {
+            line += &format!(", 0 VERTEX, 70 8, 10 {}, 20 {}", p.x, p.y);
+        }
+        for (x, y) in [(20, 20), (-20, 20), (-20, -20), (20, -20)] {
+            line += &format!(", 0 VERTEX, 70 16, 10 {x}, 20 {y}");
+        }
+        let drawing = read(&file(4, &[&(line + ", 0 SEQEND")])).expect("a drawing");
+        let (volume, _) = volume(&drawing);
+        assert!((volume / (100.0 * PI) - 1.0).abs() < 0.01, "{volume}");
+    }
+
+    #[test]
+    fn test_copies_of_a_block_that_draws_nothing_end_too() {
+        let mut text = String::from("0\nSECTION\n2\nBLOCKS\n0\nBLOCK\n2\nA\n");
+        text += &"0\nPOINT\n".repeat(50_000);
+        text += "0\nENDBLK\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n";
+        text += "0\nINSERT\n2\nA\n70\n90\n71\n90\n0\nENDSEC\n0\nEOF\n";
+        assert!(read(&text).is_err_and(|why| why.contains("copies")));
     }
 
     #[test]
