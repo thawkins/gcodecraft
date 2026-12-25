@@ -130,6 +130,7 @@ impl Design {
         for mut body in other.bodies {
             body.each_mut(&mut |b| {
                 b.id = BodyId(self.take_id());
+                b.origins.clear();
                 b.plate = plate;
             });
             body.bundle = body.bundle.and_then(|b| bundles.get(&b).copied());

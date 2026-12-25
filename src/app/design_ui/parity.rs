@@ -195,6 +195,39 @@ fn test_grouping_keeps_what_prepare_set() {
     assert!(app.status.contains("different settings"), "{}", app.status);
 }
 
+/// It also stays when a group is taken apart, or made and merged at once.
+#[test]
+fn test_ungrouping_and_merging_keep_what_prepare_set() {
+    let mut app = app_with(DesignTab::default());
+    app.add_shape(Primitive::DEFAULTS[0]);
+    app.add_shape(Primitive::DEFAULTS[1]);
+    select_all(&mut app.design);
+    group(&mut app.design, GroupOp::Join);
+    work_out(&mut app);
+    assert!(app.send_design(false), "{}", app.status);
+    let seven = Value::Count(7);
+    assert!(app.objects[0].overrides.set("walls", seven));
+    app.mode = Mode::Design;
+    select_all(&mut app.design);
+    app.run_command(&Command::Ungroup);
+    work_out(&mut app);
+    assert!(app.send_design(false), "{}", app.status);
+    assert_eq!(app.objects.len(), 2);
+    for object in &app.objects {
+        assert_eq!(object.overrides.get("walls"), Some(seven));
+    }
+    app.mode = Mode::Design;
+    select_all(&mut app.design);
+    group(&mut app.design, GroupOp::Join);
+    app.run_command(&Command::Merge);
+    let merged = &app.design.doc.design().bodies[0].kind;
+    assert!(matches!(merged, BodyKind::Mesh(_)));
+    work_out(&mut app);
+    assert!(app.send_design(false), "{}", app.status);
+    assert_eq!(app.objects.len(), 1);
+    assert_eq!(app.objects[0].overrides.get("walls"), Some(seven));
+}
+
 #[test]
 fn test_a_pocket_is_finished_on_another_page_too() {
     let mut app = app_with(DesignTab::default());

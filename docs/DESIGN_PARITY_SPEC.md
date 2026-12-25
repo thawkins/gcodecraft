@@ -193,7 +193,10 @@ Rules at handoff:
   and ungrouping hands what was changed on it to its solids.
 - A new group takes over what Prepare had set on its solids: settings, nozzle, height ranges
   and modifiers, the last two moved to where the solid stands in the group. Where two solids
-  differ, the first one's value is used and the status bar says so.
+  differ, the first one's value is used and the status bar says so. A group merged before it
+  is sent does the same.
+- Shapes taken out of a group take over what Prepare had set on the group. Height ranges and
+  modifiers go only to the shapes they touch. A copied or pasted shape starts anew.
 
 ## 6. Tool and command map
 
@@ -312,7 +315,8 @@ More than 2000 lines is refused with a message.
 | Print settings | `Overrides` from `src/overrides.rs`, in `Body` |
 
 The project file gains fields inside the `design` block. Outside it, an object sent to Prepare
-also says which of its print settings came from Design (`source_design.print`). Older
+also says which of its print settings came from Design (`source_design.print`). A merged or
+ungrouped body names the bodies it was made from, and where they stood, in `origins`. Older
 files load unchanged. A file with a kind or part that is not known keeps main's behaviour: the
 whole design is set aside unchanged, and a warning says why.
 

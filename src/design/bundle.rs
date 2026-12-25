@@ -91,7 +91,10 @@ impl Design {
             let Some(mut copy) = self.body(*id).cloned() else {
                 continue;
             };
-            copy.each_mut(&mut |b| b.id = BodyId(self.take_id()));
+            copy.each_mut(&mut |b| {
+                b.id = BodyId(self.take_id());
+                b.origins.clear();
+            });
             copy.bundle = copy.bundle.map(|b| *bundles.get(&b).unwrap_or(&b));
             copies.push(copy.id);
             self.bodies.push(copy);

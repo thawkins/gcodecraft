@@ -6,11 +6,11 @@
 
 use super::adapter;
 use super::array::Pattern;
-use super::body::{Body, BodyKind};
+use super::body::{Body, BodyKind, Origin};
 use super::cut::Stretch;
 use super::exact;
 use super::exact::Kept;
-use super::handoff::sent_again;
+use super::handoff::{foot, origins, sent_again};
 use super::kernel::{has_no_surface, is_watertight, Kernel, RustManifold};
 use super::notes::Anchor;
 use super::primitive::{within, MAX_SIZE_MM, MIN_SIZE_MM};
@@ -486,6 +486,7 @@ impl Design {
             pivot: Vec3::default(),
             features: Vec::new(),
             paint: Vec::new(),
+            origins: Vec::new(),
             visible: true,
             bundle: first
                 .bundle
@@ -595,9 +596,12 @@ impl Design {
         let (bundle, print) = (self.bodies[at].bundle, &self.bodies[at].print);
         // What was changed on the group since it was made goes on for its solids.
         let at_first = shared_print(members.iter());
+        let whole = foot(self.bodies[at].bounds());
         for m in &mut members {
             m.bundle = bundle;
             if !m.hole {
+                let by = whole - foot(m.bounds());
+                m.origins.push(Origin { body: id, by });
                 m.print = sent_again(&m.print, &at_first, print);
             }
         }
@@ -633,10 +637,12 @@ impl Design {
             return;
         };
         if let BodyKind::Group(group) = &body.kind {
+            let made_from = origins(body);
             let mesh = body.own_mesh().unwrap_or_else(|_| group.mesh());
             let whole = joined(&mesh, body.copies()).map(|solid| solid.to_mesh());
             body.kind = BodyKind::Mesh(Surface::centred(whole.unwrap_or(mesh)).0);
             body.features.clear();
+            body.origins = made_from;
         }
     }
 }
