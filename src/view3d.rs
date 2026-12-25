@@ -147,7 +147,10 @@ impl Camera {
         };
         let (wide, along) = across(right, rect.width());
         let (tall, upward) = across(up, rect.height());
-        self.distance = wide.max(tall).max(NEAREST_MM);
+        // The end of a thin rod can be in view but too close to the eye to be drawn.
+        let nearest = corners.iter().map(|c| -c.dot(forward));
+        let clear = nearest.fold(0.0, f32::max) + 2.0 * NEAREST;
+        self.distance = wide.max(tall).max(clear).max(NEAREST_MM);
         self.target = middle + right * along + up * upward;
     }
 
@@ -667,6 +670,19 @@ mod tests {
                     assert!(taken.x.max(taken.y) > least, "{b:?} {taken:?}");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn test_fit_shows_the_near_end_of_a_thin_rod() {
+        let rect = Rect::from_min_size(Pos2::ZERO, egui::vec2(1200.0, 800.0));
+        let rod = bounds([0.0, 0.0, 0.0], [0.4, 0.4, 300.0]);
+        let mut cam = Camera::for_plate(220.0, 220.0);
+        cam.pitch = 89.0;
+        cam.fit(&rod, rect);
+        for corner in corners(&rod) {
+            let seen = cam.project(corner, rect).map(|(at, _)| rect.contains(at));
+            assert_eq!(seen, Some(true), "{corner:?}");
         }
     }
 

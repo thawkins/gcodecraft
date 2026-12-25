@@ -116,7 +116,8 @@ impl GcodeCraftApp {
     }
 
     /// Shows all of what is selected, of all shapes when nothing is, or of the plate when
-    /// there are none. Hidden shapes don't count.
+    /// there are none. Hidden shapes don't count, nor does the selection while presenting,
+    /// where it is not shown.
     pub(super) fn fit_view(&mut self) {
         let tab = &self.design;
         let design = tab.doc.design();
@@ -131,7 +132,7 @@ impl GcodeCraftApp {
         let half = Vec3::new(self.printer.bed_x, self.printer.bed_y, 0.0) * 0.5;
         let plate = Bounds::of([half * -1.0, half]);
         let choices = [
-            around(&|b| tab.selection.contains(b.id)),
+            around(&|b| tab.screen != Screen::Presentation && tab.selection.contains(b.id)),
             around(&|_| true),
             plate,
         ];
@@ -260,9 +261,12 @@ impl DesignTab {
         let place = place - self.grid.corner;
         let units = self.grid.units;
         let number = |mm: f32| {
+            let text = units.number(mm.into(), 1);
             // Not "-0.0".
-            let mm = if mm.abs() < 0.05 { 0.0 } else { mm };
-            units.number(mm.into(), 1)
+            match text.strip_prefix('-') {
+                Some(zero) if zero.chars().all(|c| "0.".contains(c)) => zero.to_owned(),
+                _ => text,
+            }
         };
         let height = match design.workplane {
             Some(_) => format!("  Z {}", number(place.z)),
@@ -414,6 +418,15 @@ mod tests {
         app.design.selection.set(None);
         app.run_command(&Command::Fit);
         assert!(taken(&app, first.min, second.max).is_some_and(|t| t > 0.7));
+        // The presentation does not show what is selected.
+        app.design
+            .selection
+            .set(Some(app.design.doc.design().bodies[1].id));
+        app.design.screen = Screen::Presentation;
+        app.run_command(&Command::Fit);
+        assert!(taken(&app, first.min, second.max).is_some());
+        app.design.screen = Screen::All;
+        app.design.selection.set(None);
         // What is hidden, or on another plate, does not count.
         app.design.change(|d| d.bodies[0].visible = false);
         app.design.settle();
@@ -472,6 +485,8 @@ mod tests {
         app.design_settings.units = Units::Inches;
         app.follow_design_settings();
         assert_eq!(read(&app, middle).as_deref(), Some("X 4.92  Y 4.92 in"));
+        let beside = corner - Vec3::new(0.09, 0.09, 0.0);
+        assert_eq!(read(&app, beside).as_deref(), Some("X 0.00  Y 0.00 in"));
         app.design_settings.units = Units::Millimetres;
         app.follow_design_settings();
         // On an upright workplane the height says more than Y.

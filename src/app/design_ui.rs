@@ -1392,19 +1392,7 @@ impl GcodeCraftApp {
         } else {
             HINT
         };
-        let above = view_hint(ui, rect, buttons.left() - 16.0, hint);
-        let place = pointer
-            .filter(|_| self.design.shows(Aid::Labels))
-            .and_then(|at| self.design.pointer_place(&self.camera, rect, at));
-        if let Some(place) = place {
-            ui.painter().text(
-                egui::pos2(rect.left() + 12.0, above - 6.0),
-                egui::Align2::LEFT_BOTTOM,
-                place,
-                egui::FontId::proportional(12.0),
-                theme::TEXT,
-            );
-        }
+        let hint_top = view_hint(ui, rect, buttons.left() - 16.0, hint);
         // As high above the middle of the view as below it.
         const ROOM_FOR_ONE: f32 = 50.0;
         // The plate tabs above it, the hint below it, and as much again at the other end.
@@ -1414,6 +1402,24 @@ impl GcodeCraftApp {
         let columns = if fits { 1 } else { 2 };
         let above = count.div_ceil(columns) as f32 * ROOM_FOR_ONE / 2.0;
         let strip = egui::pos2(rect.left() + 10.0, rect.center().y - above);
+        let place = pointer
+            .filter(|_| self.design.shows(Aid::Labels))
+            .and_then(|at| self.design.pointer_place(&self.camera, rect, at));
+        if let Some(place) = place {
+            // Beside the tools when they come down this far.
+            let tools_end = strip.y + 2.0 * above + 10.0;
+            let left = match tools_end > hint_top - 24.0 {
+                true => strip.x + columns as f32 * ROOM_FOR_ONE + 16.0,
+                false => rect.left() + 12.0,
+            };
+            ui.painter().text(
+                egui::pos2(left, hint_top - 6.0),
+                egui::Align2::LEFT_BOTTOM,
+                place,
+                egui::FontId::proportional(12.0),
+                theme::TEXT,
+            );
+        }
         let hint = |t| match t {
             Tool::Move => {
                 "Drag an arrow, or the shape itself, to move it; Alt leaves out the snapping"
