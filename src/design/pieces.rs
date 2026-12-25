@@ -7,6 +7,7 @@ use std::path::Path;
 
 /// How far a line may be from a curve that is no arc, in mm.
 pub(super) const WITHIN_MM: f64 = 0.02;
+pub(super) const CORRUPT: &str = "It has corrupt coordinates.";
 /// The endings of drawing files.
 pub const DRAWINGS: [&str; 2] = ["svg", "dxf"];
 
@@ -219,7 +220,7 @@ pub fn read(path: &Path) -> Result<Drawing, String> {
         .into_iter()
         .all(|p| p.x.is_finite() && p.y.is_finite())
     {
-        return Err("It has corrupt coordinates.".into());
+        return Err(CORRUPT.into());
     }
     match drawing.pieces.iter().filter(|p| !p.is_nothing()).count() {
         0 => Err("There are no lines or curves in it.".into()),

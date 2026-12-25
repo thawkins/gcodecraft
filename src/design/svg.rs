@@ -35,6 +35,7 @@ pub fn read(text: &str) -> Result<Drawing, String> {
     let mut reader = Reader {
         named,
         sheet: sheet(root),
+        deep: 0,
         copies: Copies::default(),
         drawing: Drawing::default(),
     };
@@ -191,11 +192,23 @@ fn transform(text: &str) -> Matrix {
     all
 }
 
+/// How many groups may be around something.
+const DEEPEST: usize = 1000;
+
+fn is_hidden(node: Node) -> bool {
+    let style = node.attribute("style").unwrap_or_default();
+    let style: String = style.chars().filter(|c| !c.is_whitespace()).collect();
+    node.attribute("display") == Some("none") || style.contains("display:none")
+}
+
 /// Draws the elements of a file, and those that `use` names again.
 struct Reader<'a, 'input> {
     named: HashMap<&'a str, Node<'a, 'input>>,
-    /// The size of the sheet in the drawing's own units.
+    /// The size of the sheet, or of the symbol or drawing in it that is being drawn, in its
+    /// own units.
     sheet: Vec2,
+    /// How many groups are around what is being drawn.
+    deep: usize,
     copies: Copies<NodeId>,
     drawing: Drawing,
 }
@@ -206,9 +219,7 @@ impl<'a, 'input> Reader<'a, 'input> {
         if !node.is_element() {
             return Ok(());
         }
-        let style = node.attribute("style").unwrap_or_default();
-        let style: String = style.chars().filter(|c| !c.is_whitespace()).collect();
-        if node.attribute("display") == Some("none") || style.contains("display:none") {
+        if is_hidden(node) {
             return Ok(());
         }
         let own = node.attribute("transform").map(transform);
@@ -221,11 +232,8 @@ impl<'a, 'input> Reader<'a, 'input> {
         let get = |key: &str| value(key).unwrap_or(0.0);
         let mut pen = Pen::new(matrix, &mut self.drawing.pieces);
         match node.tag_name().name() {
-            "g" | "a" | "svg" | "switch" => {
-                for child in node.children() {
-                    self.add(child, matrix)?;
-                }
-            }
+            "g" | "a" | "switch" => self.add_inside(node, matrix)?,
+            "svg" => self.add_framed(node, [None; 2], matrix)?,
             "path" => pen.path(node.attribute("d").unwrap_or_default()),
             "line" => {
                 pen.start(Vec2::new(get("x1"), get("y1")));
@@ -295,47 +303,80 @@ impl<'a, 'input> Reader<'a, 'input> {
             self.drawing.skipped.insert("use of itself".into());
             return Ok(());
         }
-        // A share is one of the whole sheet.
-        let length = |of: Node, key: &str, whole: f64| {
-            let text = of.attribute(key)?;
-            let number = *numbers(text).first()?;
-            Some(match text.trim_end().ends_with('%') {
-                true => number / 100.0 * whole,
-                false => number,
-            })
-        };
-        let Vec2 { x: wide, y: high } = self.sheet;
-        let at = |key, whole| length(node, key, whole).unwrap_or(0.0);
-        let matrix = matrix.after(Matrix::moved(at("x", wide), at("y", high)));
-        if target.tag_name().name() == "symbol" {
-            let size = |key, whole| {
-                let own = length(node, key, whole).or_else(|| length(target, key, whole));
-                own.unwrap_or(whole)
-            };
-            let size = Vec2::new(size("width", wide), size("height", high));
-            let own = target
-                .attribute("transform")
-                .map_or(Matrix::SAME, transform);
-            let matrix = matrix.after(own).after(fitted(target, size));
-            for child in target.children() {
-                self.add(child, matrix)?;
+        let at = |key| self.length(node, key).unwrap_or(0.0);
+        let matrix = matrix.after(Matrix::moved(at("x"), at("y")));
+        match target.tag_name().name() {
+            "symbol" | "svg" if !is_hidden(target) => {
+                let size = ["width", "height"].map(|key| self.length(node, key));
+                let own = target
+                    .attribute("transform")
+                    .map_or(Matrix::SAME, transform);
+                self.add_framed(target, size, matrix.after(own))?;
             }
-        } else {
-            self.add(target, matrix)?;
+            _ => self.add(target, matrix)?,
         }
         self.copies.leave();
         Ok(())
     }
+
+    fn add_inside(&mut self, node: Node<'a, 'input>, matrix: Matrix) -> Result<(), String> {
+        self.deep += 1;
+        if self.deep > DEEPEST {
+            return Err("Its groups lie too deep inside each other.".into());
+        }
+        for child in node.children() {
+            self.add(child, matrix)?;
+        }
+        self.deep -= 1;
+        Ok(())
+    }
+
+    /// Adds what is in a symbol or a drawing in the drawing, which has a sheet of its own.
+    /// It has the size given, else its own, else that of the sheet around it.
+    fn add_framed(
+        &mut self,
+        frame: Node<'a, 'input>,
+        size: [Option<f64>; 2],
+        matrix: Matrix,
+    ) -> Result<(), String> {
+        let own = |size: Option<f64>, key| size.or_else(|| self.length(frame, key));
+        let around = self.sheet;
+        let size = Vec2::new(
+            own(size[0], "width").unwrap_or(around.x),
+            own(size[1], "height").unwrap_or(around.y),
+        );
+        let at = |key| self.length(frame, key).unwrap_or(0.0);
+        let matrix = matrix.after(Matrix::moved(at("x"), at("y")));
+        let (fit, sheet) = fitted(frame, size);
+        self.sheet = sheet;
+        self.add_inside(frame, matrix.after(fit))?;
+        self.sheet = around;
+        Ok(())
+    }
+
+    /// A length of an element, which can be a share of the sheet around it.
+    fn length(&self, node: Node, key: &str) -> Option<f64> {
+        let text = node.attribute(key)?;
+        let number = *numbers(text).first()?;
+        let whole = match key {
+            "x" | "width" => self.sheet.x,
+            _ => self.sheet.y,
+        };
+        Some(match text.trim_end().ends_with('%') {
+            true => number / 100.0 * whole,
+            false => number,
+        })
+    }
 }
 
-/// Fits what the `viewBox` of a symbol shows into this size.
-fn fitted(symbol: Node, size: Vec2) -> Matrix {
+/// Fits what the `viewBox` of a symbol shows into this size. Also the size of its own sheet.
+fn fitted(symbol: Node, size: Vec2) -> (Matrix, Vec2) {
     let view = symbol.attribute("viewBox").map(numbers).unwrap_or_default();
     let &[x, y, wide, high] = view.as_slice() else {
-        return Matrix::SAME;
+        return (Matrix::SAME, size);
     };
     if wide <= 0.0 || high <= 0.0 {
-        return Matrix::SAME;
+        return (Matrix::SAME, size);
     }
     let how = symbol.attribute("preserveAspectRatio").unwrap_or_default();
     let full = Vec2::new(size.x / wide, size.y / high);
@@ -355,9 +396,10 @@ fn fitted(symbol: Node, size: Vec2) -> Matrix {
         room.x * share("xMin", "xMax"),
         room.y * share("YMin", "YMax"),
     );
-    Matrix::moved(at.x, at.y)
+    let matrix = Matrix::moved(at.x, at.y)
         .after(Matrix::scaled(scale.x, scale.y))
-        .after(Matrix::moved(-x, -y))
+        .after(Matrix::moved(-x, -y));
+    (matrix, Vec2::new(wide, high))
 }
 
 /// Draws in the units of an element and leaves pieces in mm.
@@ -795,6 +837,40 @@ mod tests {
                 PI * 25.0,
                 (6.0, 5.0),
             ),
+            // Shares, and sizes that are left out, are of the symbol around it.
+            (
+                format!(
+                    r##"{}<symbol id="o" viewBox="0 0 20 20"><use href="#s" {}/><use href="#s"
+                    x="200%"/></symbol><use href="#o" x="10" width="40" height="40"/>"##,
+                    symbol(r#"preserveAspectRatio="xMinYMin""#),
+                    r#"width="100%" height="100%""#
+                ),
+                800.0 + 800.0,
+                (70.0, 10.0),
+            ),
+            // As large as fills it all, or at the far end.
+            (
+                format!(
+                    "{}{fitted}",
+                    symbol(r#"preserveAspectRatio="xMaxYMax slice""#)
+                ),
+                3200.0,
+                (5.0, 25.0),
+            ),
+            (
+                symbol(r#"width="20" height="40" transform="translate(3 0)""#)
+                    + r##"<use href="#s"/>"##,
+                200.0,
+                (13.0, 20.0),
+            ),
+            // A drawing in the drawing, used with another size.
+            (
+                r##"<defs><svg id="i" x="2" width="8" height="8" viewBox="0 0 24 24"><rect
+                width="24" height="24"/></svg></defs><use href="#i" width="12" height="12"/>"##
+                    .into(),
+                144.0,
+                (8.0, 6.0),
+            ),
         ] {
             let (volume, at) = all_used(&inside);
             assert!((volume / area - 1.0).abs() < 2e-3, "{volume} {inside}");
@@ -832,5 +908,30 @@ mod tests {
             .collect();
         let text = format!(r#"<svg xmlns="http://www.w3.org/2000/svg">{many}</svg>"#);
         assert!(read(&text).is_err_and(|e| e.contains("too many")));
+    }
+
+    #[test]
+    fn test_groups_in_groups_without_end_are_refused() {
+        let nested = |deep: usize, inside: &str| {
+            format!("{}{inside}{}", "<g>".repeat(deep), "</g>".repeat(deep))
+        };
+        let file =
+            |inside: &str| format!(r#"<svg xmlns="http://www.w3.org/2000/svg">{inside}</svg>"#);
+        let circle = r#"<circle r="5"/>"#;
+        assert_eq!(
+            read(&file(&nested(500, circle)))
+                .expect("read")
+                .pieces
+                .len(),
+            1
+        );
+        assert!(read(&file(&nested(3000, circle))).is_err_and(|e| e.contains("deep")));
+        let chain: String = (0..60)
+            .map(|i| {
+                let next = nested(100, &format!(r##"<use href="#g{}"/>"##, i + 1));
+                format!(r#"<g id="g{i}">{next}</g>"#)
+            })
+            .collect();
+        assert!(read(&file(&chain)).is_err_and(|e| e.contains("deep")));
     }
 }

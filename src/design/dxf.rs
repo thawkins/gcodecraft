@@ -3,15 +3,17 @@
 //! said to be. Writes outlines in the form of release 12, which every program reads.
 
 use super::flat::Outline;
-use super::pieces::{as_arc, check_lines, sides, Copies, Drawing, Matrix, Piece};
-use super::sketch::{smooth, Vec2};
+use super::pieces::{as_arc, check_lines, sides, Copies, Drawing, Matrix, Piece, CORRUPT};
+use super::sketch::{Vec2, SAME_MM};
 use std::collections::HashMap;
 use std::f64::consts::TAU;
 use std::fmt::Write;
 
-/// How far a line may be from an ellipse or a spline, in mm: near enough for the area of
-/// small shapes too.
-const NEAR_MM: f64 = 0.005;
+/// How far a line may be from an ellipse, in mm: near enough for the area of small ones too.
+const ELLIPSE_MM: f64 = 0.005;
+/// How far a line may be from a spline where that is measured, in mm. In between it can be
+/// a little more.
+const CURVE_MM: f64 = 0.01;
 /// The highest degree of a spline, as other programs have it.
 const MAX_DEGREE: usize = 25;
 
@@ -105,7 +107,9 @@ pub fn read(text: &str) -> Result<Drawing, String> {
             ("BLOCKS", "BLOCK") => {
                 let base = entity.place(10);
                 let inside = Vec::new();
-                block = Some((entity.name(), Block { base, inside }));
+                // One from another file has nothing in it here.
+                let elsewhere = entity.number(70) as i64 & 12 != 0;
+                block = (!elsewhere).then(|| (entity.name(), Block { base, inside }));
             }
             ("BLOCKS", "ENDBLK") => reader.blocks.extend(block.take()),
             ("BLOCKS", _) => {
@@ -115,6 +119,15 @@ pub fn read(text: &str) -> Result<Drawing, String> {
             }
             _ => {}
         }
+    }
+    // The frame and title around a drawing on paper are no part of it.
+    let on_paper = |e: &Entity| e.number(67) == 1.0;
+    if !on_sheet.iter().all(on_paper) {
+        let more = |e: &Entity| on_paper(e) && e.kind != "VIEWPORT";
+        if on_sheet.iter().any(more) {
+            reader.drawing.skipped.insert("paper space".into());
+        }
+        on_sheet.retain(|e| !on_paper(e));
     }
     reader.add(&on_sheet, Matrix::scaled(unit, unit))?;
     Ok(reader.drawing)
@@ -154,7 +167,7 @@ impl Reader<'_> {
                     self.put([Piece::Arc { middle, from, to }], turned);
                 }
                 "ELLIPSE" => self.drawing.pieces.extend(ellipse(entity, matrix)),
-                "SPLINE" => match spline(entity, matrix) {
+                "SPLINE" => match spline(entity, matrix, self.drawing.pieces.len())? {
                     Some(pieces) => self.drawing.pieces.extend(pieces),
                     None => {
                         self.drawing.skipped.insert("spline".into());
@@ -237,8 +250,8 @@ fn ellipse(entity: &Entity, matrix: Matrix) -> Vec<Piece> {
     let up = Vec2::new(-along.y, along.x) * (entity.number(40) * side);
     let start = entity.number(41);
     let turn = entity.given(42).unwrap_or(TAU) - start;
-    // The end of a whole one is rounded in the file.
-    let whole = (turn.abs() - TAU).abs() < 1e-6;
+    // The end of a whole one is rounded in the file, or the same as its start.
+    let whole = turn == 0.0 || (turn.abs() - TAU).abs() < 1e-6;
     let turn = if whole { TAU } else { turn.rem_euclid(TAU) };
     round(middle, [along, up], start, turn, matrix)
 }
@@ -259,7 +272,7 @@ fn round(middle: Vec2, axes: [Vec2; 2], start: f64, turn: f64, matrix: Matrix) -
     }
     let [a, b, c, d, ..] = matrix.0;
     let largest = a.hypot(b).hypot(c.hypot(d));
-    let count = sides(largest, turn, NEAR_MM).ceil().clamp(4.0, 2000.0) as u32;
+    let count = sides(largest, turn, ELLIPSE_MM).ceil().clamp(4.0, 2000.0) as u32;
     let points = (0..=count).map(|i| at(start + turn * f64::from(i) / f64::from(count)));
     lines(points.collect())
 }
@@ -274,13 +287,23 @@ fn lines(places: Vec<Vec2>) -> Vec<Piece> {
     .collect()
 }
 
-/// A smooth curve, by its corners with their weights and knots. When the file only has
-/// places on it, one of our own goes through them. None when its numbers don't fit together.
-fn spline(entity: &Entity, matrix: Matrix) -> Option<Vec<Piece>> {
+/// A smooth curve, by its corners with their weights and knots, or else by the places it
+/// goes through. None when its numbers don't fit together. `before` is how many lines the
+/// drawing has already.
+fn spline(entity: &Entity, matrix: Matrix, before: usize) -> Result<Option<Vec<Piece>>, String> {
     let corners = entity.places(10);
+    let through = entity.places(11);
+    let finite = |p: &Vec2| p.x.is_finite() && p.y.is_finite();
+    if !corners.iter().chain(&through).all(finite) {
+        return Err(CORRUPT.into());
+    }
+    let mut pieces = Vec::new();
     if corners.is_empty() {
-        let through: Vec<Vec2> = entity.places(11).iter().map(|p| matrix.place(*p)).collect();
-        return (through.len() > 1).then(|| lines(smooth(&through)));
+        for part in smooth_parts(entity, &through) {
+            flatten(&|share| matrix.place(part.at(share)), 3, &mut pieces);
+            check_lines(before + pieces.len())?;
+        }
+        return Ok(Some(pieces).filter(|p| !p.is_empty()));
     }
     let (knots, weights) = (entity.numbers(40), entity.numbers(41));
     let degree = entity.given(71).unwrap_or(3.0) as usize;
@@ -291,7 +314,7 @@ fn spline(entity: &Entity, matrix: Matrix) -> Option<Vec<Piece>> {
         && (weights.is_empty() || weights.len() == corners.len())
         && weights.iter().all(|w| *w > 0.0);
     if !fits {
-        return None;
+        return Ok(None);
     }
     // As places with their weight, so that adding them up keeps what is round round.
     let corners: Vec<(Vec2, f64)> = corners
@@ -302,7 +325,6 @@ fn spline(entity: &Entity, matrix: Matrix) -> Option<Vec<Piece>> {
             (matrix.place(*p) * weight, weight)
         })
         .collect();
-    let mut pieces = Vec::new();
     for span in degree..corners.len() {
         let (from, to) = (knots[span], knots[span + 1]);
         if from == to {
@@ -312,21 +334,134 @@ fn spline(entity: &Entity, matrix: Matrix) -> Option<Vec<Piece>> {
             let near = &corners[span - degree..=span];
             on_spline(near, &knots[span - degree..], from + (to - from) * share)
         };
-        let seen = [0.0, 0.25, 0.5, 0.75, 1.0].map(at);
-        if let Some(arc) = as_arc(seen).filter(|_| degree < 4) {
-            pieces.push(arc);
-            continue;
-        }
-        let mut places = vec![seen[0]];
-        // Cut up first, so that a part does not bend both ways.
-        let parts = degree as u32 * 2;
-        for i in 0..parts {
-            let [from, to] = [i, i + 1].map(|i| f64::from(i) / f64::from(parts));
-            bend(&at, (from, at(from)), (to, at(to)), 10, &mut places);
-        }
-        pieces.extend(lines(places));
+        flatten(&at, degree, &mut pieces);
+        check_lines(before + pieces.len())?;
     }
-    Some(pieces)
+    Ok(Some(pieces))
+}
+
+/// Adds the lines along a curve of this degree, given by its place at each share of the way,
+/// or the arc that it is.
+fn flatten(at: &impl Fn(f64) -> Vec2, degree: usize, pieces: &mut Vec<Piece>) {
+    // Higher ones can bend back and forth.
+    if degree < 4 {
+        let arc = as_arc([0.0, 0.25, 0.5, 0.75, 1.0].map(at));
+        let near = |arc: &Piece| match *arc {
+            Piece::Arc { middle, from, .. } => {
+                let radius = (from - middle).length();
+                let off = |p: Vec2| ((p - middle).length() - radius).abs();
+                (0..8).all(|i| off(at((f64::from(i) + 0.5) / 8.0)) < CURVE_MM)
+            }
+            Piece::Line { .. } | Piece::Circle { .. } => false,
+        };
+        if let Some(arc) = arc.filter(near) {
+            pieces.push(arc);
+            return;
+        }
+    }
+    let parts = if degree < 4 { 1 } else { degree as u32 };
+    let mut places = vec![at(0.0)];
+    for i in 0..parts {
+        let [from, to] = [i, i + 1].map(|i| f64::from(i) / f64::from(parts));
+        bend(at, (from, at(from)), (to, at(to)), 10, &mut places);
+    }
+    pieces.extend(lines(places));
+}
+
+/// The way from one place to the next on a smooth curve.
+struct Part {
+    ends: [Vec2; 2],
+    /// How it leaves and arrives: the way it would go over the whole part.
+    ways: [Vec2; 2],
+}
+
+impl Part {
+    fn at(&self, t: f64) -> Vec2 {
+        let ([a, b], [leave, arrive]) = (self.ends, self.ways);
+        let (t2, t3) = (t * t, t * t * t);
+        a * (2.0 * t3 - 3.0 * t2 + 1.0)
+            + leave * (t3 - 2.0 * t2 + t)
+            + b * (3.0 * t2 - 2.0 * t3)
+            + arrive * (t3 - t2)
+    }
+}
+
+/// The curve through places as drawing programs have it: how much it bends never jumps,
+/// and an open one is straight at its ends unless the file says which way they go.
+fn smooth_parts(entity: &Entity, through: &[Vec2]) -> Vec<Part> {
+    /// Places after which a closed curve no longer notices where it was cut open.
+    const ROUND: usize = 16;
+    let mut places = through.to_vec();
+    places.dedup_by(|a, b| (*a - *b).length() < SAME_MM);
+    let closed = entity.is_closed() && places.len() > 2;
+    let way = |code| {
+        let way = entity.place(code);
+        let length = way.length();
+        (!closed && length > 0.0).then(|| way * (1.0 / length))
+    };
+    let (mut first, mut count) = (0, places.len().saturating_sub(1));
+    if closed {
+        if (places[0] - places[count]).length() < SAME_MM {
+            places.pop();
+        }
+        let n = places.len();
+        // Once round, with more of the same before and after it.
+        let more = (0..=n + 2 * ROUND).map(|i| places[(i + n * ROUND - ROUND) % n]);
+        (places, first, count) = (more.collect(), ROUND, n);
+    }
+    let ways = ways(&places, [way(12), way(13)]);
+    let part = |i: usize| {
+        let ends = [places[i], places[i + 1]];
+        let length = (ends[1] - ends[0]).length();
+        let ways = [ways[i] * length, ways[i + 1] * length];
+        Part { ends, ways }
+    };
+    (first..first + count).map(part).collect()
+}
+
+/// Which way a smooth curve goes at each of its places, for each mm between them. Every
+/// place gives an equation with its neighbours, solved from the first to the last and back.
+fn ways(places: &[Vec2], ends: [Option<Vec2>; 2]) -> Vec<Vec2> {
+    let last = places.len().saturating_sub(1);
+    if last == 0 {
+        return Vec::new();
+    }
+    let step = |i: usize| {
+        let by = places[i + 1] - places[i];
+        (by, 1.0 / by.length())
+    };
+    // What is left of the equation before: the share of the next way, and the sum.
+    let mut left: Vec<(f64, Vec2)> = Vec::new();
+    for i in 0..=last {
+        let (before, own, after, sum) = match i {
+            0 => match ends[0] {
+                Some(way) => (0.0, 1.0, 0.0, way),
+                None => (0.0, 2.0, 1.0, step(0).0 * (3.0 * step(0).1)),
+            },
+            _ if i == last => match ends[1] {
+                Some(way) => (0.0, 1.0, 0.0, way),
+                None => (1.0, 2.0, 0.0, step(i - 1).0 * (3.0 * step(i - 1).1)),
+            },
+            _ => {
+                let ((a, p), (b, q)) = (step(i - 1), step(i));
+                (p, 2.0 * (p + q), q, a * (3.0 * p * p) + b * (3.0 * q * q))
+            }
+        };
+        let (share, rest) = left.last().copied().unwrap_or_default();
+        let own = 1.0 / (own - before * share);
+        left.push((after * own, (sum - rest * before) * own));
+    }
+    let mut next = Vec2::default();
+    let mut ways: Vec<Vec2> = left
+        .iter()
+        .rev()
+        .map(|(share, sum)| {
+            next = *sum - next * *share;
+            next
+        })
+        .collect();
+    ways.reverse();
+    ways
 }
 
 /// The place on a spline at this knot value, by de Boor's way: the corners that matter in
@@ -354,13 +489,16 @@ fn bend(
     deepest: u32,
     places: &mut Vec<Vec2>,
 ) {
-    let half = (from.0 + to.0) * 0.5;
-    let half = (half, curve(half));
     let along = to.1 - from.1;
-    let share = (half.1 - from.1).dot(along) / along.dot(along).max(f64::MIN_POSITIVE);
-    let off = half.1 - from.1 - along * share.clamp(0.0, 1.0);
-    // The farthest place is not always the one in the middle.
-    if deepest == 0 || off.length() <= NEAR_MM {
+    let far = |at: Vec2| {
+        let share = (at - from.1).dot(along) / along.dot(along).max(f64::MIN_POSITIVE);
+        (at - from.1 - along * share.clamp(0.0, 1.0)).length() > CURVE_MM
+    };
+    let within = |share: f64| from.0 + (to.0 - from.0) * share;
+    let half = (within(0.5), curve(within(0.5)));
+    // One that bends both ways can cross the line in the middle.
+    let bent = far(half.1) || far(curve(within(0.25))) || far(curve(within(0.75)));
+    if deepest == 0 || !bent {
         places.push(to.1);
         return;
     }
@@ -654,6 +792,32 @@ mod tests {
         }
     }
 
+    /// That the lines of a drawing go through these places.
+    fn assert_passes(drawing: &Drawing, places: &[(f64, f64)], within: f64) {
+        let mut sketch = super::super::Design::default().blank_sketch();
+        sketch.add_in_place(&drawing.pieces);
+        let lines: Vec<Vec<Vec2>> = (0..sketch.curves.len())
+            .map(|i| sketch.flattened(i, 0.0005))
+            .collect();
+        for (x, y) in places {
+            let at = Vec2::new(*x, *y);
+            let far = lines.iter().flat_map(|l| l.windows(2)).map(|ends| {
+                let along = ends[1] - ends[0];
+                let share = (at - ends[0]).dot(along) / along.dot(along).max(1e-12);
+                (ends[0] + along * share.clamp(0.0, 1.0) - at).length()
+            });
+            let far = far.fold(f64::INFINITY, f64::min);
+            assert!(far < within, "{far} from {at:?}");
+        }
+    }
+
+    /// A spline of one span of degree 3.
+    fn bezier(corners: [(f64, f64); 4]) -> String {
+        let corners = corners.map(|(x, y)| format!(", 10 {x}, 20 {y}")).concat();
+        let knots = ", 40 0, 40 0, 40 0, 40 0, 40 1, 40 1, 40 1, 40 1";
+        format!("0 SPLINE, 70 8, 71 3{knots}{corners}")
+    }
+
     #[test]
     fn test_a_dxf_spline() {
         // Two spans of degree 3 that meet at (15, 7.5).
@@ -662,28 +826,15 @@ mod tests {
                       10 30, 20 0";
         let drawing = read(&file(4, &[spline])).expect("a drawing");
         assert!(drawing.skipped.is_empty());
-        let mut sketch = super::super::Design::default().blank_sketch();
-        sketch.add_in_place(&drawing.pieces);
-        let line: Vec<Vec2> = (0..sketch.curves.len())
-            .flat_map(|i| sketch.flattened(i, 0.001))
-            .collect();
         // Worked out by hand, with de Boor's way, at 0, 1/2, 1, 3/2 and 2.
-        for (x, y) in [
+        let on_it = [
             (0.0, 0.0),
             (7.5, 8.4375),
             (15.0, 7.5),
             (22.5, 2.8125),
             (30.0, 0.0),
-        ] {
-            let at = Vec2::new(x, y);
-            let far = line.windows(2).map(|ends| {
-                let along = ends[1] - ends[0];
-                let share = (at - ends[0]).dot(along) / along.dot(along).max(1e-12);
-                (ends[0] + along * share.clamp(0.0, 1.0) - at).length()
-            });
-            let far = far.fold(f64::INFINITY, f64::min);
-            assert!(far < 0.021, "{far} from {at:?}");
-        }
+        ];
+        assert_passes(&drawing, &on_it, 0.02);
     }
 
     #[test]
@@ -703,12 +854,9 @@ mod tests {
         let periodic = "0 SPLINE, 70 11, 71 2, 72 9, 73 6, 40 0, 40 1, 40 2, 40 3, 40 4, 40 5, \
                         40 6, 40 7, 40 8, 10 0, 20 0, 10 10, 20 0, 10 10, 20 10, 10 0, 20 10, \
                         10 0, 20 0, 10 10, 20 0";
-        assert_area(&file(4, &[periodic]), 250.0 / 3.0);
-        // Only the places it goes through are known.
-        let through = "0 SPLINE, 70 8, 71 3, 74 3, 11 0, 21 0, 11 10, 21 5, 11 20, 21 0";
-        let drawing = read(&file(4, &[through])).expect("a drawing");
-        let [low_x, low_y, high_x, high_y] = bounds(&drawing);
-        assert!((low_x, low_y, high_x) == (0.0, 0.0, 20.0) && high_y >= 5.0);
+        let drawing = read(&file(4, &[periodic])).expect("a drawing");
+        let (area, _) = volume(&drawing);
+        assert!((area - 250.0 / 3.0).abs() < 0.02 * 33.0, "{area}");
         // Knots that don't fit the points.
         let bad = "0 SPLINE, 70 8, 71 3, 40 0, 40 1, 10 0, 20 0, 10 10, 20 5";
         let drawing = read(&file(4, &[bad])).expect("read");
@@ -800,5 +948,157 @@ mod tests {
             let read = read(&with_blocks(&blocks, &["0 INSERT, 2 b0"]));
             assert!(read.is_err() || inserts == 1);
         }
+    }
+
+    #[test]
+    fn test_many_splines_still_fit_in_a_sketch() {
+        // As letters turned into curves have them: straight ones are one line each.
+        let straight: Vec<String> = (0..1700)
+            .map(|i| f64::from(i) * 0.9)
+            .map(|x| bezier([0.0, 0.3, 0.6, 0.9].map(|by| (x + by, 0.0))))
+            .collect();
+        let all: Vec<&str> = straight.iter().map(String::as_str).collect();
+        assert_eq!(read(&file(4, &all)).expect("read").pieces.len(), 1700);
+        // 50 outlines of 40 mm with 16 corners that lie in and out.
+        let knots: String = (0..23).map(|i| format!(", 40 {i}")).collect();
+        let corners = (0..19).map(|i| {
+            let out = if i % 2 == 0 { 20.0 } else { 15.0 };
+            let p = Vec2::polar(out, f64::from(i % 16) * TAU / 16.0);
+            format!(", 10 {}, 20 {}", p.x, p.y)
+        });
+        let one = format!(
+            "0 SPLINE, 70 11, 71 3{knots}{}",
+            corners.collect::<String>()
+        );
+        let drawing = read(&file(4, &vec![one.as_str(); 50])).expect("read");
+        assert!(
+            check_lines(drawing.pieces.len()).is_ok(),
+            "{}",
+            drawing.pieces.len()
+        );
+    }
+
+    #[test]
+    fn test_a_spline_too_large_to_draw_is_refused_early() {
+        let spline = |degree: usize, far: &str| {
+            let knots: String = (0..60 + degree + 1).map(|i| format!(", 40 {i}")).collect();
+            // Each corner is far from the one before.
+            let corners = (0..60).map(|i| format!(", 10 {i}000000, 20 {}", [far, "0"][i % 2]));
+            let corners: String = corners.collect();
+            file(
+                4,
+                &[&format!("0 SPLINE, 70 8, 71 {degree}{knots}{corners}")],
+            )
+        };
+        assert!(read(&spline(3, "1e8")).is_err_and(|e| e.contains("too many")));
+        assert!(read(&spline(25, "1e12")).is_err_and(|e| e.contains("too many")));
+        for broken in ["nan", "inf"] {
+            assert!(read(&spline(3, broken)).is_err_and(|e| e.contains("corrupt")));
+        }
+    }
+
+    #[test]
+    fn test_a_spline_that_bends_both_ways_stays_near() {
+        let [a, b, c, d] = [(0.0, 0.0), (40.0, 175.0), (80.0, -175.0), (120.0, 0.0)];
+        let drawing = read(&file(4, &[&bezier([a, b, c, d])])).expect("a drawing");
+        let on_it: Vec<(f64, f64)> = (0..=400)
+            .map(|i| f64::from(i) / 400.0)
+            .map(|t| {
+                let s = 1.0 - t;
+                let mix =
+                    |a: f64, b, c, d| a * s * s * s + 3.0 * s * t * (b * s + c * t) + d * t * t * t;
+                (mix(a.0, b.0, c.0, d.0), mix(a.1, b.1, c.1, d.1))
+            })
+            .collect();
+        assert_passes(&drawing, &on_it, 0.02);
+    }
+
+    #[test]
+    fn test_a_spline_with_only_the_places_it_goes_through() {
+        let through = |head: &str, places: &[(f64, f64)]| {
+            let places = places.iter().map(|(x, y)| format!(", 11 {x}, 21 {y}"));
+            let spline = format!("0 SPLINE, 71 3, {head}{}", places.collect::<String>());
+            read(&file(4, &[&spline])).expect("a drawing")
+        };
+        // Not bent at its ends, as other programs have it: worked out by hand.
+        let open = through("70 8", &[(0.0, 0.0), (10.0, 5.0), (20.0, 0.0)]);
+        let on_it = [
+            (0.0, 0.0),
+            (5.0, 3.4375),
+            (10.0, 5.0),
+            (15.0, 3.4375),
+            (20.0, 0.0),
+        ];
+        assert_passes(&open, &on_it, 0.02);
+        let round = |count: u32, over: f64| {
+            let at = move |i| Vec2::polar(50.0, over * f64::from(i) / f64::from(count));
+            (0..=count).map(at).map(|p| (p.x, p.y)).collect::<Vec<_>>()
+        };
+        // With the way it leaves and arrives.
+        let half = through("70 8, 12 0, 22 1, 13 0, 23 -1", &round(6, PI));
+        assert_passes(&half, &round(100, PI), 0.03);
+        // Closed, with the first place again at the end or not.
+        let mut all = round(16, TAU);
+        for _ in 0..2 {
+            let closed = through("70 9", &all);
+            assert_passes(&closed, &round(100, TAU), 0.03);
+            let (area, _) = volume(&closed);
+            assert!((area / (2500.0 * PI) - 1.0).abs() < 2e-3, "{area}");
+            all.pop();
+        }
+    }
+
+    #[test]
+    fn test_curves_in_blocks_and_other_units() {
+        let ellipse = "0 ELLIPSE, 10 1, 20 2, 11 2, 21 0, 40 0.5";
+        let hill = bezier([(1.0, 2.0), (2.0, 6.0), (4.0, 6.0), (5.0, 2.0)]);
+        let blocks: &[(&str, &[&str])] = &[("e", &[ellipse]), ("s", &[&hill])];
+        let cm = |entity: &str| {
+            let text = with_blocks(blocks, &[entity]);
+            read(&text.replace("$INSUNITS\n70\n4", "$INSUNITS\n70\n5")).expect("a drawing")
+        };
+        let turned = cm("0 INSERT, 2 e, 10 5, 20 5, 41 2, 42 2, 50 90");
+        assert_bounds(&turned, [30.0, 10.0, 70.0, 90.0]);
+        // The top is at (2, 3) from the start. Turned over with the block.
+        let over = cm("0 INSERT, 2 s, 10 5, 20 5, 41 -1");
+        assert_passes(&over, &[(50.0, 50.0), (30.0, 80.0), (10.0, 50.0)], 0.02);
+        // An evenly sized part of a circle keeps its side when it is turned over.
+        let quarter = "0 ELLIPSE, 11 5, 21 0, 40 1, 41 0, 42 1.5707963267948966";
+        let drawing = read(&with_blocks(
+            &[("q", &[quarter])],
+            &["0 INSERT, 2 q, 10 1, 20 2, 41 -1"],
+        ));
+        let drawing = drawing.expect("a drawing");
+        assert!(matches!(drawing.pieces[..], [Piece::Arc { .. }]));
+        // The base of a block is at (1, 2).
+        let half = 12.5_f64.sqrt();
+        assert_passes(&drawing, &[(2.0 - half, half)], 0.001);
+        // The places of these are never turned with the sheet.
+        for entity in [hill.as_str(), "0 LINE, 10 1, 20 2, 11 5, 21 2"] {
+            let behind = read(&file(4, &[&format!("{entity}, 230 -1")])).expect("a drawing");
+            assert_passes(&behind, &[(1.0, 2.0), (5.0, 2.0)], 0.001);
+        }
+    }
+
+    #[test]
+    fn test_what_does_not_belong_to_the_part_is_left_out() {
+        let blocks: &[(&str, &[&str])] = &[("frame", &[SQUARE])];
+        let frame = "0 INSERT, 67 1, 2 frame, 10 500, 20 0";
+        let part = "0 CIRCLE, 10 0, 20 0, 40 5";
+        let window = "0 VIEWPORT, 67 1";
+        let read = |entities: &[&str]| read(&with_blocks(blocks, entities)).expect("a drawing");
+        let drawing = read(&[frame, window, part]);
+        assert_eq!(drawing.pieces.len(), 1);
+        assert!(drawing.skipped.contains("paper space"));
+        assert!(read(&[window, part]).skipped.is_empty());
+        // A drawing that is all on the paper is used.
+        assert_eq!(read(&[frame, window]).pieces.len(), 4);
+        // A block that is in another file.
+        let text = with_blocks(&[("far", &[])], &[part, "0 INSERT, 2 far"]);
+        let text = text.replace("  70\r\n0\r\n", "  70\r\n4\r\n");
+        assert!(super::read(&text).expect("read").skipped.contains("insert"));
+        // Some programs write a whole ellipse with the same start and end.
+        let same = "0 ELLIPSE, 11 20, 21 0, 40 0.5, 41 0, 42 0";
+        assert_area(&file(4, &[same]), 200.0 * PI);
     }
 }

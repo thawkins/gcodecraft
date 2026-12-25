@@ -32,7 +32,7 @@ P3 to P16 were compared with the code at `c18a11d` (main `0c2ebef` merged). What
 | P12 Image reliefs | Done; mask dropped |
 | P13 Hatches | Done, as a way to make a solid from a sketch |
 | P14 Print settings in Design | Done |
-| P15 SVG and DXF | Smaller: only the kinds of content main leaves out |
+| P15 SVG and DXF | Done, for the kinds of content main left out |
 | P16 Acceptance and documents | Smaller |
 | P17 Tree supports in Prepare | Done; added 2026-12-25 at the user's request |
 | P18 Shorter Properties card | Done; added 2026-12-25 at the user's request |
@@ -582,8 +582,16 @@ Main leaves out DXF ellipses, splines and blocks, and SVG `use`, and names them 
 | `test_svg_use_of_itself_stops` | no endless loop |
 | `test_other_dxf_splines` | a round one with weights stays arcs, one that goes round, one with only the places it goes through, one with wrong knots |
 | `test_a_dxf_block_in_a_block_and_round_things_in_it` | a circle stays one when sized evenly; stretched ones are ellipses |
+| `test_many_splines_still_fit_in_a_sketch` | straight ones are one line each; 50 outlines of 40 mm fit |
+| `test_a_spline_too_large_to_draw_is_refused_early` | far corners, and ones that are no numbers |
+| `test_a_spline_that_bends_both_ways_stays_near` | 0.02 mm all along an S |
+| `test_a_spline_with_only_the_places_it_goes_through` | open, with its end directions, closed |
+| `test_curves_in_blocks_and_other_units` | sized, turned and mirrored, in cm |
+| `test_what_does_not_belong_to_the_part_is_left_out` | paper space, blocks in other files |
+| `test_groups_in_groups_without_end_are_refused` | no crash |
 
-New curves in DXF stay within 0.005 mm, not only `WITHIN_MM`: the area of a 40 x 20 ellipse needs it for 0.1 %.
+Ellipses in DXF stay within 0.005 mm, not only `WITHIN_MM`: the area of a 40 x 20 one needs it for 0.1 %.
+A symbol is not cut off at its edge, and its `refX` and `refY` are not used.
 
 - [x] **Step 2:** Run `cargo nextest run -E 'test(design::dxf) + test(design::svg)'`. Expected: the new tests fail.
 - [x] **Step 3:** Implement.
