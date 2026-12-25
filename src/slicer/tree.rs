@@ -1,20 +1,23 @@
 //! Tree supports: thin branches from each overhang that lean together and join on
 //! the way down, keeping clear of the model.
 //!
-//! Tips are placed under the overhang points, one per square of the support line
-//! spacing and per overhang above it, the top Z gap below the overhang. Under a sloping overhang the model is nearer
-//! than the XY gap there: the tip starts at the first layer down where it doesn't touch
-//! the model, and goes straight down until the slope has left it the whole gap.
+//! Tips are placed under the overhang points, one per square of the support line spacing
+//! and per overhang above it, the top Z gap below the overhang. Under a sloping overhang
+//! the model is nearer than the XY gap there: the tip starts at the first layer down where
+//! it doesn't touch the model, and goes straight down until the slope has left it the
+//! whole gap.
 //!
 //! Going down a layer at a time, every branch thickens from the tip diameter to the branch
 //! diameter over 10 mm, leans (at most 40 degrees from upright) towards the nearest other
 //! branch within 10 mm, and joins it when they touch. Joined branches make a trunk of up
-//! to one and a half times the branch diameter. A branch must stay the XY gap clear of the model: when it
-//! isn't, it steps away from the nearest place on the model, and if that doesn't
-//! clear it, it gets thinner. It ends where there is no room for a tip. Over a slope of the model it can't keep that far: there it
-//! goes straight down and gets thinner, until it stands on the slope. A branch over the
-//! model (or within the bottom Z gap of it) stops there; the rest reach the plate. What ended up standing on nothing is taken away
-//! again, from the bottom up. Each branch is printed as rings one line width apart
+//! to one and a half times the branch diameter. A branch must stay the XY gap clear of the
+//! model: when it isn't, it steps away from the nearest place on the model, and if that
+//! doesn't clear it, it gets thinner. It ends where there is no room for a tip.
+//!
+//! A branch stands on the model under it, or the bottom Z gap above it, or on the plate. A
+//! slope flatter than branches may lean, or one it can't keep clear of, it is let down
+//! onto: straight down and thinner as needed. What ended up standing on nothing is taken
+//! away again, from the bottom up. Each branch is printed as rings one line width apart
 //! filling its circle.
 
 use super::{
@@ -161,11 +164,11 @@ pub(super) fn tree_supports(
         squares.entry(key).or_default().push(point);
     }
     let around: Vec<Around> = outlines.iter().map(|o| Around::new(o)).collect();
-    // Whether the model under this point on layer `i` is a slope that a branch can be let
-    // down onto: it comes under it at most `STEEPEST` times as far down as it is away.
-    let over_slope = |at: Point2, i: usize, need: f32| {
+    // Whether the model under this point on layer `i` is a slope of at most this tangent: it
+    // comes under it at most that many times as far down as it is away.
+    let over_slope = |at: Point2, i: usize, need: f32, tangent: f32| {
         let room = around[i].room(at, need);
-        let floor = heights[i].0 - STEEPEST * room - heights[i].1;
+        let floor = heights[i].0 - tangent * room - heights[i].1;
         let mut under = (0..i).rev().take_while(|&j| heights[j].0 >= floor);
         !settings.supports_on_plate_only && under.any(|j| around[j].covers(at))
     };
@@ -201,7 +204,7 @@ pub(super) fn tree_supports(
                 .rev()
                 .take_while(|&i| heights[i].0 >= lowest)
                 .find(|&i| clears(i, TIP_ROOM_MM));
-            let top = top.filter(|&i| over_slope(at, i, tip_r + gap))?;
+            let top = top.filter(|&i| over_slope(at, i, tip_r + gap, STEEPEST))?;
             let tip = Branch {
                 at,
                 radius: tip_r,
@@ -302,6 +305,14 @@ pub(super) fn tree_supports(
             if let Some(o) = nearest {
                 next.at = toward(b.at, o, lean.min(b.at.distance(o) / 2.0));
             }
+            // On a slope flatter than a branch may lean it stands, rather than slide down it.
+            let need = b.radius + gap;
+            if !clear(&next) && over_slope(b.at, i, need, 1.0 / LEAN_DEG.to_radians().tan()) {
+                if let Some(down) = let_down(b) {
+                    branches.push(down);
+                    continue;
+                }
+            }
             // Rather stay where it was, or as thin as it was, than end.
             let aside = around[i].away(next.at, lean * 2.0);
             let back = around[i].away(b.at, lean * 2.0);
@@ -313,12 +324,11 @@ pub(super) fn tree_supports(
             ];
             let way = ways.into_iter().find(clear);
             branches.extend(way.or_else(|| {
-                let need = b.radius + gap;
                 let room = around[i].room(b.at, need);
                 // Near its foot a slope may end before the branch: then it is let down onto
                 // the plate.
                 let low = heights[i].0 <= STEEPEST * room;
-                if low || over_slope(b.at, i, need) {
+                if low || over_slope(b.at, i, need, STEEPEST) {
                     return let_down(b);
                 }
                 // Past a ledge or a wall, thinner and if need be nearer than the gap.

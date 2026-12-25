@@ -4042,6 +4042,18 @@ mod tests {
     }
 
     #[test]
+    fn test_trees_stand_on_a_gentle_slope_rather_than_slide_down_it() {
+        for degrees in [20.0, 35.0, 45.0] {
+            let tris = slab_over_a_ramp(degrees);
+            let r = slice(&tris, &tree(), 0.42, &|_| {});
+            // The slope's foot, and the slab's edge, are at x = -15.
+            let circles = r.layers.iter().flat_map(support_circles);
+            let past = circles.filter(|(at, _)| at.x < -15.5).count();
+            assert_eq!(past, 0, "{degrees} degrees");
+        }
+    }
+
+    #[test]
     fn test_overhangs_above_each_other_all_have_trees() {
         // A slab above a ball, which has an overhang of its own.
         let mut tris = ball_on_the_plate();

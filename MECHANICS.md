@@ -343,7 +343,8 @@ All are estimated. Choosing a quality preset changes only the values in the tabl
     Going down, each branch grows by (branch - tip) radius x layer height / 10 mm,
     moves up to layer height x tan 40 degrees towards the nearest other branch within
     10 mm (at most half way), and must keep its radius plus the XY gap from the outlines.
-    If not, it steps up to twice that away from the nearest point of the outlines, or
+    If not, and the model under it is a slope of up to 50 degrees, it goes straight down
+    onto it as below. Elsewhere it steps up to twice that away from the nearest point of the outlines, or
     stays where and as wide as it was. If that is still too close, and the model comes
     under it within 4 times its distance from it (a slope of up to 76 degrees) or the
     plate is that near, it goes straight down, 0.1 mm clear and thinner as needed, until
