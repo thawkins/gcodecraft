@@ -381,7 +381,7 @@ pub(super) mod tests {
         tab
     }
 
-    fn select_all(tab: &mut DesignTab) {
+    pub fn select_all(tab: &mut DesignTab) {
         tab.selection.set(None);
         let ids: Vec<BodyId> = tab.doc.design().bodies.iter().map(|b| b.id).collect();
         ids.into_iter().for_each(|id| tab.selection.toggle(id));
@@ -437,9 +437,9 @@ pub(super) mod tests {
     }
 
     /// The Properties card with a mouse and keys.
-    struct Card {
+    pub struct Card {
         ctx: egui::Context,
-        tab: DesignTab,
+        pub tab: DesignTab,
         width: f32,
         /// How far to the right anything on it reaches.
         right: f32,
@@ -448,7 +448,7 @@ pub(super) mod tests {
     }
 
     impl Card {
-        fn new(tab: DesignTab) -> Self {
+        pub fn new(tab: DesignTab) -> Self {
             let (ctx, texts) = (egui::Context::default(), Vec::new());
             // As in the app.
             theme::apply(&ctx);
@@ -516,13 +516,13 @@ pub(super) mod tests {
         }
 
         /// Types into a field without leaving it.
-        fn write(&mut self, label: &str, text: &str) {
+        pub fn write(&mut self, label: &str, text: &str) {
             self.click(self.field(label));
             self.frame(Vec::new());
             self.frame(vec![egui::Event::Text(text.into())]);
         }
 
-        fn enter(&mut self) {
+        pub fn enter(&mut self) {
             self.key(egui::Key::Enter);
         }
 

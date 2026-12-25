@@ -16,6 +16,8 @@ mod measuring;
 mod notes;
 mod own_shapes;
 mod painting;
+#[cfg(test)]
+mod parity;
 mod parts;
 mod pivot;
 mod plates;
@@ -1982,12 +1984,12 @@ mod tests {
         assert_eq!(press(Mode::Design, egui::Key::Y, ctrl), (1, true));
     }
     /// Waits for the design's shapes, as the page does while it is shown.
-    fn work_out(app: &mut GcodeCraftApp) {
+    pub(super) fn work_out(app: &mut GcodeCraftApp) {
         app.design.settle();
         app.design.scene.settle(&app.design.doc);
     }
 
-    fn finish_slice(app: &mut GcodeCraftApp) {
+    pub(super) fn finish_slice(app: &mut GcodeCraftApp) {
         let start = std::time::Instant::now();
         while app.job.is_some() {
             app.poll_slice(&egui::Context::default());

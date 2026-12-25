@@ -322,7 +322,7 @@ fn size_note(drawn: &Drawn, units: Units) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::design::group::{combine, GroupOp};
     use crate::design::kernel::{Kernel, RustManifold};
@@ -330,9 +330,20 @@ mod tests {
     use crate::design::workplane::BasePlane;
     use crate::model::PlacedObject;
 
-    /// Drags out a rectangle on the sheet as the mouse would, and gives what the status
+    /// Picks what the Draw tool draws next, and how high.
+    pub fn draw_next(tab: &mut DesignTab, label: &str, height: f64) {
+        tab.drawing.sort = flat_sorts().find(|s| s.label == label);
+        tab.drawing.new.height = height;
+    }
+
+    /// Drags out a shape on the sheet as the mouse would, and gives what the status
     /// line says.
-    fn draw(tab: &mut DesignTab, pocket: bool, from: (f64, f64), to: (f64, f64)) -> Option<String> {
+    pub fn draw(
+        tab: &mut DesignTab,
+        pocket: bool,
+        from: (f64, f64),
+        to: (f64, f64),
+    ) -> Option<String> {
         tab.pick_tool(Tool::Draw);
         tab.drawing.new.pocket = pocket;
         tab.scene.settle(&tab.doc);
