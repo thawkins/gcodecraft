@@ -34,7 +34,7 @@ P3 to P16 were compared with the code at `c18a11d` (main `0c2ebef` merged). What
 | P14 Print settings in Design | Kept |
 | P15 SVG and DXF | Smaller: only the kinds of content main leaves out |
 | P16 Acceptance and documents | Smaller |
-| P17 Tree supports from Design | Added 2026-12-25 at the user's request; one choice open |
+| P17 Tree supports from Design | Added 2026-12-25 at the user's request: the plate's support settings, chosen in Design |
 | P18 Shorter Properties card | Added 2026-12-25 at the user's request |
 
 ### Dropped, and where main has it
@@ -597,23 +597,18 @@ Main leaves out DXF ellipses, splines and blocks, and SVG `use`, and names them 
 
 Not in gcodekit6. The slicer already makes tree supports (`src/slicer/tree.rs`), for the whole plate: Prepare has Support > Style: Tree with the tip and branch diameters, and the command line has `--tree-supports`. What is missing is anything in Design.
 
-**To choose before starting** (they can also both be built, A first):
-
-- **A. Choose them in Design.** The Print card gets Enable support, Style and the two diameters. They are the plate's own settings, the same ones that Prepare shows. Supports for one part only stay with main's blockers and enforcers. The slicer does not change.
-- **B. Tree supports as shapes.** A Tree support button puts branches under what hangs over in the selected shapes, as a body that can be seen, moved, deleted and exported, and that prints like any other shape. This is a new generator of solids. The slicer does not change, and its own supports should be off for that part.
+**Decided 2026-12-25:** they are chosen in Design. The Print card gets Enable support, Style and, for Tree, the tip and branch diameters. They are the plate's own settings, the same ones that Prepare shows. Supports for one part only stay with main's blockers and enforcers. Tree supports as shapes to edit were considered and not chosen. The slicer does not change.
 
 **Files:**
-- A: modify `src/app/design_ui/properties.rs`
-- B: create `src/design/tree.rs`; modify `src/design/parts.rs` or `src/design/mod.rs`, `src/app/design_ui/properties.rs`
+- Modify: `src/app/design_ui/properties.rs`
 
 - [ ] **Step 1: Write the failing tests**
 
-| Test | For | Asserts |
-|---|---|---|
-| `test_design_shows_the_plates_support_settings` | A | changing the style in Design changes it in Prepare, and back |
-| `test_a_tree_holds_up_an_overhang` | B | a table top on one leg: closed solids that stand on the plate and end the gap below the top |
-| `test_a_tree_keeps_clear_of_the_model` | B | nowhere nearer to the leg than the gap |
-| `test_no_overhang_makes_no_tree` | B | a box: `Err` with a reason |
+| Test | Asserts |
+|---|---|
+| `test_design_shows_the_plates_support_settings` | changing support and style in Design changes them in Prepare, and back |
+| `test_the_diameters_show_only_for_trees` | no diameters with support off or with Grid |
+| `test_supports_chosen_in_design_are_sliced` | an overhang sliced from Design with Tree has support lines |
 
 - [ ] **Step 2:** Run `cargo nextest run -E 'test(design)'`. Expected: fails to compile.
 - [ ] **Step 3:** Implement.
