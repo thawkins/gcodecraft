@@ -1424,7 +1424,6 @@ pub fn order_open_paths(mut paths: Vec<ToolPath>, from: Option<Point2>) -> Vec<T
             buckets.entry(c).or_default().push((i, k == 1));
         }
     }
-    let max_ring = (hi.0 - lo.0).max(hi.1 - lo.1) + 1;
     let mut used = vec![false; paths.len()];
     let mut slots: Vec<Option<ToolPath>> = paths.into_iter().map(Some).collect();
     let mut out = Vec::with_capacity(slots.len());
@@ -1432,7 +1431,10 @@ pub fn order_open_paths(mut paths: Vec<ToolPath>, from: Option<Point2>) -> Vec<T
     for _ in 0..slots.len() {
         let c = cell(at);
         let mut best: Option<(f32, usize, bool)> = None;
-        for r in 0..=max_ring {
+        // The rings that reach the lines: the nozzle can start far away from all of them.
+        let near = (lo.0 - c.0).max(c.0 - hi.0).max(lo.1 - c.1).max(c.1 - hi.1);
+        let far = (hi.0 - c.0).max(c.0 - lo.0).max(hi.1 - c.1).max(c.1 - lo.1);
+        for r in near.max(0)..=far {
             // Everything in ring r is at least (r - 1) cells away.
             if best.is_some_and(|(d, _, _)| d <= (r - 1).max(0) as f32 * ORDER_CELL_MM) {
                 break;
@@ -3039,6 +3041,19 @@ mod tests {
 
     fn of_kind(l: &Layer, kind: PathKind) -> Vec<&ToolPath> {
         l.paths.iter().filter(|p| p.kind == kind).collect()
+    }
+
+    #[test]
+    fn test_no_line_is_lost_when_the_nozzle_is_far_from_all_of_them() {
+        let line = |y: f32| {
+            let ends = vec![Point2::new(0.0, y), Point2::new(5.0, y)];
+            open_path(PathKind::SolidInfill, ends)
+        };
+        for (x, y) in [(-60.0, 40.0), (0.0, 0.0), (300.0, -200.0)] {
+            let lines = (0..10).map(|i| line(i as f32 * 0.4)).collect();
+            let from = Some(Point2::new(x, y));
+            assert_eq!(order_open_paths(lines, from).len(), 10, "from {x}, {y}");
+        }
     }
 
     #[test]

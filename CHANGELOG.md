@@ -115,6 +115,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Small solid areas are printed wherever they are on a layer, such as the floor of a pocket
+  in the middle of a plate. When the nozzle was farther from such an area than the area is
+  wide, its lines were left out, and the pocket had no floor.
 - Closing the window with unsaved changes can be done without saving. The button for it
   closed nothing and the question came back; it now reads "Quit without saving".
 - Closing a minimised or covered window asks about unsaved changes instead of losing them.
