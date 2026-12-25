@@ -4151,10 +4151,13 @@ mod tests {
             ("a plate", plate),
             ("5 degrees", slab_over_a_ramp(5.0)),
             ("30 degrees", slab_over_a_ramp(30.0)),
+            ("60 degrees", slab_over_a_ramp(60.0)),
+            ("80 degrees", slab_over_a_ramp(80.0)),
         ] {
-            for gap in [0.6, 2.0] {
+            for (gap, branch) in [(0.6, 2.0), (2.0, 2.0), (2.0, 8.0)] {
                 let mut s = tree();
                 s.support_bottom_gap = gap;
+                s.tree_branch_diameter = branch;
                 let r = slice(&tris, &s, 0.42, &|_| {});
                 assert!(held_up(&tris, &r, 50.0) > 0.9, "{name}, gap {gap}");
                 for l in &r.layers {
@@ -4163,8 +4166,12 @@ mod tests {
                     let near = r.layers.iter().map(|m| m.z - m.height / 2.0);
                     let near = near.filter(|z| *z < floor && *z > floor - gap + l.height);
                     let near: Vec<Vec<Polygon>> = near.map(|z| layer_outline(&tris, z)).collect();
-                    for (at, _) in support_circles(l) {
-                        let on = near.iter().any(|m| m.iter().any(|o| contains(o, at)));
+                    for (at, radius) in support_circles(l) {
+                        // No part of its underside.
+                        let on = near
+                            .iter()
+                            .flatten()
+                            .any(|o| contains(o, at) || distance_to_loop(at, o) < radius - 0.01);
                         assert!(!on, "{name}, gap {gap}: too low at z {}", l.z);
                     }
                 }

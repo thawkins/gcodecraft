@@ -267,20 +267,25 @@ pub(super) fn tree_supports(
 
     let mut layers: Vec<Vec<Branch>> = vec![Vec::new(); n];
     let mut branches: Vec<Branch> = Vec::new();
-    // Whether a circle has the model right under it on layer `i`, or within the bottom Z gap.
-    let on_model = |at: Point2, radius: f32, i: usize| {
+    // Layer `i` and those less than the bottom Z gap under it, from the top.
+    let gap_under = |i: usize| {
         let (top, height) = heights[i];
         let floor = top - height - settings.support_bottom_gap;
-        let mut under = (0..i).rev().take_while(|&j| heights[j].0 > floor);
-        let on = |j: usize| around[j].covers(at) || !around[j].clears(at, radius, 0.0);
-        on(i) || under.any(on)
+        let under = (0..i).rev().take_while(move |&j| heights[j].0 > floor);
+        std::iter::once(i).chain(under)
+    };
+    // Whether a circle has the model right under it on layer `i`, or within the bottom Z gap.
+    let on_model = |at: Point2, radius: f32, i: usize| {
+        gap_under(i).any(|j| around[j].covers(at) || !around[j].clears(at, radius, 0.0))
     };
     for i in (0..n).rev() {
         let (_, height) = heights[i];
-        let clear = |b: &Branch| around[i].clears(b.at, b.radius, gap);
+        // The bottom Z gap counts under all of a branch: a slope is nearest at its edge.
+        let clear =
+            |b: &Branch| around[i].clears(b.at, b.radius, gap) && !on_model(b.at, b.radius, i);
         // Straight down onto the slope under it, as wide as there is room for.
         let let_down = |b: &Branch| {
-            let radius = around[i].room(b.at, b.radius);
+            let radius = gap_under(i).fold(b.radius, |r, j| around[j].room(b.at, r));
             (radius >= FOOT_MM.min(b.radius)).then_some(Branch {
                 radius,
                 landing: true,
@@ -325,9 +330,12 @@ pub(super) fn tree_supports(
                 }
             }
             // Rather stay where it was, or as thin as it was, than end.
-            let aside = |b: Branch| Branch {
-                at: around[i].away(b.at, lean * 2.0),
-                ..b
+            let aside = |b: Branch| {
+                let mut near = gap_under(i).filter(|&j| !around[j].clears(b.at, b.radius, 0.0));
+                Branch {
+                    at: around[near.next().unwrap_or(i)].away(b.at, lean * 2.0),
+                    ..b
+                }
             };
             let way = Some(next)
                 .filter(clear)
@@ -335,7 +343,7 @@ pub(super) fn tree_supports(
                 .or_else(|| Some(*b).filter(clear))
                 .or_else(|| Some(aside(*b)).filter(clear));
             branches.extend(way.or_else(|| {
-                let room = around[i].room(b.at, need);
+                let room = gap_under(i).fold(need, |r, j| around[j].room(b.at, r));
                 // Near its foot a slope may end before the branch: then it is let down onto
                 // the plate.
                 let low = heights[i].0 <= STEEPEST * room;
@@ -363,7 +371,7 @@ pub(super) fn tree_supports(
         let below = &below[i - 1];
         // One layer lower it would be too near to the model: it stands on that.
         let stands = |b: &Branch| {
-            let landed = b.landing && !around[i - 1].clears(b.at, FOOT_MM.min(b.radius), 0.0);
+            let landed = b.landing && on_model(b.at, FOOT_MM.min(b.radius), i - 1);
             !settings.supports_on_plate_only && (landed || on_model(b.at, b.radius / 2.0, i - 1))
         };
         here[0].retain(|b| {
