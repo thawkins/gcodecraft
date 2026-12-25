@@ -333,15 +333,20 @@ All are estimated. Choosing a quality preset changes only the values in the tabl
 27. **Tree supports** (`src/slicer/tree.rs`, gap plan M5.6). Tips: per square of the
     support spacing holding overhang points, one at its lowest point, starting at the
     top-Z-gap layer below it (skipped over the model with "on build plate only").
+    Where the outline is nearer than the XY gap there, the tip starts at the highest
+    layer it clears by 0.1 mm and goes straight down to the first that leaves the whole
+    gap; none is made when that is further down than a slope at the overhang angle needs
+    ((XY gap + tip radius) / tan(angle), and two layers).
     Going down, each branch grows by (branch - tip) radius x layer height / 10 mm,
     moves up to layer height x tan 40 degrees towards the nearest other branch within
-    10 mm (at most half way), and must keep its radius plus the XY gap from model
-    cells (distance field on the 1 mm grid, less half a cell); if not, it steps up to
-    twice that away along the field, and ends if still too close. Branches nearer
-    than half their radii's sum join at their area-weighted middle, radius
-    sqrt(r1^2 + r2^2) (at most 1.5 x the larger). A branch over model cells (or within
-    the bottom Z gap above them) stops. Each is printed as closed rings from half a
-    line width inside its edge, a line width apart.
+    10 mm (at most half way), and must keep its radius plus the XY gap from the outlines.
+    If not, it steps up to twice that away along the 1 mm grid's distance field, or stays
+    where and as wide as it was, and ends if still too close. Branches nearer than half
+    their radii's sum join at their area-weighted middle, radius sqrt(r1^2 + r2^2) (at
+    most twice the branch radius). A branch over the model (or within the bottom Z gap
+    above it) stops. From the bottom up, whatever stands on no branch, plate or model is
+    left out. Each is printed as closed rings from half a line width inside its edge, a
+    line width apart.
 
 28. **Variable-width walls** (`src/slicer/arachne.rs`, gap plan M5.7, experimental).
     The distance from the outline (signed, positive inside) is sampled every third of
