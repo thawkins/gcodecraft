@@ -590,7 +590,7 @@ impl Sketch {
         };
         self.rules.retain_mut(|rule| match rule {
             Rule::Size { curve, .. } => numbered(curve),
-            Rule::Angle { line, from, .. } => numbered(line) && from.as_mut().is_none_or(&numbered),
+            Rule::Angle { line, from, .. } => numbered(line) && from.as_mut().is_none_or(numbered),
             Rule::Equal { curves: [a, b] } => numbered(a) && numbered(b),
         });
     }

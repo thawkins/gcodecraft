@@ -258,7 +258,7 @@ fn step(
     let [[a, b], [c, d]] = slopes;
     let det = a * d - b * c;
     let [m, n] = miss;
-    (det.abs() > 1e-6).then(|| [(m * d - b * n) / det, (a * n - c * m) / det])
+    (det.abs() > 1e-6).then_some([(m * d - b * n) / det, (a * n - c * m) / det])
 }
 
 /// Gives a flat shape the numbers for a new width and depth; other parts are left as they
