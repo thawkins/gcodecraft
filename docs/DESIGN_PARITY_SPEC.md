@@ -111,7 +111,7 @@ because main covers them; the plan lists each one with its place in main.
 | FR-20.5 | DXF ellipses, splines and blocks, and SVG `use`, open with the rest of the drawing. What is still left out is named. | P15 |
 | FR-21.1 | PNG and JPEG files become reliefs with the properties of section 7.1. | P12, done |
 | FR-21.3 | The closed areas of a sketch can be filled with a hatch (section 7.3). | P13, done |
-| FR-21.4 | A Print settings section holds per-object settings that travel with the object to Prepare (section 5.4). | P14 |
+| FR-21.4 | A Print settings section holds per-object settings that travel with the object to Prepare (section 5.4). | P14, done |
 | FR-22.1 | Text can use an installed font, bold, italic and several lines. When the font is not installed, a built-in one is used, a warning is shown and the stored name is kept. | P4, done |
 | FR-23.1 | Tree supports work in Prepare: under sloping undersides too, never standing on nothing, and with less plastic than the grid under a wide overhang (not from gcodekit6). | P17, done |
 | FR-23.2 | In the Properties card, values that belong together, such as X, Y and Z, share a row (not from gcodekit6). | P18, done |
@@ -165,7 +165,8 @@ Main has per-object settings in Prepare and keeps them when a design is sent aga
 to the shape itself.
 
 The Print settings section follows gcodekit6's "Use global values" pattern: a switch
-**Use plate settings** (on at first), and fields that can be edited when it is off.
+**Use plate settings** (on at first). When it is off, settings are added from a list, as in
+"Settings for this object" in Prepare, so that the card stays short.
 
 | gcodekit6 setting | Design tab | Why |
 |---|---|---|
@@ -188,7 +189,7 @@ Rules at handoff:
 - On a later send, a setting made in Design replaces the Prepare value for the same key.
   Settings made only in Prepare are kept, as FR-13.3 requires.
 - A boolean group prints as one part, so it has its own Print settings; those of its members
-  are not used, and the card says so.
+  are not used, and the card says so. It starts with those all its solids share.
 
 ## 6. Tool and command map
 

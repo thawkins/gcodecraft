@@ -104,6 +104,9 @@ fn objects_json(objects: &[PlacedObject]) -> Vec<Value> {
             if let Some(s) = o.source {
                 v["source_design"] =
                     json!({ "plate": s.plate.to_string(), "body": s.body.to_string() });
+                if !o.design_print.is_empty() {
+                    v["source_design"]["print"] = o.design_print.to_json();
+                }
             }
             v
         })
@@ -399,6 +402,11 @@ fn project_from(v: &Value) -> Result<Project, String> {
                     shape: 0,
                 })
             });
+            obj.design_print = o
+                .get("source_design")
+                .and_then(|s| s.get("print"))
+                .map(crate::overrides::Overrides::from_json)
+                .unwrap_or_default();
             objects.push(obj);
         }
         Ok(objects)
@@ -996,6 +1004,26 @@ mod tests {
             Some(*limits::ACCELERATION.end())
         );
         assert_eq!(s.adhesion, d.adhesion);
+    }
+
+    #[test]
+    fn test_older_projects_have_no_design_settings() {
+        let mut p = sample();
+        p.objects[0].source = Some(Source {
+            plate: "p1".parse().unwrap(),
+            body: "b2".parse().unwrap(),
+            shape: 0,
+        });
+        let older = to_json(&p);
+        assert!(!older.contains("\"print\""));
+        let back = from_json(&older).unwrap();
+        assert!(back.objects[0].design_print.is_empty());
+        assert_eq!(to_json(&back), older);
+        let walls = crate::settings_registry::Value::Count(5);
+        p.objects[0].design_print.set("walls", walls);
+        let back = from_json(&to_json(&p)).unwrap();
+        assert_eq!(back.objects[0].design_print, p.objects[0].design_print);
+        assert_eq!(back.objects[0].source, p.objects[0].source);
     }
 
     #[test]

@@ -108,6 +108,10 @@ pub(super) struct DesignTab {
     grid: snap::Grid,
     /// How wide the printer's nozzle is, in mm.
     nozzle: f32,
+    /// The plate's print settings, which a shape prints with unless it has its own.
+    plate_settings: PrintSettings,
+    /// The shape for which "Use plate settings" was unticked, to give it its own.
+    own_print: Option<BodyId>,
     /// Whether shapes move and turn along their own axes.
     own_axes: bool,
     /// How much the view shows besides the shapes.
@@ -171,6 +175,8 @@ impl Default for DesignTab {
             export_joined: true,
             grid: Default::default(),
             nozzle: 0.4,
+            plate_settings: PrintSettings::default(),
+            own_print: None,
             own_axes: false,
             detail: Detail::default(),
             screen: Screen::default(),

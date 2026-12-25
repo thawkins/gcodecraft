@@ -16,6 +16,7 @@ use super::primitive::{within, MAX_SIZE_MM, MIN_SIZE_MM};
 use super::{check_triangles, BodyId, Design};
 use crate::geometry::{Bounds, Vec3};
 use crate::model::{self, Mesh, Triangle};
+use crate::overrides::Overrides;
 use std::collections::VecDeque;
 use std::sync::Arc;
 
@@ -465,8 +466,13 @@ impl Design {
             .partition(|b| ids.contains(&b.id));
         self.bodies = rest;
         let first = members.iter().find(|b| !b.hole).unwrap_or(&members[0]);
+        let mut solids = members.iter().filter(|b| !b.hole);
         let mut group = Body {
             id: BodyId(self.next_id),
+            print: match solids.all(|b| b.print == first.print) {
+                true => first.print.clone(),
+                false => Overrides::default(),
+            },
             name: String::new(),
             position: made.middle,
             rotation: Vec3::default(),
@@ -1129,5 +1135,38 @@ mod tests {
         assert_eq!(factors(EVEN, Vec3::new(-5.0, f32::NAN, 2.0)).z, 2.0);
         assert_eq!(factors(EVEN, Vec3::new(-5.0, f32::NAN, 2.0)).x, MIN_SIZE_MM);
         assert_eq!(factors(EVEN, Vec3::new(-5.0, f32::NAN, 2.0)).y, MIN_SIZE_MM);
+    }
+
+    #[test]
+    fn test_a_group_takes_the_print_settings_its_solids_share() {
+        use crate::settings_registry::Value;
+        let mut design = Design::default();
+        let ids = [0, 3, 1].map(|n| design.add_primitive(Primitive::DEFAULTS[n]));
+        design.bodies[2].hole = true;
+        design.bodies[0].print.set("walls", Value::Count(5));
+        let own = design.bodies[0].print.clone();
+        // The hole has none, and does not count.
+        for (with, want) in [
+            (vec![ids[0]], own.clone()),
+            (vec![ids[0], ids[2]], own.clone()),
+            (vec![ids[0], ids[1]], Default::default()),
+        ] {
+            let mut design = design.clone();
+            let bodies: Vec<Body> = with
+                .iter()
+                .filter_map(|id| design.body(*id).cloned())
+                .collect();
+            let made = combine(GroupOp::Join, &bodies).expect("a shape");
+            let group = design.group(&with, made).expect("a group");
+            assert_eq!(design.body(group).expect("it").print, want);
+            design.ungroup(group);
+            assert_eq!(design.body(ids[0]).expect("back").print, own);
+        }
+        let array = Pattern::Line {
+            count: 3,
+            step: Vec3::new(30.0, 0.0, 0.0),
+        };
+        let array = design.repeat(ids[0], array).expect("an array");
+        assert_eq!(design.body(array).expect("it").print, own);
     }
 }

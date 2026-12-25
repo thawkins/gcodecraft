@@ -96,6 +96,7 @@ impl GcodeCraftApp {
             corner: Vec3::new(-self.printer.bed_x / 2.0, -self.printer.bed_y / 2.0, 0.0),
         };
         self.design.nozzle = self.printer.nozzle_diameter;
+        self.design.plate_settings.clone_from(&self.settings);
         self.egui_ctx.data_mut(|d| d.insert_temp(units_id(), units));
         let typing = self.egui_ctx.memory(|m| m.focused().is_some());
         let held = |key| !typing && self.egui_ctx.input(|i| i.key_down(key));

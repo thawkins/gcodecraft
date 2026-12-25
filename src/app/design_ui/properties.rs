@@ -1,6 +1,7 @@
 //! The Properties card: exact numbers for the selected body, and what can be done with the
 //! whole selection.
 
+use super::super::settings_ui::{apply_override_edit, overrides_editor};
 use super::viewing::units_of;
 use super::*;
 use crate::design::array::{Pattern, MAX_COPIES, MAX_GRID};
@@ -11,6 +12,7 @@ use crate::design::primitive::{Measure, MAX_SIZE_MM, MIN_SIZE_MM};
 use crate::design::sketch::Vec2;
 use crate::design::snap::Axis;
 use crate::design::units::Units;
+use crate::overrides::{Overrides, PER_OBJECT};
 use std::sync::mpsc::{Receiver, TryRecvError};
 
 /// The gap left between a body and its copy, in mm.
@@ -268,6 +270,41 @@ fn body_fields(
     });
 }
 
+/// The print settings of its own, as in "Settings for this object" in Prepare. `open` is the
+/// body whose settings are shown although it has none yet.
+fn print_fields(ui: &mut Ui, body: &mut Body, open: &mut Option<BodyId>, plate: &PrintSettings) {
+    if body.hole {
+        // Nothing of it is printed.
+        return;
+    }
+    let mut from_plate = body.print.is_empty() && *open != Some(body.id);
+    settings_grid(ui, "design_print", |ui| {
+        ui.label("Print");
+        let hint = "Untick it to print this shape with settings of its own, such as its infill";
+        let ticked = ui.checkbox(&mut from_plate, "Use plate settings");
+        if ticked.on_hover_text(hint).changed() {
+            *open = (!from_plate).then_some(body.id);
+            if from_plate {
+                body.print = Overrides::default();
+            }
+        }
+        ui.end_row();
+    });
+    if from_plate {
+        return;
+    }
+    if let BodyKind::Group(_) = body.kind {
+        dim(
+            ui,
+            "A group prints with these, not with those of the shapes in it.",
+        );
+    }
+    let edit = overrides_editor(ui, "design", &body.print, &PER_OBJECT, plate, "the plate's");
+    if let Some(edit) = edit {
+        apply_override_edit(&mut body.print, edit, plate);
+    }
+}
+
 /// The fields of an array: how many copies, and how far apart.
 fn array_fields(ui: &mut Ui, body: &mut Body) {
     let Some(pattern) = body.pattern() else {
@@ -369,6 +406,7 @@ impl DesignTab {
                     refused = super::parts::part_fields(ui, &mut new).or(refused.take());
                     super::reliefs::relief_fields(ui, &mut new, self.nozzle);
                     super::edges::feature_fields(ui, &mut new);
+                    print_fields(ui, &mut new, &mut self.own_print, &self.plate_settings);
                 });
                 if let Some(why) = refused {
                     self.refuse(why);

@@ -23,6 +23,7 @@ use super::{Design, Plate};
 use crate::codec::{base64, base64_decode};
 use crate::geometry::Vec3;
 use crate::model::Mesh;
+use crate::overrides::Overrides;
 use crate::project::{mesh_bytes, mesh_from_bytes};
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -253,6 +254,9 @@ fn body_json<'a>(body: &'a Body, shared: &mut Shared<'a>) -> Value {
             })
         });
         v["paint"] = paint.collect();
+    }
+    if !body.print.is_empty() {
+        v["print"] = body.print.to_json();
     }
     if let Some(bundle) = body.bundle {
         v["bundle"] = json!(bundle.to_string());
@@ -707,6 +711,7 @@ fn body_from(v: &Value, read: &Read) -> Result<Body, String> {
         hole: flag("hole", false),
         visible: flag("visible", true),
         locked: flag("locked", false),
+        print: v.get("print").map(Overrides::from_json).unwrap_or_default(),
         bundle: match v.get("bundle") {
             Some(_) => Some(text(v, "bundle")?.parse()?),
             None => None,
@@ -860,6 +865,19 @@ mod tests {
         }
         back.add_primitive(Primitive::DEFAULTS[0]);
         assert_eq!(back.validate(), Ok(()));
+    }
+
+    #[test]
+    fn test_print_settings_come_back_and_none_are_not_written() {
+        use crate::settings_registry::Value as Setting;
+        let mut design = sample();
+        assert!(!to_json(&design).to_string().contains("\"print\""));
+        design.bodies[0].print.set("walls", Setting::Count(5));
+        let v = to_json(&design);
+        assert_eq!(v["bodies"][0]["print"], json!({"walls": 5}));
+        let back = from_json(&v).expect("a design");
+        assert_eq!(back.bodies[0].print, design.bodies[0].print);
+        assert!(back.bodies[1].print.is_empty());
     }
 
     #[test]

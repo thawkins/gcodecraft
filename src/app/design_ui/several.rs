@@ -680,6 +680,82 @@ pub(super) mod tests {
         assert_eq!(numbers_of(&card)[3..6], [21.0, 22.0, 23.0]);
     }
 
+    fn text_at(card: &Card, text: &str) -> egui::Pos2 {
+        let found = card.texts.iter().find(|(t, _)| t == text);
+        found.unwrap_or_else(|| panic!("no {text}")).1
+    }
+
+    #[test]
+    fn test_a_shape_gets_print_settings_of_its_own() {
+        use crate::settings_registry::Value;
+        const BOX: &str = "Use plate settings";
+        const ADD: &str = "Add a setting...";
+        let mut card = Card::new(one_box());
+        let print = |card: &Card| card.tab.doc.design().bodies[0].print.clone();
+        assert!(card.shows(BOX) && !card.shows(ADD));
+        card.click(text_at(&card, BOX));
+        card.frame(Vec::new());
+        assert!(card.shows(ADD));
+        assert!(print(&card).is_empty() && !card.shows("Moved Box"));
+        card.click(text_at(&card, ADD));
+        card.frame(Vec::new());
+        card.click(text_at(&card, "  Walls"));
+        card.frame(Vec::new());
+        // It starts at the plate's.
+        let plate = PrintSettings::default().walls;
+        assert_eq!(print(&card).get("walls"), Some(Value::Count(plate)));
+        assert_eq!(
+            card.tab.undo_name().as_deref(),
+            Some("Changed the print settings of Box")
+        );
+        card.write("Walls", "7");
+        card.enter();
+        assert_eq!(print(&card).get("walls"), Some(Value::Count(7)));
+        card.tab.undo();
+        assert_eq!(print(&card).get("walls"), Some(Value::Count(plate)));
+        card.tab.redo();
+        card.frame(Vec::new());
+        // Back to the plate's, in one step.
+        card.click(text_at(&card, BOX));
+        card.frame(Vec::new());
+        assert!(print(&card).is_empty() && !card.shows(ADD));
+        card.tab.undo();
+        assert_eq!(print(&card).get("walls"), Some(Value::Count(7)));
+    }
+
+    #[test]
+    fn test_only_what_is_printed_has_print_settings() {
+        const BOX: &str = "Use plate settings";
+        let mut tab = one_box();
+        tab.change(|d| d.bodies[0].hole = true);
+        assert!(!Card::new(tab).shows(BOX), "a hole is not printed");
+        let mut tab = one_box();
+        tab.change(|d| d.bodies[0].locked = true);
+        let mut card = Card::new(tab);
+        card.click(text_at(&card, BOX));
+        card.frame(Vec::new());
+        assert!(!card.shows("Add a setting..."), "it is locked");
+    }
+
+    #[test]
+    fn test_print_settings_fit_in_a_narrow_panel() {
+        use crate::settings_registry::{all, value_json};
+        let mut tab = one_box();
+        let plate = PrintSettings::default();
+        let mut all_of_them = serde_json::Map::new();
+        for s in all() {
+            all_of_them.insert(s.key.into(), value_json((s.get)(&plate)));
+        }
+        let print = crate::overrides::Overrides::from_json(&all_of_them.into());
+        assert_eq!(print.len(), crate::overrides::PER_OBJECT.len());
+        tab.change(|d| d.bodies[0].print = print);
+        let mut card = Card::new(tab);
+        card.width = 290.0;
+        card.frame(Vec::new());
+        card.frame(Vec::new());
+        assert!(card.right <= 290.0, "{}", card.right);
+    }
+
     #[test]
     fn test_shared_values() {
         assert_eq!(shared([5.0, 5.0].into_iter()), Some(5.0));

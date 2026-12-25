@@ -211,6 +211,8 @@ fn verb(was: &Body, now: &Body) -> &'static str {
         } else {
             "Made a solid of"
         }
+    } else if with(&|b| b.print = now.print.clone()) {
+        "Changed the print settings of"
     } else if with(&|b| b.visible = now.visible) {
         if now.visible {
             "Showed"

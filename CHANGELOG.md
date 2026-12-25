@@ -34,6 +34,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   all of the selection or of all shapes, and the pointer's place is written at the lower left.
 - Quick turns by 45, 90 and 180 degrees in the right-click menu, keys to align shapes
   (Alt+L, R, T, O, C, V) and Ctrl+G to bundle them.
+- A shape in the Design tab can have print settings of its own, such as its walls and
+  infill, on the Properties card. They go with it to Prepare and win over a value set there
+  for the same setting; other settings made in Prepare stay when the design is sent again.
 - With several shapes selected in the Design tab, the Properties card moves, turns and
   colours all of them, makes them holes, and changes the measurements they have in common;
   `---` stands for a value that differs. "Lock X to Y" keeps a shape's proportions while a

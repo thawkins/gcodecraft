@@ -10,6 +10,7 @@ use super::solid::{Making, SketchSolid};
 use super::{BodyId, BundleId, PlateId};
 use crate::geometry::{Bounds, Vec3};
 use crate::model::Mesh;
+use crate::overrides::Overrides;
 
 /// The colour of a new body.
 pub(super) const NEW_BODY_COLOUR: [u8; 3] = [0x4a, 0x90, 0xe2];
@@ -140,6 +141,8 @@ pub struct Body {
     pub visible: bool,
     /// Can't be moved or changed in the view.
     pub locked: bool,
+    /// The print settings it doesn't take from the plate. In a group only the group's count.
+    pub print: Overrides,
     /// The bundle it is in, which a body inside a group never is.
     pub bundle: Option<BundleId>,
 }
@@ -162,6 +165,7 @@ impl Body {
             hole: false,
             visible: true,
             locked: false,
+            print: Overrides::default(),
             bundle: None,
         }
     }

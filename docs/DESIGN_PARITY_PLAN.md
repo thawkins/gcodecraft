@@ -31,7 +31,7 @@ P3 to P16 were compared with the code at `c18a11d` (main `0c2ebef` merged). What
 | P11 View | Done; gallery and grid settings dropped |
 | P12 Image reliefs | Done; mask dropped |
 | P13 Hatches | Done, as a way to make a solid from a sketch |
-| P14 Print settings in Design | Kept |
+| P14 Print settings in Design | Done |
 | P15 SVG and DXF | Smaller: only the kinds of content main leaves out |
 | P16 Acceptance and documents | Smaller |
 | P17 Tree supports in Prepare | Done; added 2026-12-25 at the user's request |
@@ -529,9 +529,9 @@ Main can give an object its own print settings in Prepare and keeps them when th
 
 **Interfaces:**
 - Consumes: `Overrides`, `per_object_settings()`.
-- Produces: `Body.print: Overrides`; `PlacedObject.design_print: Overrides` (what Design last sent); `pub fn sent_again(prepare: &Overrides, before: &Overrides, design: &Overrides) -> Overrides` in `handoff.rs`. The card gets a "Use plate settings" box and the ten settings.
+- Produces: `Body.print: Overrides`; `PlacedObject.design_print: Overrides` (what Design last sent); `pub fn sent_again(prepare: &Overrides, before: &Overrides, design: &Overrides) -> Overrides` in `handoff.rs`. The card gets a "Use plate settings" box; unticked, it has the same list as "Settings for this object" in Prepare, to which any of the ten settings can be added.
 
-A setting made in Design wins over Prepare. One removed in Design is removed. One made only in Prepare stays. A group uses its own settings, not its members'.
+A setting made in Design wins over Prepare. One removed in Design is removed. One made only in Prepare stays. A group uses its own settings, not its members'. It starts with those that all its solids share, so cutting, stretching or repeating a shape keeps them.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -543,6 +543,10 @@ A setting made in Design wins over Prepare. One removed in Design is removed. On
 | `test_a_setting_removed_in_design_goes` | infill gone, walls 5 stays |
 | `test_a_group_uses_its_own_settings` | member 40, group 20: 20 |
 | `test_older_projects_have_no_design_settings` | loads as empty; the same JSON is written |
+| `test_a_group_takes_the_print_settings_its_solids_share` | cut, repeated, and mixed ones |
+| `test_a_piece_left_of_a_cut_knows_what_design_set` | one piece left in Prepare, setting removed in Design |
+| `test_a_shape_gets_print_settings_of_its_own` | the box and the list, one undo step each |
+| `test_only_what_is_printed_has_print_settings` | none for a hole; a locked shape can't be changed |
 
 - [ ] **Step 2:** Run `cargo nextest run -E 'test(overrides) + test(design)'`. Expected: fails to compile.
 - [ ] **Step 3:** Implement.

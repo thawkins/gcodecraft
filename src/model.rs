@@ -420,6 +420,8 @@ pub struct PlacedObject {
     pub extruder: u8,
     /// Print settings this part doesn't take from the plate (empty: all the plate's).
     pub overrides: crate::overrides::Overrides,
+    /// Those of the overrides that the design gave it when it was last sent.
+    pub design_print: crate::overrides::Overrides,
     /// Settings for parts of its height, on top of `overrides`.
     pub ranges: Vec<crate::overrides::HeightRange>,
     /// Volumes inside which its infill differs.
@@ -440,6 +442,7 @@ impl PlacedObject {
             scale: Vec3::new(100.0, 100.0, 100.0),
             extruder: crate::profiles::PRIMARY_TOOL,
             overrides: Default::default(),
+            design_print: Default::default(),
             ranges: Vec::new(),
             modifiers: Vec::new(),
             source: None,
@@ -646,6 +649,7 @@ impl PlacedObject {
                 let mut o = PlacedObject::new(format!("{} {}", self.name, n + 1), m);
                 (o.x, o.y, o.extruder) = (c.x, c.y, self.extruder);
                 o.overrides = self.overrides.clone();
+                o.design_print = self.design_print.clone();
                 o.ranges = self.ranges.clone();
                 o.modifiers = self.modifiers.clone();
                 o.source = self.source;
@@ -674,6 +678,7 @@ impl PlacedObject {
                 let mut o = PlacedObject::new(format!("{} ({side})", self.name), m);
                 (o.x, o.y, o.extruder) = (self.x, self.y, self.extruder);
                 o.overrides = self.overrides.clone();
+                o.design_print = self.design_print.clone();
                 o.source = self.source;
                 // The lower part keeps its heights; the upper one is turned over.
                 if side == "lower" {

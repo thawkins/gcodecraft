@@ -4,6 +4,7 @@ use super::body::Body;
 use super::scene::{Evaluated, Scene};
 use super::{BodyId, DesignDoc, PlateId};
 use crate::model::{Mesh, PlacedObject};
+use crate::overrides::Overrides;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 /// The body that an object on the build plate was made from.
@@ -68,6 +69,8 @@ pub fn objects(doc: &DesignDoc, scene: &Scene, plate: PlateId) -> Result<Sent, S
         let mut object = PlacedObject::new(body.title(), done.mesh.clone());
         let middle = done.bounds.center();
         (object.x, object.y) = (middle.x, middle.y);
+        object.overrides = body.print.clone();
+        object.design_print = body.print.clone();
         object.source = Some(Source {
             plate: body.plate,
             body: body.id,
@@ -87,9 +90,20 @@ fn shape_number(mesh: &Mesh) -> u64 {
     hasher.finish()
 }
 
+/// The settings of an object that is sent again: those it has in Prepare, with the ones made
+/// in the design over them. A setting the design gave it `before` and has no more is gone.
+pub fn sent_again(prepare: &Overrides, before: &Overrides, design: &Overrides) -> Overrides {
+    let mut settings = prepare.clone();
+    before.iter().for_each(|(key, _)| settings.remove(key));
+    for (key, value) in design.iter() {
+        settings.set(key, value);
+    }
+    settings
+}
+
 /// Puts sent objects among those on the build plate. Whatever came from the same design
 /// plate before is replaced, in its place in the list. A single object keeps the nozzle,
-/// settings, height ranges and modifiers it was given in Prepare; pieces it was cut into
+/// settings, height ranges and modifiers it was given in Prepare (see `sent_again`); pieces it was cut into
 /// give way to the whole. Other objects are left alone.
 pub fn replace(plate: PlateId, on_plate: &mut Vec<PlacedObject>, sent: Vec<PlacedObject>) {
     let from = |o: &PlacedObject| o.source.filter(|s| s.plate == plate).map(|s| s.body);
@@ -108,7 +122,7 @@ pub fn replace(plate: PlateId, on_plate: &mut Vec<PlacedObject>, sent: Vec<Place
         };
         new.extruder = object.extruder;
         if old.iter().filter(|o| from(o) == Some(body)).count() == 1 {
-            new.overrides = object.overrides.clone();
+            new.overrides = sent_again(&object.overrides, &object.design_print, &new.design_print);
             new.ranges = object.ranges.clone();
             new.modifiers = object.modifiers.clone();
         }
@@ -122,6 +136,7 @@ mod tests {
     use super::super::primitive::Primitive;
     use super::*;
     use crate::geometry::Vec3;
+    use crate::settings_registry::Value;
 
     fn settled(doc: &DesignDoc) -> Scene {
         let mut scene = Scene::default();
@@ -221,5 +236,118 @@ mod tests {
         on_plate.splice(1..2, pieces);
         send(&doc, &mut on_plate);
         assert_eq!(names(&on_plate), ["own", "Box", "Cone"]);
+    }
+
+    fn own(settings: &[(&str, f32)]) -> Overrides {
+        let mut own = Overrides::default();
+        for (key, v) in settings {
+            let v = match *key {
+                "walls" => Value::Count(*v as u32),
+                _ => Value::Num(*v),
+            };
+            assert!(own.set(key, v));
+        }
+        own
+    }
+
+    /// Sends the design, and gives the settings the first object has then.
+    fn send(doc: &DesignDoc, on_plate: &mut Vec<PlacedObject>) -> Overrides {
+        let plate = doc.design().active_plate;
+        let sent = objects(doc, &settled(doc), plate).expect("sent");
+        replace(plate, on_plate, sent.objects);
+        on_plate[0].overrides.clone()
+    }
+
+    fn print_with(doc: &mut DesignDoc, settings: &[(&str, f32)]) {
+        doc.edit(|d| d.bodies[0].print = own(settings))
+            .expect("valid");
+    }
+
+    #[test]
+    fn test_the_first_sending_carries_the_settings() {
+        let mut doc = sample();
+        print_with(&mut doc, &[("infill_percent", 40.0)]);
+        let mut on_plate = Vec::new();
+        assert_eq!(send(&doc, &mut on_plate), own(&[("infill_percent", 40.0)]));
+        assert!(on_plate[1].overrides.is_empty(), "the other has none");
+    }
+
+    #[test]
+    fn test_prepare_settings_stay() {
+        let mut doc = sample();
+        print_with(&mut doc, &[("infill_percent", 40.0)]);
+        let mut on_plate = Vec::new();
+        send(&doc, &mut on_plate);
+        on_plate[0].overrides.set("walls", Value::Count(5));
+        let both = own(&[("infill_percent", 40.0), ("walls", 5.0)]);
+        assert_eq!(send(&doc, &mut on_plate), both);
+        assert_eq!(send(&doc, &mut on_plate), both, "and once more");
+    }
+
+    #[test]
+    fn test_design_wins_for_its_own_settings() {
+        let mut doc = sample();
+        print_with(&mut doc, &[("infill_percent", 40.0)]);
+        let mut on_plate = Vec::new();
+        send(&doc, &mut on_plate);
+        on_plate[0]
+            .overrides
+            .set("infill_percent", Value::Num(10.0));
+        let design = own(&[("infill_percent", 40.0)]);
+        assert_eq!(send(&doc, &mut on_plate), design);
+        on_plate[0].overrides.remove("infill_percent");
+        assert_eq!(send(&doc, &mut on_plate), design);
+    }
+
+    #[test]
+    fn test_a_setting_removed_in_design_goes() {
+        let mut doc = sample();
+        print_with(&mut doc, &[("infill_percent", 40.0)]);
+        let mut on_plate = Vec::new();
+        send(&doc, &mut on_plate);
+        on_plate[0].overrides.set("walls", Value::Count(5));
+        print_with(&mut doc, &[]);
+        assert_eq!(send(&doc, &mut on_plate), own(&[("walls", 5.0)]));
+        // One made in Prepare afterwards is Prepare's own.
+        on_plate[0]
+            .overrides
+            .set("infill_percent", Value::Num(10.0));
+        let both = own(&[("infill_percent", 10.0), ("walls", 5.0)]);
+        assert_eq!(send(&doc, &mut on_plate), both);
+    }
+
+    #[test]
+    fn test_a_piece_left_of_a_cut_knows_what_design_set() {
+        let mut doc = sample();
+        print_with(&mut doc, &[("infill_percent", 40.0)]);
+        let mut on_plate = Vec::new();
+        send(&doc, &mut on_plate);
+        for piece in [
+            on_plate[0].cut(3.0, crate::cut::CutKeep::Lower).remove(0),
+            on_plate[0].split().remove(0),
+        ] {
+            let mut on_plate = vec![piece];
+            let mut doc = doc.clone();
+            print_with(&mut doc, &[]);
+            assert!(send(&doc, &mut on_plate).is_empty());
+        }
+    }
+
+    #[test]
+    fn test_a_group_uses_its_own_settings() {
+        use super::super::group::{combine, GroupOp};
+        let mut doc = sample();
+        print_with(&mut doc, &[("infill_percent", 40.0)]);
+        doc.edit(|d| {
+            let made = combine(GroupOp::Join, &d.bodies).expect("a shape");
+            let ids: Vec<BodyId> = d.bodies.iter().map(|b| b.id).collect();
+            d.group(&ids, made);
+        })
+        .expect("valid");
+        let mut on_plate = Vec::new();
+        assert!(send(&doc, &mut on_plate).is_empty(), "not a member's");
+        print_with(&mut doc, &[("infill_percent", 20.0)]);
+        assert_eq!(send(&doc, &mut on_plate), own(&[("infill_percent", 20.0)]));
+        assert_eq!(on_plate.len(), 1);
     }
 }
