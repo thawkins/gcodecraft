@@ -1,8 +1,10 @@
 //! Sending a design to Prepare: its finished solids as objects on the build plate.
 
-use super::body::Body;
+use super::body::{Body, BodyKind};
+use super::group::released;
 use super::scene::{Evaluated, Scene};
-use super::{BodyId, DesignDoc, PlateId};
+use super::{BodyId, Design, DesignDoc, PlateId};
+use crate::geometry::{Bounds, Vec3};
 use crate::model::{Mesh, PlacedObject};
 use crate::overrides::Overrides;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -102,41 +104,115 @@ pub fn sent_again(prepare: &Overrides, before: &Overrides, design: &Overrides) -
     settings
 }
 
-/// Puts sent objects among those on the build plate. Whatever came from the same design
-/// plate before is replaced, in its place in the list. A single object keeps the nozzle,
-/// settings, height ranges and modifiers it was given in Prepare (see `sent_again`); pieces
-/// it was cut into give way to the whole. Other objects are left alone.
-pub fn replace(plate: PlateId, on_plate: &mut Vec<PlacedObject>, sent: Vec<PlacedObject>) {
+/// The bodies a finished shape was made from that `known` picks, with how far each one's foot
+/// is from the foot of the `whole`: the middle seen from above, at the bottom. That is the
+/// body itself, or else the solids of a group, and of the groups in it.
+fn made_from(body: &Body, whole: Bounds, known: &impl Fn(BodyId) -> bool) -> Vec<(BodyId, Vec3)> {
+    let foot = |b: Bounds| Vec3::new(b.center().x, b.center().y, b.min.z);
+    if known(body.id) {
+        return vec![(body.id, foot(body.bounds()) - foot(whole))];
+    }
+    let BodyKind::Group(group) = &body.kind else {
+        return Vec::new();
+    };
+    let solids = group.members().iter().filter(|m| !m.hole);
+    let seen = solids.map(|m| released(m, body, group.scale()));
+    seen.flat_map(|m| made_from(&m, whole, known)).collect()
+}
+
+/// Gives `new` what was set in Prepare on the objects it takes the place of. Height ranges
+/// and modifiers are moved along by where each stands in it. Where two differ the first
+/// wins; whether any did.
+fn take_over(new: &mut PlacedObject, from: &[(&PlacedObject, Vec3)]) -> bool {
+    let (mut own, mut differ) = (Overrides::default(), false);
+    for (object, by) in from {
+        let set = sent_again(
+            &object.overrides,
+            &object.design_print,
+            &Overrides::default(),
+        );
+        for (key, value) in set.iter() {
+            match own.get(key) {
+                Some(first) => differ |= first != value,
+                None => {
+                    own.set(key, value);
+                }
+            }
+        }
+        let ranges = object.ranges.iter().cloned().map(|mut range| {
+            range.from = (range.from + by.z).max(0.0);
+            range.to += by.z;
+            range
+        });
+        new.ranges.extend(ranges.filter(|r| r.to > r.from));
+        new.modifiers
+            .extend(object.modifiers.iter().cloned().map(|mut modifier| {
+                modifier.at = modifier.at + *by;
+                modifier
+            }));
+    }
+    new.overrides = sent_again(&own, &Overrides::default(), &new.design_print);
+    differ
+}
+
+/// Puts objects sent from `design` among those on the build plate. Whatever came from the
+/// same design plate before is replaced, in its place in the list. An object keeps the
+/// nozzle, settings, height ranges and modifiers it was given in Prepare (see `sent_again`),
+/// and a new group takes over those of its shapes; pieces an object was cut into give way to
+/// the whole. Other objects are left alone. Gives the names of groups whose shapes had
+/// different nozzles or settings, where those of the first are used.
+pub fn replace(
+    plate: PlateId,
+    on_plate: &mut Vec<PlacedObject>,
+    sent: Vec<PlacedObject>,
+    design: &Design,
+) -> Vec<String> {
     let from = |o: &PlacedObject| o.source.filter(|s| s.plate == plate).map(|s| s.body);
     let old = std::mem::take(on_plate);
-    let mut sent: Vec<Option<PlacedObject>> = sent.into_iter().map(Some).collect();
+    let known = |id| old.iter().any(|o| from(o) == Some(id));
+    let mut sent: Vec<_> = sent
+        .into_iter()
+        .map(|new| {
+            let body = from(&new).and_then(|id| design.body(id));
+            let parts = body.map(|b| made_from(b, b.bounds(), &known));
+            Some((new, parts.unwrap_or_default()))
+        })
+        .collect();
+    let mut differ = Vec::new();
     for object in &old {
         let Some(body) = from(object) else {
             on_plate.push(object.clone());
             continue;
         };
-        let new = sent
-            .iter_mut()
-            .find(|s| s.as_ref().and_then(from) == Some(body));
-        let Some(mut new) = new.and_then(Option::take) else {
+        let new = sent.iter_mut().find(|s| {
+            let parts = s.iter().flat_map(|(_, parts)| parts);
+            parts.into_iter().any(|(id, _)| *id == body)
+        });
+        let Some((mut new, parts)) = new.and_then(Option::take) else {
             continue;
         };
-        new.extruder = object.extruder;
-        if old.iter().filter(|o| from(o) == Some(body)).count() == 1 {
-            new.overrides = sent_again(&object.overrides, &object.design_print, &new.design_print);
-            new.ranges = object.ranges.clone();
-            new.modifiers = object.modifiers.clone();
+        let was = |id| old.iter().filter(move |o| from(o) == Some(id));
+        let mut nozzles = parts.iter().flat_map(|(id, _)| was(*id));
+        new.extruder = nozzles.next().map_or(object.extruder, |o| o.extruder);
+        let other_nozzle = nozzles.any(|o| o.extruder != new.extruder);
+        // Those that were not cut into pieces.
+        let whole = parts.iter().filter(|(id, _)| was(*id).count() == 1);
+        let whole: Vec<_> = whole
+            .flat_map(|(id, by)| was(*id).map(|o| (o, *by)))
+            .collect();
+        if take_over(&mut new, &whole) || (other_nozzle && parts.len() > 1) {
+            differ.push(new.name.clone());
         }
         on_plate.push(new);
     }
-    on_plate.extend(sent.into_iter().flatten());
+    on_plate.extend(sent.into_iter().flatten().map(|(new, _)| new));
+    differ
 }
 
 #[cfg(test)]
 mod tests {
     use super::super::primitive::Primitive;
     use super::*;
-    use crate::geometry::Vec3;
     use crate::settings_registry::Value;
 
     fn settled(doc: &DesignDoc) -> Scene {
@@ -208,7 +284,7 @@ mod tests {
         let mut on_plate = vec![PlacedObject::new("own", Primitive::DEFAULTS[0].mesh())];
         let send = |doc: &DesignDoc, on_plate: &mut Vec<PlacedObject>| {
             let sent = objects(doc, &settled(doc), plate).expect("sent");
-            replace(plate, on_plate, sent.objects);
+            replace(plate, on_plate, sent.objects, doc.design());
         };
         send(&doc, &mut on_plate);
         assert_eq!(names(&on_plate), ["own", "Box", "Sphere"]);
@@ -255,7 +331,7 @@ mod tests {
     fn send(doc: &DesignDoc, on_plate: &mut Vec<PlacedObject>) -> Overrides {
         let plate = doc.design().active_plate;
         let sent = objects(doc, &settled(doc), plate).expect("sent");
-        replace(plate, on_plate, sent.objects);
+        replace(plate, on_plate, sent.objects, doc.design());
         on_plate[0].overrides.clone()
     }
 
@@ -350,5 +426,92 @@ mod tests {
         print_with(&mut doc, &[("infill_percent", 20.0)]);
         assert_eq!(send(&doc, &mut on_plate), own(&[("infill_percent", 20.0)]));
         assert_eq!(on_plate.len(), 1);
+    }
+
+    /// Groups all shapes of the design.
+    fn group_all(doc: &mut DesignDoc) -> BodyId {
+        use super::super::group::{combine, GroupOp};
+        let grouped = doc.edit(|d| {
+            let made = combine(GroupOp::Join, &d.bodies).expect("a shape");
+            let ids: Vec<BodyId> = d.bodies.iter().map(|b| b.id).collect();
+            d.group(&ids, made).expect("a group")
+        });
+        grouped.expect("valid")
+    }
+
+    #[test]
+    fn test_a_new_group_keeps_what_prepare_set_on_its_shapes() {
+        let mut doc = sample();
+        print_with(&mut doc, &[("infill_percent", 40.0)]);
+        let mut on_plate = Vec::new();
+        send(&doc, &mut on_plate);
+        on_plate[0].overrides.set("walls", Value::Count(7));
+        on_plate[1].overrides.set("top_layers", Value::Count(6));
+        on_plate.iter_mut().for_each(|o| o.extruder = 1);
+        // Grouped twice before it is sent again.
+        group_all(&mut doc);
+        doc.edit(|d| {
+            let cone = d.add_primitive(Primitive::DEFAULTS[2]);
+            d.body_mut(cone).expect("just added").position.y = 40.0;
+        })
+        .expect("valid");
+        group_all(&mut doc);
+        let settings = send(&doc, &mut on_plate);
+        assert_eq!(on_plate.len(), 1);
+        assert_eq!(on_plate[0].extruder, 1);
+        assert_eq!(settings.get("walls"), Some(Value::Count(7)));
+        assert_eq!(settings.get("top_layers"), Some(Value::Count(6)));
+        assert_eq!(settings.get("infill_percent"), None, "the design's own");
+        assert_eq!(send(&doc, &mut on_plate), settings, "and once more");
+    }
+
+    #[test]
+    fn test_ranges_and_modifiers_stay_at_their_shape_in_a_group() {
+        use crate::modifier::{Modifier, ModifierKind, ModifierShape};
+        use crate::overrides::HeightRange;
+        let mut doc = sample();
+        doc.edit(|d| d.bodies[1].position.z += 12.0).expect("valid");
+        let mut on_plate = Vec::new();
+        send(&doc, &mut on_plate);
+        let size = on_plate[1].world_bounds().size();
+        let (kind, shape) = (ModifierKind::Infill, ModifierShape::Box);
+        let modifier = Modifier::around_middle(kind, shape, size);
+        on_plate[1].modifiers.push(modifier.clone());
+        on_plate[1].ranges.push(HeightRange {
+            from: 2.0,
+            to: 5.0,
+            overrides: own(&[("walls", 5.0)]),
+        });
+        let was = doc.design().bodies[1].bounds();
+        let id = group_all(&mut doc);
+        doc.edit(|d| d.body_mut(id).expect("a group").position.x += 25.0)
+            .expect("valid");
+        send(&doc, &mut on_plate);
+        let object = &on_plate[0];
+        let (from, to) = (object.ranges[0].from, object.ranges[0].to);
+        assert!((from - 14.0).abs() < 1e-3 && (to - 17.0).abs() < 1e-3);
+        let at = object.modifiers[0].at;
+        assert!((at.x + object.x - was.center().x - 25.0).abs() < 1e-3);
+        assert!((at.y + object.y - was.center().y).abs() < 1e-3);
+        assert!((at.z - modifier.at.z - 12.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn test_the_first_shape_wins_where_the_settings_of_a_group_differ() {
+        let mut doc = sample();
+        let mut on_plate = Vec::new();
+        send(&doc, &mut on_plate);
+        on_plate[0].overrides.set("walls", Value::Count(7));
+        on_plate[1].overrides.set("walls", Value::Count(3));
+        group_all(&mut doc);
+        let plate = doc.design().active_plate;
+        let sent = objects(&doc, &settled(&doc), plate).expect("sent");
+        let differ = replace(plate, &mut on_plate, sent.objects, doc.design());
+        assert_eq!(differ, ["Group"]);
+        let walls = on_plate[0].overrides.get("walls");
+        assert_eq!(walls, Some(Value::Count(7)));
+        let sent = objects(&doc, &settled(&doc), plate).expect("sent");
+        let differ = replace(plate, &mut on_plate, sent.objects, doc.design());
+        assert!(differ.is_empty(), "said once");
     }
 }

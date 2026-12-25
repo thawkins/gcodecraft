@@ -191,6 +191,9 @@ Rules at handoff:
 - A boolean group prints as one part, so it has its own Print settings; those of its members
   are not used, and the card says so. It starts with those all its solids share,
   and ungrouping hands what was changed on it to its solids.
+- A new group takes over what Prepare had set on its solids: settings, nozzle, height ranges
+  and modifiers, the last two moved to where the solid stands in the group. Where two solids
+  differ, the first one's value is used and the status bar says so.
 
 ## 6. Tool and command map
 
