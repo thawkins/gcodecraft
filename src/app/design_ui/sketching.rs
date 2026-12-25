@@ -162,6 +162,11 @@ impl DesignTab {
         }
     }
 
+    /// Whether numbers typed over the view are the size of what is being drawn.
+    pub(super) fn takes_sizes(&self) -> bool {
+        self.tool == Tool::Sketch && self.sketching.stroke.pen.draws()
+    }
+
     /// With the Sketch tool: numbers typed over the view are the size of what is being
     /// drawn, Enter takes it or ends a line, and Esc lets go. Says what went wrong, if
     /// anything did.

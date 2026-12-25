@@ -1392,7 +1392,19 @@ impl GcodeCraftApp {
         } else {
             HINT
         };
-        view_hint(ui, rect, buttons.left() - 16.0, hint);
+        let above = view_hint(ui, rect, buttons.left() - 16.0, hint);
+        let place = pointer
+            .filter(|_| self.design.shows(Aid::Labels))
+            .and_then(|at| self.design.pointer_place(&self.camera, rect, at));
+        if let Some(place) = place {
+            ui.painter().text(
+                egui::pos2(rect.left() + 12.0, above - 6.0),
+                egui::Align2::LEFT_BOTTOM,
+                place,
+                egui::FontId::proportional(12.0),
+                theme::TEXT,
+            );
+        }
         // As high above the middle of the view as below it.
         const ROOM_FOR_ONE: f32 = 50.0;
         // The plate tabs above it, the hint below it, and as much again at the other end.

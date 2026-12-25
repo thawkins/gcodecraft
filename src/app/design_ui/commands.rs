@@ -14,6 +14,9 @@ use crate::design::snap::Axis;
 use crate::design::units::Units;
 use eframe::egui::Key;
 
+/// How much larger the zoom keys make things.
+const ZOOM_STEP: f32 = 1.2;
+
 /// Something to do on the Design page.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Command {
@@ -62,6 +65,10 @@ pub(super) enum Command {
     Units(Units),
     LessDetail,
     MoreDetail,
+    /// Shows all of what is selected, or else of all shapes.
+    Fit,
+    ZoomIn,
+    ZoomOut,
     Screen(Screen),
 }
 
@@ -131,6 +138,9 @@ impl Command {
         all.extend([
             Self::LessDetail,
             Self::MoreDetail,
+            Self::Fit,
+            Self::ZoomIn,
+            Self::ZoomOut,
             Self::Screen(Screen::Focus),
             Self::Screen(Screen::Presentation),
         ]);
@@ -207,6 +217,9 @@ impl Command {
             Self::Units(units) => return format!("Lengths in {}", units.label().to_lowercase()),
             Self::LessDetail => "Show less detail",
             Self::MoreDetail => "Show more detail",
+            Self::Fit => "Fit to shapes",
+            Self::ZoomIn => "Zoom in",
+            Self::ZoomOut => "Zoom out",
             Self::Screen(Screen::All) => "All panels",
             Self::Screen(Screen::Focus) => "Focus",
             Self::Screen(Screen::Presentation) => "Presentation",
@@ -238,6 +251,9 @@ impl Command {
             Self::SaveShape => "library custom",
             Self::LookBack => "history earlier states",
             Self::LessDetail | Self::MoreDetail => "hide aids grid notes",
+            Self::Fit => "zoom all selection view",
+            Self::ZoomIn => "closer view",
+            Self::ZoomOut => "further view",
             Self::Screen(_) => "hide panels view",
             Self::Units(_) => "units",
             Self::Tool(_)
@@ -286,6 +302,8 @@ impl Command {
             Self::LookBack => Shortcut::ctrl(Key::H),
             Self::LessDetail => Shortcut::key(Key::OpenBracket),
             Self::MoreDetail => Shortcut::key(Key::CloseBracket),
+            Self::ZoomIn => Shortcut::key(Key::Plus),
+            Self::ZoomOut => Shortcut::key(Key::Minus),
             Self::Screen(Screen::Focus) => Shortcut::key(Key::F11),
             Self::Screen(Screen::Presentation) => Shortcut::key(Key::F5),
             _ => return None,
@@ -392,6 +410,10 @@ impl GcodeCraftApp {
         let Some(pressed) = ctx.input(Shortcut::pressed) else {
             return;
         };
+        // It is part of the size being typed.
+        if pressed == Shortcut::key(Key::Minus) && self.design.takes_sizes() {
+            return;
+        }
         let mut commands = self.commands().into_iter();
         let command = commands.find(|c| self.keys_of(c) == Some(pressed));
         // Undo and redo are the whole program's.
@@ -415,6 +437,9 @@ impl GcodeCraftApp {
                     | Command::Units(_)
                     | Command::LessDetail
                     | Command::MoreDetail
+                    | Command::Fit
+                    | Command::ZoomIn
+                    | Command::ZoomOut
                     | Command::Screen(_)
                     | Command::Export(_)
                     | Command::ExportFlat(_)
@@ -529,6 +554,9 @@ impl GcodeCraftApp {
             }
             Command::LessDetail => self.change_detail(-1),
             Command::MoreDetail => self.change_detail(1),
+            Command::Fit => self.fit_view(),
+            Command::ZoomIn => self.camera.zoom_by(ZOOM_STEP),
+            Command::ZoomOut => self.camera.zoom_by(1.0 / ZOOM_STEP),
             Command::Screen(screen) if tab.screen == *screen => tab.screen = Screen::All,
             Command::Screen(screen) => tab.screen = *screen,
         }

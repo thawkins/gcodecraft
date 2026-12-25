@@ -2435,8 +2435,8 @@ fn empty_plate_hint(ui: &Ui, rect: egui::Rect) {
 const PREPARE_HINT: &str = "Click a model to select it · drag its handles to move (M), scale (S) or rotate (R) · drag empty space to turn the view · right-drag to pan · scroll to zoom";
 
 /// A mouse hint along the bottom left of a 3D view, wrapped to end before `right` (such
-/// as the Slice plate / Send print buttons).
-fn view_hint(ui: &Ui, rect: egui::Rect, right: f32, hint: &str) {
+/// as the Slice plate / Send print buttons). Gives its upper edge.
+fn view_hint(ui: &Ui, rect: egui::Rect, right: f32, hint: &str) -> f32 {
     let width = (right - rect.left() - 12.0).max(120.0);
     let galley = ui.painter().layout(
         hint.to_string(),
@@ -2446,6 +2446,7 @@ fn view_hint(ui: &Ui, rect: egui::Rect, right: f32, hint: &str) {
     );
     let at = rect.left_bottom() + egui::vec2(12.0, -12.0 - galley.size().y);
     ui.painter().galley(at, galley, theme::TEXT_DIM);
+    at.y
 }
 
 /// Position (shown from the plate's corner; `ox`/`oy` is the plate's centre), rotation

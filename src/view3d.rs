@@ -1,7 +1,7 @@
 //! The 3D view: an orbiting camera, the build plate, shaded models and the sliced toolpaths.
 //! Drawn with egui's painter (flat-shaded triangles sorted back to front).
 
-use crate::geometry::Vec3;
+use crate::geometry::{Bounds, Vec3};
 use crate::model::Triangle;
 use crate::slicer::{PathKind, SliceResult};
 use crate::theme;
@@ -18,6 +18,9 @@ pub struct Camera {
 }
 
 const FOV_DEG: f32 = 40.0;
+/// How near and how far one can zoom, in mm.
+const NEAREST_MM: f32 = 40.0;
+const FURTHEST_MM: f32 = 2000.0;
 /// Points nearer to the eye than this (mm) are not drawn.
 pub const NEAREST: f32 = 1.0;
 
@@ -102,7 +105,50 @@ impl Camera {
     }
 
     pub fn zoom(&mut self, scroll: f32) {
-        self.distance = (self.distance * (-scroll * 0.0015).exp()).clamp(40.0, 2000.0);
+        self.zoom_by((scroll * 0.0015).exp());
+    }
+
+    /// Makes what is looked at so many times as large.
+    pub fn zoom_by(&mut self, times: f32) {
+        // `fit` can have gone further away than one can zoom out.
+        let furthest = self.distance.max(FURTHEST_MM);
+        self.distance = (self.distance / times).clamp(NEAREST_MM, furthest);
+    }
+
+    /// Moves so that this box fills the view, but keeps the direction it looks in.
+    pub fn fit(&mut self, bounds: &Bounds, rect: Rect) {
+        /// How much of the view the box may take up.
+        const SHARE: f32 = 0.85;
+        if !bounds.is_valid() {
+            return;
+        }
+        let (_, forward, right, up) = self.basis();
+        let (middle, half) = (bounds.center(), bounds.size() * 0.5);
+        let corners = [-1.0, 1.0].into_iter().flat_map(|x| {
+            let sides = [(-1.0, -1.0), (-1.0, 1.0), (1.0, -1.0), (1.0, 1.0)];
+            sides.map(|(y, z)| Vec3::new(half.x * x, half.y * y, half.z * z))
+        });
+        let corners: Vec<Vec3> = corners.collect();
+        // Along one side of the picture, a corner that is `off` from the middle and `near`
+        // mm nearer than it is in view when `off - shift` is at most `(distance - near) *
+        // slope`, both ways. Gives the least distance for which there is such a shift, and
+        // that shift.
+        let across = |side: Vec3, pixels: f32| {
+            let slope = SHARE * pixels.max(1.0) / 2.0 / Self::focal(rect).max(1.0);
+            let reach = |sign: f32| {
+                let each = corners.iter().map(|c| {
+                    let near = -c.dot(forward);
+                    c.dot(side) * sign + near * slope
+                });
+                each.fold(f32::MIN, f32::max)
+            };
+            let (high, low) = (reach(1.0), reach(-1.0));
+            ((high + low) / (2.0 * slope), (high - low) / 2.0)
+        };
+        let (wide, along) = across(right, rect.width());
+        let (tall, upward) = across(up, rect.height());
+        self.distance = wide.max(tall).max(NEAREST_MM);
+        self.target = middle + right * along + up * upward;
     }
 
     /// How many millimetres one screen pixel spans at the depth of `p`.
@@ -575,5 +621,72 @@ mod tests {
         assert!(inside_triangle(Pos2::new(2.0, 2.0), a, b, c));
         assert!(inside_triangle(Pos2::new(5.0, 0.0), a, b, c), "on an edge");
         assert!(!inside_triangle(Pos2::new(9.0, 9.0), a, b, c));
+    }
+
+    fn corners(b: &Bounds) -> Vec<Vec3> {
+        let pick = |i: usize, bit: usize, low: f32, high: f32| match i >> bit & 1 {
+            0 => low,
+            _ => high,
+        };
+        (0..8)
+            .map(|i| {
+                Vec3::new(
+                    pick(i, 0, b.min.x, b.max.x),
+                    pick(i, 1, b.min.y, b.max.y),
+                    pick(i, 2, b.min.z, b.max.z),
+                )
+            })
+            .collect()
+    }
+
+    fn bounds(low: [f32; 3], high: [f32; 3]) -> Bounds {
+        Bounds::of([low, high].map(|[x, y, z]| Vec3::new(x, y, z)))
+    }
+
+    #[test]
+    fn test_fit_shows_every_corner() {
+        let boxes = [
+            bounds([0.0, 0.0, 0.0], [2.0, 2.0, 2.0]),
+            bounds([-5.0, -5.0, 0.0], [5.0, 5.0, 900.0]),
+            bounds([300.0, -260.0, 40.0], [420.0, -250.0, 45.0]),
+            bounds([-4000.0, 0.0, 0.0], [4000.0, 10.0, 10.0]),
+        ];
+        for size in [egui::vec2(1200.0, 800.0), egui::vec2(400.0, 900.0)] {
+            let rect = Rect::from_min_size(Pos2::new(30.0, 50.0), size);
+            for (yaw, pitch) in [(0.0, 38.0), (0.0, 89.0), (130.0, 0.0), (-60.0, -70.0)] {
+                for b in &boxes {
+                    let mut cam = Camera::for_plate(220.0, 220.0);
+                    (cam.yaw, cam.pitch) = (yaw, pitch);
+                    cam.fit(b, rect);
+                    let on_screen = |p| cam.project(p, rect).expect("in front of the eye").0;
+                    let seen: Vec<Pos2> = corners(b).into_iter().map(on_screen).collect();
+                    assert!(seen.iter().all(|p| rect.contains(*p)), "{b:?} {seen:?}");
+                    // And not much smaller than it could be, unless it is tiny.
+                    let taken = Rect::from_points(&seen).size() / rect.size();
+                    let least = if b.size().x > 2.0 { 0.75 } else { 0.0 };
+                    assert!(taken.x.max(taken.y) > least, "{b:?} {taken:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn test_fit_keeps_the_direction() {
+        let rect = Rect::from_min_size(Pos2::ZERO, egui::vec2(800.0, 600.0));
+        let mut cam = Camera::for_plate(220.0, 220.0);
+        (cam.yaw, cam.pitch) = (33.0, -12.0);
+        cam.fit(&bounds([5.0, 5.0, 0.0], [50.0, 20.0, 80.0]), rect);
+        assert_eq!((cam.yaw, cam.pitch), (33.0, -12.0));
+    }
+
+    #[test]
+    fn test_zooming_far_out_goes_on_from_there() {
+        let rect = Rect::from_min_size(Pos2::ZERO, egui::vec2(800.0, 600.0));
+        let mut cam = Camera::for_plate(220.0, 220.0);
+        cam.fit(&bounds([-4000.0, 0.0, 0.0], [4000.0, 10.0, 10.0]), rect);
+        let far = cam.distance;
+        assert!(far > 2000.0);
+        cam.zoom_by(1.2);
+        assert!((cam.distance - far / 1.2).abs() < 0.1);
     }
 }

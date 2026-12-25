@@ -57,6 +57,14 @@ impl Shortcut {
         }
     }
 
+    /// Without what differs from one keyboard to another: some need Shift for a "+".
+    fn anywhere(self) -> Self {
+        Self {
+            shift: self.shift && self.key != Key::Plus,
+            ..self
+        }
+    }
+
     /// The keys pressed just now, if any.
     pub fn pressed(input: &InputState) -> Option<Self> {
         // These don't come as keys. On Windows, Shift+Delete and Shift+Insert do the same.
@@ -66,7 +74,7 @@ impl Shortcut {
             alt: held.alt,
             ..Self::ctrl(key)
         };
-        input.events.iter().find_map(|event| match event {
+        let pressed = input.events.iter().find_map(|event| match event {
             Event::Key {
                 key,
                 pressed: true,
@@ -82,7 +90,8 @@ impl Shortcut {
             Event::Copy => Some(clipboard(Key::C)),
             Event::Paste(_) => Some(clipboard(Key::V)),
             _ => None,
-        })
+        });
+        pressed.map(Self::anywhere)
     }
 
     /// Why these keys can't be given to a command, if they can't: the program or the
@@ -153,7 +162,7 @@ impl FromStr for Shortcut {
                 _ => return Err(wrong()),
             }
         }
-        Ok(shortcut)
+        Ok(shortcut.anywhere())
     }
 }
 
@@ -214,5 +223,28 @@ mod tests {
         assert!(Shortcut::key(Key::Num7).taken().is_some());
         assert!(Shortcut::ctrl(Key::Num7).taken().is_none());
         assert!(Shortcut::key(Key::B).taken().is_none());
+    }
+
+    #[test]
+    fn test_a_plus_is_the_same_with_and_without_shift() {
+        let shift = eframe::egui::Modifiers::SHIFT;
+        for held in [shift, Default::default()] {
+            let ctx = eframe::egui::Context::default();
+            let input = eframe::egui::RawInput {
+                events: vec![Event::Key {
+                    key: Key::Plus,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: held,
+                }],
+                ..Default::default()
+            };
+            let mut pressed = None;
+            let mut drawn = ctx.run_ui(input, |ui| pressed = ui.input(Shortcut::pressed));
+            drawn.textures_delta.clear();
+            assert_eq!(pressed, Some(Shortcut::key(Key::Plus)));
+        }
+        assert_eq!("Shift+Plus".parse(), Ok(Shortcut::key(Key::Plus)));
     }
 }

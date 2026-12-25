@@ -107,7 +107,7 @@ because main covers them; the plan lists each one with its place in main.
 | FR-19.6 | Turn by 45 and 90 (each way) and 180 degrees from the right-click menu, about the upright line through the selection's middle. Two turns of 45 degrees do the same as one of 90. | P9, done |
 | FR-19.8 | Outline to sketch, and To rectangle. | P10, done |
 | FR-20.3 | Zoom in, zoom out and fit to shapes. | P11 |
-| FR-20.4 | The view shows the pointer's X and Y on the workplane. | P11 |
+| FR-20.4 | The view shows the pointer's X and Y on the workplane, from the plate's corner; also Z when there is a workplane. | P11 |
 | FR-20.5 | DXF ellipses, splines and blocks, and SVG `use`, open with the rest of the drawing. What is still left out is named. | P15 |
 | FR-21.1 | PNG and JPEG files become reliefs with the properties of section 7.1. | P12 |
 | FR-21.3 | The closed areas of a sketch can be filled with a hatch (section 7.3). | P13 |
