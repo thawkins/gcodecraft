@@ -1,6 +1,7 @@
 //! The Properties card: exact numbers for the selected body, and what can be done with the
 //! whole selection.
 
+use super::viewing::units_of;
 use super::*;
 use crate::design::array::{Pattern, MAX_COPIES, MAX_GRID};
 use crate::design::clipboard::Clipboard;
@@ -9,6 +10,7 @@ use crate::design::place::Part;
 use crate::design::primitive::{Measure, MAX_SIZE_MM, MIN_SIZE_MM};
 use crate::design::sketch::Vec2;
 use crate::design::snap::Axis;
+use crate::design::units::Units;
 use std::sync::mpsc::{Receiver, TryRecvError};
 
 /// The gap left between a body and its copy, in mm.
@@ -64,6 +66,115 @@ pub(super) fn mm_field(ui: &mut Ui, label: &str, value: &mut f32, min: f32) -> b
     changed
 }
 
+/// The axes with their colours. The blue is lighter than on the plate, to be read on a card.
+const AXES: [(&str, Color32); 3] = [
+    ("X", crate::gizmo::RED),
+    ("Y", crate::gizmo::GREEN),
+    ("Z", Color32::from_rgb(90, 140, 255)),
+];
+
+/// What the fields in a row for X, Y and Z are.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum AxisValue {
+    /// Lengths, not below the `least`, in mm.
+    Length { least: f32 },
+    /// Degrees.
+    Angle,
+}
+
+/// Lengths that can be on either side of zero.
+pub(super) const PLACE: AxisValue = AxisValue::Length {
+    least: -MAX_SIZE_MM,
+};
+
+impl AxisValue {
+    const DECIMALS: usize = 2;
+
+    /// About what the field shows, to know how wide it has to be.
+    fn text(self, ui: &Ui, value: f32) -> String {
+        let units = units_of(ui.ctx());
+        match self {
+            Self::Length { .. } if units == Units::Millimetres => {
+                let decimals = 1..=Self::DECIMALS;
+                egui::emath::format_with_decimals_in_range(f64::from(value), decimals)
+                    + units.suffix()
+            }
+            Self::Length { .. } => units.text(value, Self::DECIMALS),
+            Self::Angle => format!("{value:.1}\u{b0}"),
+        }
+    }
+
+    fn field(self, ui: &mut Ui, value: &mut f32) -> egui::Response {
+        match self {
+            Self::Length { least } => {
+                length_value(ui, value, 0.5, Self::DECIMALS, least..=MAX_SIZE_MM)
+            }
+            Self::Angle => ui.add(
+                egui::DragValue::new(value)
+                    .speed(1.0)
+                    .max_decimals(1)
+                    .range(-360.0..=360.0)
+                    .update_while_editing(false)
+                    .suffix("\u{b0}"),
+            ),
+        }
+    }
+}
+
+/// A row with a field for each of X, Y and Z. Whether one was changed.
+pub(super) fn xyz_field(ui: &mut Ui, label: &str, value: &mut Vec3, what: AxisValue) -> bool {
+    let Vec3 { x, y, z } = value;
+    axis_fields(ui, label, &mut [x, y, z], what)
+}
+
+/// A row with a field for X, for Y, and for Z if there is a third value, each with its axis
+/// in front. They go on below each other when there is no room for all. Whether one was
+/// changed.
+fn axis_fields(ui: &mut Ui, label: &str, values: &mut [&mut f32], what: AxisValue) -> bool {
+    const LETTER: f32 = 10.0;
+    const GAP: f32 = 5.0;
+    // How wide a field is when there is room.
+    const WIDE: f32 = 78.0;
+    ui.label(label);
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let padding = ui.spacing().button_padding;
+    let mut least = ui.spacing().interact_size.x;
+    let mut height = ui.spacing().interact_size.y;
+    for value in &*values {
+        let text = what.text(ui, **value);
+        let galley = ui.painter().layout_no_wrap(text, font.clone(), theme::TEXT);
+        least = least.max(galley.size().x + 2.0 * padding.x);
+        height = height.max(galley.size().y + 2.0 * padding.y);
+    }
+    let least = least.ceil();
+    // Each takes its letter, its field and the gaps behind them; there is none at the end.
+    let room = ui.available_width() + GAP;
+    let around = LETTER + 2.0 * GAP;
+    let beside = ((room / (around + least)).max(1.0) as usize).min(AXES.len());
+    let width = least.max((room / AXES.len() as f32 - around).min(WIDE).floor());
+    let mut changed = false;
+    ui.vertical(|ui| {
+        let mut axes = AXES.into_iter();
+        for values in values.chunks_mut(beside) {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = GAP;
+                // As wide while it is typed in, so that the others stay where they are.
+                ui.spacing_mut().interact_size.x = width;
+                for value in values {
+                    let Some((name, colour)) = axes.next() else {
+                        return;
+                    };
+                    let name = egui::Label::new(egui::RichText::new(name).color(colour));
+                    let name = ui.add_sized([LETTER, height], name);
+                    changed |= what.field(ui, value).labelled_by(name.id).changed();
+                }
+            });
+        }
+    });
+    ui.end_row();
+    changed
+}
+
 /// The fields of one body. `bed` is the plate's size: like Prepare's, positions are shown
 /// from its front left corner.
 fn body_fields(
@@ -85,18 +196,15 @@ fn body_fields(
         };
         let offset = edge + Vec3::new(bed.0 / 2.0, bed.1 / 2.0, 0.0);
         let mut shown = body.position + offset;
-        let mut moved = mm_field(ui, "Position X", &mut shown.x, -MAX_SIZE_MM);
-        moved |= mm_field(ui, "Position Y", &mut shown.y, -MAX_SIZE_MM);
-        moved |= mm_field(ui, "Position Z", &mut shown.z, -MAX_SIZE_MM);
-        if moved {
+        if xyz_field(ui, "Position", &mut shown, PLACE) {
             body.position = shown - offset;
         }
 
         let was = body.kind.size();
         let mut size = was;
-        let mut resized = mm_field(ui, "Size X", &mut size.x, MIN_SIZE_MM);
-        resized |= mm_field(ui, "Size Y", &mut size.y, MIN_SIZE_MM);
-        if *lock && resized {
+        let sizes = AxisValue::Length { least: MIN_SIZE_MM };
+        let resized = xyz_field(ui, "Size", &mut size, sizes);
+        if *lock && (size.x, size.y) != (was.x, was.y) {
             size = in_step(was, size);
         }
         ui.label("");
@@ -109,7 +217,6 @@ fn body_fields(
             ui.checkbox(lock, "Lock X to Y").on_hover_text(hint);
         }
         ui.end_row();
-        resized |= mm_field(ui, "Size Z", &mut size.z, MIN_SIZE_MM);
         let others = match &mut body.kind {
             BodyKind::Primitive(shape) => shape.other_measures(),
             BodyKind::Mesh(_)
@@ -140,23 +247,7 @@ fn body_fields(
         }
 
         let mut turned = body.rotation;
-        for (label, angle) in [
-            ("Rotate X", &mut turned.x),
-            ("Rotate Y", &mut turned.y),
-            ("Rotate Z", &mut turned.z),
-        ] {
-            ui.label(label);
-            ui.add(
-                egui::DragValue::new(angle)
-                    .speed(1.0)
-                    .max_decimals(1)
-                    .range(-360.0..=360.0)
-                    .update_while_editing(false)
-                    .suffix("°"),
-            );
-            ui.end_row();
-        }
-
+        xyz_field(ui, "Rotate", &mut turned, AxisValue::Angle);
         if turned != body.rotation {
             body.turn_to(turned);
         }
@@ -192,16 +283,13 @@ fn array_fields(ui: &mut Ui, body: &mut Body) {
     settings_grid(ui, "design_array", |ui| match &mut new {
         Pattern::Line { count: n, step } => {
             count(ui, "Copies", n, MAX_COPIES);
-            mm_field(ui, "Step X", &mut step.x, -MAX_SIZE_MM);
-            mm_field(ui, "Step Y", &mut step.y, -MAX_SIZE_MM);
-            mm_field(ui, "Step Z", &mut step.z, -MAX_SIZE_MM);
+            xyz_field(ui, "Step", step, PLACE);
         }
         Pattern::Grid { counts, steps } => {
             let ([across, back], [x, y]) = (counts, steps);
             count(ui, "Copies across", across, MAX_GRID);
             count(ui, "Copies back", back, MAX_GRID);
-            mm_field(ui, "Step X", x, -MAX_SIZE_MM);
-            mm_field(ui, "Step Y", y, -MAX_SIZE_MM);
+            axis_fields(ui, "Step", &mut [x, y], PLACE);
         }
         Pattern::Circle {
             count: n,

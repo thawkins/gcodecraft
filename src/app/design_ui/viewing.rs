@@ -29,6 +29,12 @@ pub(super) fn units_of(ctx: &egui::Context) -> Units {
     ctx.data(|d| d.get_temp(units_id())).unwrap_or_default()
 }
 
+/// Chooses the units for a card drawn on its own.
+#[cfg(test)]
+pub(super) fn set_units(ctx: &egui::Context, units: Units) {
+    ctx.data_mut(|d| d.insert_temp(units_id(), units));
+}
+
 fn units_id() -> egui::Id {
     egui::Id::new("design units")
 }

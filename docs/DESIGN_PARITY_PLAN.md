@@ -35,7 +35,7 @@ P3 to P16 were compared with the code at `c18a11d` (main `0c2ebef` merged). What
 | P15 SVG and DXF | Smaller: only the kinds of content main leaves out |
 | P16 Acceptance and documents | Smaller |
 | P17 Tree supports in Prepare | Done; added 2026-12-25 at the user's request |
-| P18 Shorter Properties card | Added 2026-12-25 at the user's request |
+| P18 Shorter Properties card | Done; added 2026-12-25 at the user's request |
 
 ### Dropped, and where main has it
 
@@ -621,12 +621,12 @@ Not in gcodekit6. The card has a row for each number, so it is taller than the w
 - Modify: `src/app/design_ui/properties.rs`, `src/app/design_ui/several.rs`, `src/app/design_ui/pivot.rs`
 
 **Interfaces:**
-- Produces: `xyz_field(ui, label, values: &mut Vec3, ..) -> [bool; 3]` in `properties.rs`, which says which of the three changed. Each field has its axis in front, in the axis' colour.
+- Produces: `xyz_field(ui, label, value: &mut Vec3, what: AxisValue) -> bool` in `properties.rs`, which says whether one changed. **Decided 2026-12-25 from pictures of three layouts:** each field has its axis in front as a letter in the axis' colour.
 
 | Now | Then |
 |---|---|
 | Position X, Y, Z | Position: X Y Z |
-| Size X, Y, Lock X to Y, Z | Size: X Y Z, with the lock on the same row or right below it |
+| Size X, Y, Lock X to Y, Z | Size: X Y Z, with the lock right below it |
 | Rotate X, Y, Z | Rotate: X Y Z |
 | Pivot X, Y, Z | Pivot: X Y Z |
 | Array Step X, Y (Z) | Step: X Y (Z) |
@@ -642,7 +642,9 @@ Not in gcodekit6. The card has a row for each number, so it is taller than the w
 | `test_position_size_and_rotation_take_a_row_each` | the X, Y and Z fields of each have the same height on screen |
 | `test_the_card_is_shorter` | for a box, at least 6 rows less than before |
 | `test_nothing_is_cut_off_in_a_narrow_panel` | the least panel width, inches, -1234.567: every field lies inside the panel |
-| `test_each_field_changes_only_its_own_axis` | also for several shapes with a mixed value |
+| `test_each_field_changes_only_its_own_axis` | wide and narrow, one undo step each |
+| `test_several_shapes_move_along_one_axis_at_a_time` | with angles that differ, still shown as mixed |
+| `test_tab_goes_from_x_to_y_to_z` | typing a size, Tab, the next one |
 
 - [ ] **Step 2:** Run `cargo nextest run -E 'test(design_ui)'`. Expected: the new tests fail.
 - [ ] **Step 3:** Implement.

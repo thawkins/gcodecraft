@@ -1,11 +1,10 @@
 //! The Properties card for several shapes at once, and which shapes the card is about.
 
 use super::parts::{family_choice, number_field, typed_text};
-use super::properties::{colour_button, mm_field};
+use super::properties::{colour_button, xyz_field, PLACE};
 use super::viewing::units_of;
 use super::*;
 use crate::design::parts::{Field, Values, What};
-use crate::design::primitive::MAX_SIZE_MM;
 
 /// Shown for a value that is not the same for all.
 const DIFFERS: &str = "---";
@@ -293,10 +292,7 @@ fn several_fields(
         };
         let shown = point + Vec3::new(bed.0 / 2.0, bed.1 / 2.0, 0.0);
         let mut new = shown;
-        let mut moved = mm_field(ui, "Position X", &mut new.x, -MAX_SIZE_MM);
-        moved |= mm_field(ui, "Position Y", &mut new.y, -MAX_SIZE_MM);
-        moved |= mm_field(ui, "Position Z", &mut new.z, -MAX_SIZE_MM);
-        if moved {
+        if xyz_field(ui, "Position", &mut new, PLACE) {
             for body in &mut *bodies {
                 body.position = body.position + (new - shown);
             }
@@ -372,6 +368,7 @@ pub(super) mod tests {
     use super::super::properties::{bounds_of, in_step};
     use super::*;
     use crate::design::parts::{flat_sorts, SORTS};
+    use crate::design::primitive::MAX_SIZE_MM;
 
     /// A tab with these flat shapes, all selected.
     fn with_parts(labels: &[&str]) -> DesignTab {
@@ -418,10 +415,34 @@ pub(super) mod tests {
         }
     }
 
+    /// The place of the field with this label, which is that of its row, or of the row and
+    /// the axis: "Position X".
+    fn field_in(texts: &[(String, egui::Pos2)], label: &str) -> egui::Pos2 {
+        let place = |text: &str| texts.iter().find(|(t, _)| t == text).map(|t| t.1);
+        let level = |p: &egui::Pos2, q: egui::Pos2| (p.y - q.y).abs() < 6.0 && p.x > q.x + 5.0;
+        if let Some(row) = place(label) {
+            let mut fields = texts.iter().map(|(_, p)| *p).filter(|p| level(p, row));
+            return fields.next().expect("a field");
+        }
+        let (row, axis) = label.rsplit_once(' ').expect("a row and an axis");
+        let row = place(row).unwrap_or_else(|| panic!("no {label}"));
+        let letters = texts.iter().filter(|(t, _)| t == axis).map(|t| t.1);
+        // The label is level with the middle of a row that goes on below.
+        let letter = letters
+            .filter(|p| p.x > row.x)
+            .min_by(|p, q| (p.y - row.y).abs().total_cmp(&(q.y - row.y).abs()))
+            .unwrap_or_else(|| panic!("no {label}"));
+        let fields = texts.iter().map(|(_, p)| *p).filter(|p| level(p, letter));
+        fields.min_by(|p, q| p.x.total_cmp(&q.x)).expect("a field")
+    }
+
     /// The Properties card with a mouse and keys.
     struct Card {
         ctx: egui::Context,
         tab: DesignTab,
+        width: f32,
+        /// How far to the right anything on it reaches.
+        right: f32,
         /// The texts on it, with their places.
         texts: Vec<(String, egui::Pos2)>,
     }
@@ -429,14 +450,20 @@ pub(super) mod tests {
     impl Card {
         fn new(tab: DesignTab) -> Self {
             let (ctx, texts) = (egui::Context::default(), Vec::new());
-            let mut card = Self { ctx, tab, texts };
+            let mut card = Self {
+                ctx,
+                tab,
+                width: 600.0,
+                right: 0.0,
+                texts,
+            };
             card.frame(Vec::new());
             card.frame(Vec::new());
             card
         }
 
         fn frame(&mut self, events: Vec<egui::Event>) {
-            let size = egui::vec2(600.0, 1500.0);
+            let size = egui::vec2(self.width, 1500.0);
             let input = egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
                 events,
@@ -448,8 +475,10 @@ pub(super) mod tests {
                 .run_ui(input, |ui| tab.properties(ui, (220.0, 220.0)));
             drawn.textures_delta.clear();
             self.texts.clear();
+            self.right = 0.0;
             for clipped in &drawn.shapes {
                 take_texts(&clipped.shape, &mut self.texts);
+                self.right = self.right.max(clipped.shape.visual_bounding_rect().right());
             }
             // As the app does.
             let typing = self.ctx.memory(|m| m.focused().is_some());
@@ -460,11 +489,7 @@ pub(super) mod tests {
 
         /// The place of the field in the row with this label.
         fn field(&self, label: &str) -> egui::Pos2 {
-            let row = self.texts.iter().find(|(t, _)| t == label);
-            let row = row.unwrap_or_else(|| panic!("no {label}")).1;
-            let beside = |p: &egui::Pos2| (p.y - row.y).abs() < 6.0 && p.x > row.x + 5.0;
-            let mut fields = self.texts.iter().map(|(_, p)| *p).filter(beside);
-            fields.next().expect("a field")
+            field_in(&self.texts, label)
         }
 
         fn shows(&self, text: &str) -> bool {
@@ -493,9 +518,13 @@ pub(super) mod tests {
         }
 
         fn enter(&mut self) {
+            self.key(egui::Key::Enter);
+        }
+
+        fn key(&mut self, key: egui::Key) {
             for pressed in [true, false] {
                 self.frame(vec![egui::Event::Key {
-                    key: egui::Key::Enter,
+                    key,
                     physical_key: None,
                     pressed,
                     repeat: false,
@@ -504,6 +533,151 @@ pub(super) mod tests {
             }
             self.frame(Vec::new());
         }
+    }
+
+    const AXES: [&str; 3] = ["X", "Y", "Z"];
+
+    /// A box, selected, with its place, size and angles all different.
+    fn one_box() -> DesignTab {
+        let mut tab = DesignTab::default();
+        tab.add_shape(Primitive::DEFAULTS[0]).expect("a box");
+        tab.change(|d| {
+            d.bodies[0].position = Vec3::new(1.0, 2.0, 30.0);
+            d.bodies[0].resize(Vec3::new(11.0, 12.0, 13.0));
+        });
+        tab.settle();
+        tab
+    }
+
+    /// Place, size and angles of the first body.
+    fn numbers_of(card: &Card) -> [f32; 9] {
+        let body = &card.tab.doc.design().bodies[0];
+        let (p, s, r) = (body.position, body.kind.size(), body.rotation);
+        [p.x, p.y, p.z, s.x, s.y, s.z, r.x, r.y, r.z]
+    }
+
+    #[test]
+    fn test_position_size_and_rotation_take_a_row_each() {
+        let card = Card::new(one_box());
+        for row in ["Position", "Size", "Rotate"] {
+            let fields = AXES.map(|axis| card.field(&format!("{row} {axis}")));
+            assert!(fields.iter().all(|f| f.y == fields[0].y), "{row}");
+            assert!(fields[0].x < fields[1].x && fields[1].x < fields[2].x);
+        }
+        // Below each other they are in line.
+        for axis in AXES {
+            let letters = card.texts.iter().filter(|(t, _)| t == axis).map(|t| t.1.x);
+            let xs: Vec<f32> = letters.take(3).collect();
+            assert!(xs == [xs[0]; 3], "{axis}: {xs:?}");
+        }
+        // The lock is right below the sizes.
+        let at = |text: &str| card.texts.iter().find(|(t, _)| t == text).expect(text).1.y;
+        assert!(at("Size") < at("Lock X to Y") && at("Lock X to Y") < at("Rotate"));
+    }
+
+    #[test]
+    fn test_the_card_is_shorter() {
+        let card = Card::new(one_box());
+        let at = |text: &str| card.texts.iter().find(|(t, _)| t == text).expect(text).1.y;
+        let height = at("Colour") - at("Name");
+        // It was 272: a row for each of the nine numbers.
+        assert!(height < 272.0 - 6.0 * 20.0, "{height}");
+    }
+
+    #[test]
+    fn test_nothing_is_cut_off_in_a_narrow_panel() {
+        use crate::design::units::Units;
+        for units in Units::ALL {
+            for count in [1, 2] {
+                let mut tab = one_box();
+                for _ in 1..count {
+                    tab.add_shape(Primitive::DEFAULTS[0]).expect("a box");
+                }
+                tab.change(|d| {
+                    for body in &mut d.bodies {
+                        body.position = Vec3::new(-1234.567, -1234.567, -1234.567);
+                        body.rotation = Vec3::new(-123.4, -123.4, -123.4);
+                    }
+                });
+                select_all(&mut tab);
+                let mut card = Card::new(tab);
+                super::super::viewing::set_units(&card.ctx, units);
+                // The least width of the panel, without its margins.
+                card.width = 290.0;
+                (0..3).for_each(|_| card.frame(Vec::new()));
+                let right = card.right;
+                assert!(right <= card.width, "{units:?}, {count}: {right}");
+                for axis in AXES {
+                    card.field(&format!("Position {axis}"));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn test_each_field_changes_only_its_own_axis() {
+        for width in [600.0, 290.0] {
+            for (at, row) in ["Position", "Size", "Rotate"].into_iter().enumerate() {
+                for (axis, name) in AXES.into_iter().enumerate() {
+                    let mut card = Card::new(one_box());
+                    card.width = width;
+                    (0..3).for_each(|_| card.frame(Vec::new()));
+                    let was = numbers_of(&card);
+                    card.write(&format!("{row} {name}"), "77");
+                    card.enter();
+                    let now = numbers_of(&card);
+                    let changed = |i: &usize| (now[*i] - was[*i]).abs() > 1e-3;
+                    let changed: Vec<usize> = (0..9).filter(changed).collect();
+                    // A shape keeps its foot when its height changes, so its middle moves.
+                    let foot = (row, name) == ("Size", "Z");
+                    let own = 3 * at + axis;
+                    let all = if foot { vec![2, own] } else { vec![own] };
+                    assert_eq!(changed, all, "{row} {name}");
+                    card.tab.undo();
+                    assert_eq!(numbers_of(&card), was, "one step");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn test_several_shapes_move_along_one_axis_at_a_time() {
+        for (axis, name) in AXES.into_iter().enumerate() {
+            let mut tab = three_boxes();
+            tab.change(|d| d.bodies[0].rotation.z = 10.0);
+            tab.settle();
+            let mut card = Card::new(tab);
+            assert!(card.shows(DIFFERS), "their angles differ");
+            let places = |card: &Card| -> Vec<Vec3> {
+                let bodies = &card.tab.doc.design().bodies;
+                bodies.iter().map(|b| b.position).collect()
+            };
+            let was = places(&card);
+            card.write(&format!("Position {name}"), "150");
+            card.enter();
+            let moved: Vec<Vec3> = places(&card)
+                .iter()
+                .zip(&was)
+                .map(|(n, w)| *n - *w)
+                .collect();
+            let by = [moved[0].x, moved[0].y, moved[0].z];
+            assert!(by[axis].abs() > 1.0, "{name}");
+            assert!((0..3).all(|i| i == axis || by[i] == 0.0), "{name}: {by:?}");
+            assert!((moved[1] - moved[0]).length() < 1e-3 && moved[2] == Vec3::default());
+            assert!(card.shows(DIFFERS), "their angles still differ");
+        }
+    }
+
+    #[test]
+    fn test_tab_goes_from_x_to_y_to_z() {
+        let mut card = Card::new(one_box());
+        card.write("Size X", "21");
+        for text in ["22", "23"] {
+            card.key(egui::Key::Tab);
+            card.frame(vec![egui::Event::Text(text.into())]);
+        }
+        card.enter();
+        assert_eq!(numbers_of(&card)[3..6], [21.0, 22.0, 23.0]);
     }
 
     #[test]
@@ -805,10 +979,7 @@ pub(super) mod tests {
         }
 
         pub fn write(&mut self, label: &str, text: &str) {
-            let row = self.row(label);
-            let beside = |p: &egui::Pos2| (p.y - row.y).abs() < 6.0 && p.x > row.x + 5.0;
-            let mut fields = self.texts.iter().map(|(_, p)| *p).filter(beside);
-            let at = fields.next().expect("a field");
+            let at = field_in(&self.texts, label);
             self.button(at, true);
             self.button(at, false);
             self.frame(Vec::new());

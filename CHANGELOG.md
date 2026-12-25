@@ -104,6 +104,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The Design tab's Properties card is about a third shorter: X, Y and Z of the position,
+  the size, the rotation, the pivot and an array's steps share a row, each with its letter
+  in the colour of its axis. In a narrow panel they go on below each other.
 - Large models answer how big they are and where they stand at once: every mesh keeps the
   box around it instead of going through all its triangles again.
 

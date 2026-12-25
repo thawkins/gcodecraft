@@ -1,10 +1,9 @@
 //! The point the selected body turns about: dragging it in the view, and its fields.
 
 use super::marks::GRAB_POINTS;
-use super::properties::mm_field;
+use super::properties::{xyz_field, PLACE};
 use super::*;
 use crate::design::marks::landmark;
-use crate::design::primitive::MAX_SIZE_MM;
 
 /// How near a corner or a middle, in points, the pivot goes to it.
 const REACH_POINTS: f32 = 12.0;
@@ -75,9 +74,7 @@ impl DesignTab {
         let mut shown = body.pivot_point() + offset;
         let mut moved = false;
         settings_grid(ui, "design_pivot", |ui| {
-            moved |= mm_field(ui, "Pivot X", &mut shown.x, -MAX_SIZE_MM);
-            moved |= mm_field(ui, "Pivot Y", &mut shown.y, -MAX_SIZE_MM);
-            moved |= mm_field(ui, "Pivot Z", &mut shown.z, -MAX_SIZE_MM);
+            moved = xyz_field(ui, "Pivot", &mut shown, PLACE);
         });
         if moved {
             self.put_pivot(|b| b.set_pivot_point(shown - offset));
