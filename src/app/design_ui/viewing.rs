@@ -4,7 +4,7 @@
 use super::*;
 use crate::design::primitive::MAX_SIZE_MM;
 use crate::design::settings::{Aid, Detail};
-use crate::design::units::Units;
+use crate::design::units::{Units, MOST_DECIMALS};
 use eframe::emath::Numeric;
 use std::ops::RangeInclusive;
 
@@ -44,6 +44,7 @@ pub(super) fn length_value<N: Numeric>(
 ) -> egui::Response {
     let units = units_of(ui.ctx());
     let (least, most) = (range.start().to_f64(), range.end().to_f64());
+    let decimals = decimals.min(MOST_DECIMALS);
     if units == Units::Millimetres {
         let field = egui::DragValue::new(value).speed(speed).range(range);
         let field = field.max_decimals(decimals).suffix(units.suffix());
@@ -51,14 +52,14 @@ pub(super) fn length_value<N: Numeric>(
         return ui.add(field.update_while_editing(false));
     }
     // An inch needs more decimals than a mm for the same length.
-    let decimals = decimals + 1;
+    let decimals = (decimals + 1).min(MOST_DECIMALS);
     let now = value.to_f64();
     let written = units.number(now, decimals);
     let mut shown = units.shown(now);
     let field = egui::DragValue::new(&mut shown)
         .speed(units.shown(speed))
         .range(units.shown(least)..=units.shown(most))
-        .max_decimals(decimals + 1)
+        .max_decimals(decimals)
         .suffix(units.suffix())
         .custom_formatter(|shown, _| units.number(units.in_mm(shown), decimals))
         // Going into the field and out again must not round the length to what it shows.
@@ -354,6 +355,25 @@ mod tests {
         // Only looking at the field leaves the length exactly as it was.
         for units in Units::ALL {
             assert_eq!(typed(units, 20.0, None), 20.0, "{units:?}");
+        }
+    }
+
+    #[test]
+    fn test_length_fields_show_no_more_than_three_decimals() {
+        for (units, text) in [(Units::Millimetres, "1.235"), (Units::Inches, "0.049")] {
+            let ctx = egui::Context::default();
+            ctx.data_mut(|d| d.insert_temp(units_id(), units));
+            let mut value = 1.234_567_f64;
+            let mut drawn = ctx.run_ui(egui::RawInput::default(), |ui| {
+                length_value(ui, &mut value, 0.001, 5, 0.0..=10.0);
+            });
+            drawn.textures_delta.clear();
+            let shown = drawn.shapes.iter().any(|s| match &s.shape {
+                egui::Shape::Text(t) => t.galley.text() == text,
+                _ => false,
+            });
+            assert!(shown, "{units:?}");
+            assert_eq!(value, 1.234_567);
         }
     }
 

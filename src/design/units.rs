@@ -11,9 +11,18 @@ pub enum Units {
     Fractions,
 }
 
+/// How many decimals any number in the window has at most.
+pub const MOST_DECIMALS: usize = 3;
+
 const INCH_MM: f64 = 25.4;
 /// Fractions are shown to this part of an inch.
 const FINEST: i64 = 64;
+
+/// A number for a message, with no more decimals than that and no zeros at its end.
+pub fn short(value: f64) -> f64 {
+    let parts = 10_f64.powi(MOST_DECIMALS as i32);
+    (value * parts).round() / parts
+}
 
 impl Units {
     pub const ALL: [Self; 3] = [Self::Millimetres, Self::Inches, Self::Fractions];
@@ -66,8 +75,8 @@ impl Units {
     /// a "~" before it.
     pub fn number(self, mm: f64, decimals: usize) -> String {
         match self {
-            Self::Millimetres => format!("{mm:.decimals$}"),
-            Self::Inches => format!("{:.*}", decimals + 1, mm / INCH_MM),
+            Self::Millimetres => format!("{mm:.*}", decimals.min(MOST_DECIMALS)),
+            Self::Inches => format!("{:.*}", (decimals + 1).min(MOST_DECIMALS), mm / INCH_MM),
             Self::Fractions => fraction(mm / INCH_MM),
         }
     }
@@ -206,9 +215,24 @@ mod tests {
             for sixteenths in -40..40 {
                 let mm = f64::from(sixteenths) * INCH_MM / 16.0;
                 let back = units.read(&units.number(mm, 4)).expect("a length");
-                assert!((back - mm).abs() < 0.001, "{units:?} {mm} {back}");
+                // Half of the last decimal of an inch.
+                assert!((back - mm).abs() < 0.0128, "{units:?} {mm} {back}");
                 assert!((units.in_mm(units.shown(mm)) - mm).abs() < 1e-9);
             }
         }
+    }
+
+    #[test]
+    fn test_no_more_than_three_decimals_are_shown() {
+        for decimals in 0..8 {
+            for units in [Units::Millimetres, Units::Inches] {
+                let text = units.number(1.234_567_89, decimals);
+                let (_, after) = text.split_once('.').unwrap_or_default();
+                assert!(after.len() <= 3, "{units:?} {decimals} {text}");
+            }
+        }
+        assert_eq!(Units::Inches.number(25.4, 3), "1.000");
+        assert_eq!(short(f64::from(8.466_667_f32)).to_string(), "8.467");
+        assert_eq!(short(2.5).to_string(), "2.5");
     }
 }

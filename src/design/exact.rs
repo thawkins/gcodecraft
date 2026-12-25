@@ -13,6 +13,7 @@ use super::paint::Colour;
 use super::primitive::{Primitive, ROUND_SIDES};
 use super::sketch::{Form, Outline, Sketch, Vec2};
 use super::solid::{Making, SketchSolid};
+use super::units::short;
 use crate::geometry::{Bounds, Vec3};
 use crate::model::{Mesh, Triangle};
 use cadrum::{
@@ -665,8 +666,12 @@ fn offset(solid: &Solid, by: f32) -> Result<Solid, String> {
         let (now, was) = (made.volume(), solid.volume());
         now > 0.0 && (now > was) == (by > 0.0)
     };
-    made.filter(good)
-        .ok_or_else(|| format!("The shape can't be offset by {by} mm. Try less."))
+    made.filter(good).ok_or_else(|| {
+        format!(
+            "The shape can't be offset by {} mm. Try less.",
+            short(by.into())
+        )
+    })
 }
 
 /// What `Stretch::of` does, with exact shapes.
@@ -798,6 +803,7 @@ fn with_feature(solids: &[Solid], feature: &Feature, size: Vec3) -> Result<Vec<S
     let (amount, picks) = feature.parts();
     let amount = amount.unwrap_or_default();
     let mm = f64::from(amount);
+    let amount = short(mm);
     let near = longest(size) * FIND_WITHIN;
     let points = picks.iter().map(|p| point(*p) * point(size) / 2.0);
     // For each solid, which of its edges or faces are picked.

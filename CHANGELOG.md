@@ -23,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Outline to sketch in the Design tab, which makes a sketch of what the selected shapes cover
   seen from above, with round parts as circles and arcs, and To rectangle, which puts one
   flat rectangle in their place. Both are in the right-click menu and the command search.
+- Numbers in the window have at most three decimals. Files keep their full precision.
 - The Design view zooms with + and -, "Fit to shapes" in the command search (Ctrl+K) shows
   all of the selection or of all shapes, and the pointer's place is written at the lower left.
 - Quick turns by 45, 90 and 180 degrees in the right-click menu, keys to align shapes
