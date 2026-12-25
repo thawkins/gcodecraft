@@ -653,7 +653,7 @@ fn numbers(stay: &[bool]) -> Vec<Option<usize>> {
 }
 
 /// Points along a smooth curve through these places (a Catmull-Rom spline).
-fn smooth(places: &[Vec2]) -> Vec<Vec2> {
+pub(super) fn smooth(places: &[Vec2]) -> Vec<Vec2> {
     const STEPS: u32 = 16;
     let [first, .., last] = places else {
         return places.to_vec();

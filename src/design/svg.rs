@@ -1,12 +1,13 @@
 //! Reads the shapes and paths of an SVG drawing. Curves become arcs where they are round,
-//! and otherwise short lines. Writing, pictures and copies (`use`) are left out, and said
-//! to be. Writes outlines with true arcs and circles, and line drawings.
+//! and otherwise short lines. What `use` names is drawn again. Writing and pictures are left
+//! out, and said to be. Writes outlines with true arcs and circles, and line drawings.
 
 use super::flat::Outline;
 use super::lineart::Line;
-use super::pieces::{Drawing, Piece, WITHIN_MM};
+use super::pieces::{as_arc, sides, Copies, Drawing, Matrix, Piece, WITHIN_MM};
 use super::sketch::Vec2;
-use roxmltree::{Document, Node, ParsingOptions};
+use roxmltree::{Document, Node, NodeId, ParsingOptions};
+use std::collections::HashMap;
 use std::f64::consts::{PI, TAU};
 use std::fmt::Write;
 
@@ -25,11 +26,22 @@ pub fn read(text: &str) -> Result<Drawing, String> {
     if root.tag_name().name() != "svg" {
         return Err("It is not an SVG file.".into());
     }
-    let mut drawing = Drawing::default();
-    for child in root.children() {
-        add(child, on_sheet(root), &mut drawing);
+    let mut named = HashMap::new();
+    for node in document.descendants() {
+        if let Some(name) = node.attribute("id") {
+            named.entry(name).or_insert(node);
+        }
     }
-    Ok(drawing)
+    let mut reader = Reader {
+        named,
+        sheet: sheet(root),
+        copies: Copies::default(),
+        drawing: Drawing::default(),
+    };
+    for child in root.children() {
+        reader.add(child, on_sheet(root))?;
+    }
+    Ok(reader.drawing)
 }
 
 /// The outlines as a drawing of this size in mm, at its true size.
@@ -133,152 +145,219 @@ fn on_sheet(root: Node) -> Matrix {
     Matrix([scale, 0.0, 0.0, -scale, 0.0, 0.0])
 }
 
+/// The size of the sheet in the drawing's own units.
+fn sheet(root: Node) -> Vec2 {
+    let view = root.attribute("viewBox").map(numbers).unwrap_or_default();
+    if let &[_, _, wide, high] = view.as_slice() {
+        return Vec2::new(wide, high);
+    }
+    let size = |key: &str| root.attribute(key).and_then(length);
+    // What the standard takes when a file names no size.
+    let size = |key: &str, other: f64| size(key).map_or(other, |mm| mm / PIXEL_MM);
+    Vec2::new(size("width", 300.0), size("height", 150.0))
+}
+
 /// The numbers in a list with commas, spaces or neither between them.
 fn numbers(text: &str) -> Vec<f64> {
     let mut path = PathText(text);
     std::iter::from_fn(|| path.number()).collect()
 }
 
-/// `x' = a x + c y + e`, `y' = b x + d y + f`.
-#[derive(Clone, Copy, Debug)]
-struct Matrix([f64; 6]);
-
-impl Matrix {
-    fn place(&self, p: Vec2) -> Vec2 {
-        let [a, b, c, d, e, f] = self.0;
-        Vec2::new(a * p.x + c * p.y + e, b * p.x + d * p.y + f)
+/// The value of a `transform`.
+fn transform(text: &str) -> Matrix {
+    let mut all = Matrix::SAME;
+    for one in text.split(')') {
+        let Some((name, values)) = one.split_once('(') else {
+            continue;
+        };
+        let v = numbers(values);
+        let slanted = |degrees: f64| degrees.to_radians().tan();
+        let next = match (name.trim_matches([' ', ',', '\n', '\t', '\r']), &v[..]) {
+            ("matrix", &[a, b, c, d, e, f]) => Matrix([a, b, c, d, e, f]),
+            ("translate", &[x]) => Matrix::moved(x, 0.0),
+            ("translate", &[x, y]) => Matrix::moved(x, y),
+            ("scale", &[s]) => Matrix::scaled(s, s),
+            ("scale", &[x, y]) => Matrix::scaled(x, y),
+            ("rotate", &[angle]) => Matrix::turned(angle),
+            ("rotate", &[angle, x, y]) => Matrix::moved(x, y)
+                .after(Matrix::turned(angle))
+                .after(Matrix::moved(-x, -y)),
+            ("skewX", &[angle]) => Matrix([1.0, 0.0, slanted(angle), 1.0, 0.0, 0.0]),
+            ("skewY", &[angle]) => Matrix([1.0, slanted(angle), 0.0, 1.0, 0.0, 0.0]),
+            _ => continue,
+        };
+        all = all.after(next);
     }
+    all
+}
 
-    /// Does `inner` first, then this one.
-    fn after(&self, inner: Self) -> Self {
-        let at = |x, y| self.place(inner.place(Vec2::new(x, y)));
-        let from = at(0.0, 0.0);
-        let (x, y) = (at(1.0, 0.0) - from, at(0.0, 1.0) - from);
-        Self([x.x, x.y, y.x, y.y, from.x, from.y])
-    }
+/// Draws the elements of a file, and those that `use` names again.
+struct Reader<'a, 'input> {
+    named: HashMap<&'a str, Node<'a, 'input>>,
+    /// The size of the sheet in the drawing's own units.
+    sheet: Vec2,
+    copies: Copies<NodeId>,
+    drawing: Drawing,
+}
 
-    /// How much larger it makes things, when that is the same every way.
-    fn even_scale(&self) -> Option<f64> {
-        let [a, b, c, d, ..] = self.0;
-        let (x, y) = (Vec2::new(a, b), Vec2::new(c, d));
-        let size = x.length();
-        let even = (y.length() - size).abs() < 1e-6 * size && x.dot(y).abs() < 1e-6 * size * size;
-        even.then_some(size)
-    }
-
-    fn turns_over(&self) -> bool {
-        let [a, b, c, d, ..] = self.0;
-        a * d - b * c < 0.0
-    }
-
-    /// The value of a `transform`.
-    fn read(text: &str) -> Self {
-        let mut all = Self([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
-        for one in text.split(')') {
-            let Some((name, values)) = one.split_once('(') else {
-                continue;
-            };
-            let v = numbers(values);
-            let turned = |degrees: f64| {
-                let (sin, cos) = degrees.to_radians().sin_cos();
-                Self([cos, sin, -sin, cos, 0.0, 0.0])
-            };
-            let moved = |x, y| Self([1.0, 0.0, 0.0, 1.0, x, y]);
-            let slanted = |degrees: f64| degrees.to_radians().tan();
-            let next = match (name.trim_matches([' ', ',', '\n', '\t', '\r']), &v[..]) {
-                ("matrix", &[a, b, c, d, e, f]) => Self([a, b, c, d, e, f]),
-                ("translate", &[x]) => moved(x, 0.0),
-                ("translate", &[x, y]) => moved(x, y),
-                ("scale", &[s]) => Self([s, 0.0, 0.0, s, 0.0, 0.0]),
-                ("scale", &[x, y]) => Self([x, 0.0, 0.0, y, 0.0, 0.0]),
-                ("rotate", &[angle]) => turned(angle),
-                ("rotate", &[angle, x, y]) => moved(x, y).after(turned(angle)).after(moved(-x, -y)),
-                ("skewX", &[angle]) => Self([1.0, 0.0, slanted(angle), 1.0, 0.0, 0.0]),
-                ("skewY", &[angle]) => Self([1.0, slanted(angle), 0.0, 1.0, 0.0, 0.0]),
-                _ => continue,
-            };
-            all = all.after(next);
+impl<'a, 'input> Reader<'a, 'input> {
+    /// Adds what an element draws, with all that is in it.
+    fn add(&mut self, node: Node<'a, 'input>, around: Matrix) -> Result<(), String> {
+        if !node.is_element() {
+            return Ok(());
         }
-        all
+        let style = node.attribute("style").unwrap_or_default();
+        let style: String = style.chars().filter(|c| !c.is_whitespace()).collect();
+        if node.attribute("display") == Some("none") || style.contains("display:none") {
+            return Ok(());
+        }
+        let own = node.attribute("transform").map(transform);
+        let matrix = own.map_or(around, |own| around.after(own));
+        // Lengths on the shapes are in the drawing's units, also when a pixel is named.
+        let value = |key: &str| {
+            let numbers = node.attribute(key).map(numbers);
+            numbers.and_then(|n| n.first().copied())
+        };
+        let get = |key: &str| value(key).unwrap_or(0.0);
+        let mut pen = Pen::new(matrix, &mut self.drawing.pieces);
+        match node.tag_name().name() {
+            "g" | "a" | "svg" | "switch" => {
+                for child in node.children() {
+                    self.add(child, matrix)?;
+                }
+            }
+            "path" => pen.path(node.attribute("d").unwrap_or_default()),
+            "line" => {
+                pen.start(Vec2::new(get("x1"), get("y1")));
+                pen.line(Vec2::new(get("x2"), get("y2")));
+            }
+            name @ ("polyline" | "polygon") => {
+                let places = numbers(node.attribute("points").unwrap_or_default());
+                let mut places = places.as_chunks::<2>().0.iter();
+                if let Some([x, y]) = places.next() {
+                    pen.start(Vec2::new(*x, *y));
+                    places.for_each(|[x, y]| pen.line(Vec2::new(*x, *y)));
+                    if name == "polygon" {
+                        pen.close();
+                    }
+                }
+            }
+            "rect" => {
+                let (x, y, wide, high) = (get("x"), get("y"), get("width"), get("height"));
+                let (rx, ry) = (value("rx"), value("ry"));
+                let rx = rx.or(ry).unwrap_or(0.0).clamp(0.0, wide.max(0.0) / 2.0);
+                let ry = ry
+                    .or(value("rx"))
+                    .unwrap_or(0.0)
+                    .clamp(0.0, high.max(0.0) / 2.0);
+                let (right, low) = (x + wide, y + high);
+                let radii = Vec2::new(rx, ry);
+                pen.start(Vec2::new(x + rx, y));
+                let mut corner = |line: (f64, f64), round: (f64, f64)| {
+                    pen.line(Vec2::new(line.0, line.1));
+                    pen.arc(radii, 0.0, false, true, Vec2::new(round.0, round.1));
+                };
+                corner((right - rx, y), (right, y + ry));
+                corner((right, low - ry), (right - rx, low));
+                corner((x + rx, low), (x, low - ry));
+                corner((x, y + ry), (x + rx, y));
+            }
+            name @ ("circle" | "ellipse") => {
+                let radii = match name {
+                    "circle" => Vec2::new(get("r"), get("r")),
+                    _ => Vec2::new(get("rx"), get("ry")),
+                };
+                pen.ellipse(Vec2::new(get("cx"), get("cy")), radii);
+            }
+            // Things that draw nothing by themselves.
+            "defs" | "clipPath" | "mask" | "symbol" | "pattern" | "marker" | "linearGradient"
+            | "radialGradient" | "filter" | "style" | "script" | "title" | "desc" | "metadata"
+            | "namedview" => {}
+            "use" => self.add_again(node, matrix)?,
+            other => {
+                self.drawing.skipped.insert(other.into());
+            }
+        }
+        Ok(())
+    }
+
+    /// Adds the element that a `use` names, at the place it says.
+    fn add_again(&mut self, node: Node<'a, 'input>, matrix: Matrix) -> Result<(), String> {
+        let link = ("http://www.w3.org/1999/xlink", "href");
+        let link = node.attribute("href").or_else(|| node.attribute(link));
+        let name = link.and_then(|l| l.trim().strip_prefix('#'));
+        let Some(&target) = name.and_then(|name| self.named.get(name)) else {
+            self.drawing.skipped.insert("use".into());
+            return Ok(());
+        };
+        let around_itself = node.ancestors().any(|n| n == target);
+        if around_itself || !self.copies.enter(target.id(), 1, &self.drawing)? {
+            self.drawing.skipped.insert("use of itself".into());
+            return Ok(());
+        }
+        // A share is one of the whole sheet.
+        let length = |of: Node, key: &str, whole: f64| {
+            let text = of.attribute(key)?;
+            let number = *numbers(text).first()?;
+            Some(match text.trim_end().ends_with('%') {
+                true => number / 100.0 * whole,
+                false => number,
+            })
+        };
+        let Vec2 { x: wide, y: high } = self.sheet;
+        let at = |key, whole| length(node, key, whole).unwrap_or(0.0);
+        let matrix = matrix.after(Matrix::moved(at("x", wide), at("y", high)));
+        if target.tag_name().name() == "symbol" {
+            let size = |key, whole| {
+                let own = length(node, key, whole).or_else(|| length(target, key, whole));
+                own.unwrap_or(whole)
+            };
+            let size = Vec2::new(size("width", wide), size("height", high));
+            let own = target
+                .attribute("transform")
+                .map_or(Matrix::SAME, transform);
+            let matrix = matrix.after(own).after(fitted(target, size));
+            for child in target.children() {
+                self.add(child, matrix)?;
+            }
+        } else {
+            self.add(target, matrix)?;
+        }
+        self.copies.leave();
+        Ok(())
     }
 }
 
-/// Adds what an element draws, with all that is in it.
-fn add(node: Node, around: Matrix, drawing: &mut Drawing) {
-    if !node.is_element() {
-        return;
-    }
-    let style = node.attribute("style").unwrap_or_default();
-    let style: String = style.chars().filter(|c| !c.is_whitespace()).collect();
-    if node.attribute("display") == Some("none") || style.contains("display:none") {
-        return;
-    }
-    let own = node.attribute("transform").map(Matrix::read);
-    let matrix = own.map_or(around, |own| around.after(own));
-    // Lengths on the shapes are in the drawing's units, also when a pixel is named.
-    let value = |key: &str| {
-        let numbers = node.attribute(key).map(numbers);
-        numbers.and_then(|n| n.first().copied())
+/// Fits what the `viewBox` of a symbol shows into this size.
+fn fitted(symbol: Node, size: Vec2) -> Matrix {
+    let view = symbol.attribute("viewBox").map(numbers).unwrap_or_default();
+    let &[x, y, wide, high] = view.as_slice() else {
+        return Matrix::SAME;
     };
-    let get = |key: &str| value(key).unwrap_or(0.0);
-    let mut pen = Pen::new(matrix, &mut drawing.pieces);
-    match node.tag_name().name() {
-        "g" | "a" | "svg" | "switch" => {
-            for child in node.children() {
-                add(child, matrix, drawing);
-            }
-        }
-        "path" => pen.path(node.attribute("d").unwrap_or_default()),
-        "line" => {
-            pen.start(Vec2::new(get("x1"), get("y1")));
-            pen.line(Vec2::new(get("x2"), get("y2")));
-        }
-        name @ ("polyline" | "polygon") => {
-            let places = numbers(node.attribute("points").unwrap_or_default());
-            let mut places = places.as_chunks::<2>().0.iter();
-            if let Some([x, y]) = places.next() {
-                pen.start(Vec2::new(*x, *y));
-                places.for_each(|[x, y]| pen.line(Vec2::new(*x, *y)));
-                if name == "polygon" {
-                    pen.close();
-                }
-            }
-        }
-        "rect" => {
-            let (x, y, wide, high) = (get("x"), get("y"), get("width"), get("height"));
-            let (rx, ry) = (value("rx"), value("ry"));
-            let rx = rx.or(ry).unwrap_or(0.0).clamp(0.0, wide.max(0.0) / 2.0);
-            let ry = ry
-                .or(value("rx"))
-                .unwrap_or(0.0)
-                .clamp(0.0, high.max(0.0) / 2.0);
-            let (right, low) = (x + wide, y + high);
-            let radii = Vec2::new(rx, ry);
-            pen.start(Vec2::new(x + rx, y));
-            let mut corner = |line: (f64, f64), round: (f64, f64)| {
-                pen.line(Vec2::new(line.0, line.1));
-                pen.arc(radii, 0.0, false, true, Vec2::new(round.0, round.1));
-            };
-            corner((right - rx, y), (right, y + ry));
-            corner((right, low - ry), (right - rx, low));
-            corner((x + rx, low), (x, low - ry));
-            corner((x, y + ry), (x + rx, y));
-        }
-        name @ ("circle" | "ellipse") => {
-            let radii = match name {
-                "circle" => Vec2::new(get("r"), get("r")),
-                _ => Vec2::new(get("rx"), get("ry")),
-            };
-            pen.ellipse(Vec2::new(get("cx"), get("cy")), radii);
-        }
-        // Things that draw nothing by themselves.
-        "defs" | "clipPath" | "mask" | "symbol" | "pattern" | "marker" | "linearGradient"
-        | "radialGradient" | "filter" | "style" | "script" | "title" | "desc" | "metadata"
-        | "namedview" => {}
-        other => {
-            drawing.skipped.insert(other.into());
-        }
+    if wide <= 0.0 || high <= 0.0 {
+        return Matrix::SAME;
     }
+    let how = symbol.attribute("preserveAspectRatio").unwrap_or_default();
+    let full = Vec2::new(size.x / wide, size.y / high);
+    let scale = match how {
+        _ if how.contains("none") => full,
+        _ if how.contains("slice") => Vec2::new(full.x.max(full.y), full.x.max(full.y)),
+        _ => Vec2::new(full.x.min(full.y), full.x.min(full.y)),
+    };
+    // How much of the room that is left goes before it.
+    let share = |low: &str, high: &str| match how {
+        _ if how.contains(low) => 0.0,
+        _ if how.contains(high) => 1.0,
+        _ => 0.5,
+    };
+    let room = Vec2::new(size.x - wide * scale.x, size.y - high * scale.y);
+    let at = Vec2::new(
+        room.x * share("xMin", "xMax"),
+        room.y * share("YMin", "YMax"),
+    );
+    Matrix::moved(at.x, at.y)
+        .after(Matrix::scaled(scale.x, scale.y))
+        .after(Matrix::moved(-x, -y))
 }
 
 /// Draws in the units of an element and leaves pieces in mm.
@@ -306,7 +385,11 @@ impl<'a> Pen<'a> {
 
     fn line(&mut self, to: Vec2) {
         let [from, end] = [self.at, to].map(|p| self.matrix.place(p));
-        self.pieces.push(Piece::Line { from, to: end });
+        let line = Piece::Line { from, to: end };
+        // Closing an outline that is closed already adds nothing.
+        if !line.is_nothing() {
+            self.pieces.push(line);
+        }
         self.at = to;
     }
 
@@ -408,8 +491,7 @@ impl<'a> Pen<'a> {
         let curve = |t: f64| middle + flat(Vec2::polar(1.0, start + turn * t));
         let [a, b, c, d, ..] = self.matrix.0;
         let radius = radii.x.max(radii.y) * a.hypot(b).max(c.hypot(d));
-        let step = 2.0 * (1.0 - (WITHIN_MM / radius).min(1.0)).acos();
-        self.along(turn.abs() / step, to, curve);
+        self.along(sides(radius, turn, WITHIN_MM), to, curve);
     }
 
     /// Follows the `d` of a path. As the standard asks, a mistake in it ends it there.
@@ -486,27 +568,6 @@ impl<'a> Pen<'a> {
             }
         }
     }
-}
-
-/// The arc through places at even shares of a curve, when it is as good as one.
-fn as_arc(seen: [Vec2; 5]) -> Option<Piece> {
-    let [from, first, half, second, to] = seen;
-    let (a, b) = (half - from, to - from);
-    let twice = 2.0 * a.cross(b);
-    // Hardly bent: a line does.
-    if twice.abs() < 1e-3 * b.dot(b).max(a.dot(a)) {
-        return None;
-    }
-    let (aa, bb) = (a.dot(a), b.dot(b));
-    let middle = from + Vec2::new(b.y * aa - a.y * bb, a.x * bb - b.x * aa) * (1.0 / twice);
-    let radius = (from - middle).length();
-    let near = |p: Vec2| ((p - middle).length() - radius).abs() < WITHIN_MM;
-    let on_it = near(first) && near(second);
-    // On the same circle, but in turn, not back and forth.
-    let in_turn = [(from, first), (first, half), (half, second), (second, to)]
-        .iter()
-        .all(|(p, q)| (*p - middle).cross(*q - middle) * twice > 0.0);
-    (on_it && in_turn).then(|| Piece::arc(middle, from, to, twice > 0.0))
 }
 
 /// What is left to read of a path or a list of numbers.
@@ -652,5 +713,124 @@ mod tests {
         let compact = mm(r#"<path d="M0 0a5 5 0 0110 0 5 5 0 01-10 0"/>"#);
         assert_eq!(arcs(&compact), 2);
         is_near(&compact, PI * 25.0);
+    }
+
+    /// The volume at 1 mm of height and the middle of the whole, in a drawing where all is
+    /// used.
+    fn all_used(inside: &str) -> (f64, Vec2) {
+        let drawing = mm(&format!(
+            r#"<g xmlns:xlink="http://www.w3.org/1999/xlink">{inside}</g>"#
+        ));
+        assert!(drawing.skipped.is_empty(), "{:?}", drawing.skipped);
+        let mut sketch = super::super::Design::default().blank_sketch();
+        sketch.add_in_place(&drawing.pieces);
+        let far = f64::INFINITY;
+        let (mut low, mut high) = (Vec2::new(far, far), Vec2::new(-far, -far));
+        for p in (0..sketch.curves.len()).flat_map(|i| sketch.flattened(i, 0.001)) {
+            low = Vec2::new(low.x.min(p.x), low.y.min(p.y));
+            high = Vec2::new(high.x.max(p.x), high.y.max(p.y));
+        }
+        (volume(&drawing).0, (low + high) * 0.5)
+    }
+
+    #[test]
+    fn test_svg_use() {
+        let rect = r#"<defs><rect id="r" x="1" y="2" width="10" height="4"/></defs>"#;
+        let symbol = |more: &str| {
+            format!(
+                r#"<symbol id="s" viewBox="10 10 20 10" {more}><rect x="10" y="10" width="20"
+                height="10"/></symbol>"#
+            )
+        };
+        let fitted = r##"<use href="#s" x="5" y="5" width="40" height="40"/>"##;
+        for (inside, area, middle) in [
+            (
+                format!(r##"{rect}<use href="#r" x="20" y="30"/>"##),
+                40.0,
+                (26.0, 34.0),
+            ),
+            // The older way to write it, sized and moved, and before what it uses.
+            (
+                format!(r##"<use xlink:href="#r" transform="scale(2)" x="3"/>{rect}"##),
+                160.0,
+                (18.0, 8.0),
+            ),
+            // One that is drawn itself, in a group that is used with its own transform.
+            (
+                r##"<g id="g" transform="translate(0 50)"><rect width="4" height="4"/></g>
+                <use href="#g" x="10"/>"##
+                    .into(),
+                32.0,
+                (7.0, 52.0),
+            ),
+            // As large as fits, in the middle.
+            (format!("{}{fitted}", symbol("")), 800.0, (25.0, 25.0)),
+            (
+                format!("{}{fitted}", symbol(r#"preserveAspectRatio="xMidYMin""#)),
+                800.0,
+                (25.0, 15.0),
+            ),
+            (
+                format!("{}{fitted}", symbol(r#"preserveAspectRatio="none""#)),
+                1600.0,
+                (25.0, 25.0),
+            ),
+            // As large as the sheet when no size is given.
+            (
+                format!(r##"{}<use href="#s"/>"##, symbol("")),
+                5000.0,
+                (50.0, 50.0),
+            ),
+            (
+                format!(
+                    r##"{}<use href="#s" width="50%" height="100%"/>"##,
+                    symbol("")
+                ),
+                1250.0,
+                (25.0, 50.0),
+            ),
+            (
+                r##"<symbol id="n"><circle cx="5" cy="5" r="5"/></symbol><use href="#n" x="1"/>"##
+                    .into(),
+                PI * 25.0,
+                (6.0, 5.0),
+            ),
+        ] {
+            let (volume, at) = all_used(&inside);
+            assert!((volume / area - 1.0).abs() < 2e-3, "{volume} {inside}");
+            // Y goes up on the sheet.
+            let off = at - Vec2::new(middle.0, -middle.1);
+            assert!(off.length() < 1e-3, "{at:?} {inside}");
+        }
+        for missing in ["#none", "other.svg#r", ""] {
+            let drawing = mm(&format!(r#"<circle r="1"/><use href="{missing}"/>"#));
+            assert_eq!(drawing.pieces.len(), 1);
+            assert!(drawing.skipped.contains("use"));
+        }
+    }
+
+    #[test]
+    fn test_svg_use_of_itself_stops() {
+        let square = r#"<rect width="4" height="4"/>"#;
+        for inside in [
+            format!(r##"<g id="a">{square}<use href="#a"/></g>"##),
+            format!(
+                r##"<defs><g id="a">{square}<use href="#b"/></g><g id="b"><use href="#a"/></g>
+                </defs><use href="#a"/>"##
+            ),
+        ] {
+            let drawing = mm(&inside);
+            assert_eq!(drawing.pieces.len(), 4, "{inside}");
+            assert!(drawing.skipped.contains("use of itself"));
+        }
+        // Each uses the next one twice.
+        let many: String = (0..40)
+            .map(|i| {
+                let next = format!(r##"<use href="#g{}"/>"##, i + 1);
+                format!(r#"<g id="g{i}">{next}{next}</g>"#)
+            })
+            .collect();
+        let text = format!(r#"<svg xmlns="http://www.w3.org/2000/svg">{many}</svg>"#);
+        assert!(read(&text).is_err_and(|e| e.contains("too many")));
     }
 }

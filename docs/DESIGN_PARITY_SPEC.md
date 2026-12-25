@@ -108,7 +108,7 @@ because main covers them; the plan lists each one with its place in main.
 | FR-19.8 | Outline to sketch, and To rectangle. | P10, done |
 | FR-20.3 | Zoom in, zoom out and fit to shapes. | P11, done |
 | FR-20.4 | The view shows the pointer's X and Y on the workplane, from the plate's corner; also Z when there is a workplane. | P11, done |
-| FR-20.5 | DXF ellipses, splines and blocks, and SVG `use`, open with the rest of the drawing. What is still left out is named. | P15 |
+| FR-20.5 | DXF ellipses, splines and blocks, and SVG `use`, open with the rest of the drawing. What is still left out is named. | P15, done |
 | FR-21.1 | PNG and JPEG files become reliefs with the properties of section 7.1. | P12, done |
 | FR-21.3 | The closed areas of a sketch can be filled with a hatch (section 7.3). | P13, done |
 | FR-21.4 | A Print settings section holds per-object settings that travel with the object to Prepare (section 5.4). | P14, done |
@@ -242,7 +242,7 @@ Every command's keys can be changed in the command search.
 
 | gcodekit6 | Design tab | Where |
 |---|---|---|
-| SVG, DXF | Open as sketches | Main; ellipses, splines, blocks and `use` in P15 |
+| SVG, DXF | Open as sketches | Main; ellipses, splines, blocks and `use` in P15, done |
 | STL (its shadow) | The mesh, and Outline to sketch | Main, and P10, done |
 | Raster image | Relief; or an underlay to trace | P12, done; main |
 | Export SVG | Outline as SVG or DXF, and more | Main |

@@ -50,7 +50,7 @@ impl Piece {
         }
     }
 
-    fn is_nothing(&self) -> bool {
+    pub(super) fn is_nothing(&self) -> bool {
         match *self {
             Self::Line { from, to } => (from - to).length() < SAME_MM,
             Self::Arc { middle, from, .. } => (from - middle).length() < SAME_MM,
@@ -65,6 +65,139 @@ pub struct Drawing {
     pub pieces: Vec<Piece>,
     /// The kinds of things in it that can't be used.
     pub skipped: BTreeSet<String>,
+}
+
+/// `x' = a x + c y + e`, `y' = b x + d y + f`.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Matrix(pub(super) [f64; 6]);
+
+impl Matrix {
+    pub(super) const SAME: Self = Self([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
+
+    pub(super) fn moved(x: f64, y: f64) -> Self {
+        Self([1.0, 0.0, 0.0, 1.0, x, y])
+    }
+
+    pub(super) fn scaled(x: f64, y: f64) -> Self {
+        Self([x, 0.0, 0.0, y, 0.0, 0.0])
+    }
+
+    pub(super) fn turned(degrees: f64) -> Self {
+        let (sin, cos) = degrees.to_radians().sin_cos();
+        Self([cos, sin, -sin, cos, 0.0, 0.0])
+    }
+
+    pub(super) fn place(&self, p: Vec2) -> Vec2 {
+        let [a, b, c, d, e, f] = self.0;
+        Vec2::new(a * p.x + c * p.y + e, b * p.x + d * p.y + f)
+    }
+
+    /// Does `inner` first, then this one.
+    pub(super) fn after(&self, inner: Self) -> Self {
+        let at = |x, y| self.place(inner.place(Vec2::new(x, y)));
+        let from = at(0.0, 0.0);
+        let (x, y) = (at(1.0, 0.0) - from, at(0.0, 1.0) - from);
+        Self([x.x, x.y, y.x, y.y, from.x, from.y])
+    }
+
+    /// How much larger it makes things, when that is the same every way.
+    pub(super) fn even_scale(&self) -> Option<f64> {
+        let [a, b, c, d, ..] = self.0;
+        let (x, y) = (Vec2::new(a, b), Vec2::new(c, d));
+        let size = x.length();
+        let even = (y.length() - size).abs() < 1e-6 * size && x.dot(y).abs() < 1e-6 * size * size;
+        even.then_some(size)
+    }
+
+    pub(super) fn turns_over(&self) -> bool {
+        let [a, b, c, d, ..] = self.0;
+        a * d - b * c < 0.0
+    }
+}
+
+/// How many straight sides stay `within` this from a curve of this radius that turns this
+/// far.
+pub(super) fn sides(radius: f64, turn: f64, within: f64) -> f64 {
+    let step = 2.0 * (1.0 - (within / radius).min(1.0)).acos();
+    turn.abs() / step
+}
+
+/// The arc through places at even shares of a curve, when it is as good as one.
+pub(super) fn as_arc(seen: [Vec2; 5]) -> Option<Piece> {
+    let [from, first, half, second, to] = seen;
+    let (a, b) = (half - from, to - from);
+    let twice = 2.0 * a.cross(b);
+    // Hardly bent: a line does.
+    if twice.abs() < 1e-3 * b.dot(b).max(a.dot(a)) {
+        return None;
+    }
+    let (aa, bb) = (a.dot(a), b.dot(b));
+    let middle = from + Vec2::new(b.y * aa - a.y * bb, a.x * bb - b.x * aa) * (1.0 / twice);
+    let radius = (from - middle).length();
+    let near = |p: Vec2| ((p - middle).length() - radius).abs() < WITHIN_MM;
+    let on_it = near(first) && near(second);
+    // On the same circle, but in turn, not back and forth.
+    let in_turn = [(from, first), (first, half), (half, second), (second, to)]
+        .iter()
+        .all(|(p, q)| (*p - middle).cross(*q - middle) * twice > 0.0);
+    (on_it && in_turn).then(|| Piece::arc(middle, from, to, twice > 0.0))
+}
+
+/// The parts of a drawing that are being drawn again inside each other, so that one that
+/// names itself ends.
+#[derive(Debug)]
+pub(super) struct Copies<T> {
+    inside: Vec<T>,
+    made: usize,
+}
+
+impl<T> Default for Copies<T> {
+    fn default() -> Self {
+        Self {
+            inside: Vec::new(),
+            made: 0,
+        }
+    }
+}
+
+impl<T: PartialEq> Copies<T> {
+    /// How many parts may lie inside each other.
+    const DEEPEST: usize = 64;
+
+    /// Begins to draw a part so many times, and says whether it may: not inside itself.
+    /// Refuses copies that are too many, also when they multiply.
+    pub(super) fn enter(
+        &mut self,
+        part: T,
+        count: usize,
+        drawing: &Drawing,
+    ) -> Result<bool, String> {
+        if self.is_inside(&part) {
+            return Ok(false);
+        }
+        if self.inside.len() == Self::DEEPEST {
+            return Err("Its copies lie too deep inside each other.".into());
+        }
+        self.made = self.made.saturating_add(count);
+        if self.made > MAX_PARTS / 2 {
+            return Err(format!(
+                "Its {} copies are too many for a sketch.",
+                self.made
+            ));
+        }
+        check_lines(drawing.pieces.len())?;
+        self.inside.push(part);
+        Ok(true)
+    }
+
+    pub(super) fn is_inside(&self, part: &T) -> bool {
+        self.inside.contains(part)
+    }
+
+    /// Ends what was entered last.
+    pub(super) fn leave(&mut self) {
+        self.inside.pop();
+    }
 }
 
 /// Reads an SVG or DXF file.

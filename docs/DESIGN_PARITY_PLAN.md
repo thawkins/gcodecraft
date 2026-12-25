@@ -569,7 +569,7 @@ Main leaves out DXF ellipses, splines and blocks, and SVG `use`, and names them 
 **Interfaces:**
 - Produces: DXF ELLIPSE, SPLINE and INSERT (moved, scaled, turned, rows and columns, blocks in blocks), and SVG `use` of an element or `symbol` in the same file, all as `Piece`s. Curves stay within `WITHIN_MM`. Writing, hatches and pictures are still left out and named.
 
-- [ ] **Step 1: Write the failing tests** (files as string constants)
+- [x] **Step 1: Write the failing tests** (files as string constants)
 
 | Test | Asserts |
 |---|---|
@@ -580,11 +580,15 @@ Main leaves out DXF ellipses, splines and blocks, and SVG `use`, and names them 
 | `test_too_many_copies_are_refused` | 1000 x 1000 rows and columns: `Err` before they are made |
 | `test_svg_use` | a rectangle used at another place, and a `symbol` with a `viewBox` |
 | `test_svg_use_of_itself_stops` | no endless loop |
+| `test_other_dxf_splines` | a round one with weights stays arcs, one that goes round, one with only the places it goes through, one with wrong knots |
+| `test_a_dxf_block_in_a_block_and_round_things_in_it` | a circle stays one when sized evenly; stretched ones are ellipses |
 
-- [ ] **Step 2:** Run `cargo nextest run -E 'test(design::dxf) + test(design::svg)'`. Expected: the new tests fail.
-- [ ] **Step 3:** Implement.
-- [ ] **Step 4:** Run again. Expected: PASS.
-- [ ] **Step 5:** Commit: `feat: read DXF ellipses, splines and blocks, and SVG use`.
+New curves in DXF stay within 0.005 mm, not only `WITHIN_MM`: the area of a 40 x 20 ellipse needs it for 0.1 %.
+
+- [x] **Step 2:** Run `cargo nextest run -E 'test(design::dxf) + test(design::svg)'`. Expected: the new tests fail.
+- [x] **Step 3:** Implement.
+- [x] **Step 4:** Run again. Expected: PASS.
+- [x] **Step 5:** Commit: `feat: read DXF ellipses, splines and blocks, and SVG use`.
 
 ---
 

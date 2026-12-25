@@ -68,7 +68,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   rectangles, polygons and smooth curves, with typed sizes, and trimmed; lengths,
   angles and radii can be fixed, and lines or circles kept equal. A
   photo can be put under a sketch to draw over, or its dark parts traced into lines. SVG and
-  DXF drawings open as sketches. Files named after `--design` open in the design. A sketch
+  DXF drawings open as sketches, with DXF ellipses, splines and blocks and SVG `use`. Files named after `--design` open in the design. A sketch
   can be pulled up into a solid, turned about a line, led along a path or stretched on
   through other sketches, and the solid follows later changes to it. The Parts card
   adds threads, screws and nuts, holes for inserts and magnets, a box with a lid that
