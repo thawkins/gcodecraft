@@ -319,9 +319,9 @@ pub fn slice_modified(
         points.retain(|p| !blockers.iter().any(|v| inside_mesh(v, at(p))));
         match settings.support_style {
             SupportStyle::Grid => grid.supports(&points, &masks, &heights, settings, line_width),
-            SupportStyle::Tree => {
-                tree::tree_supports(&grid, &points, &masks, &heights, settings, line_width)
-            }
+            SupportStyle::Tree => tree::tree_supports(
+                &grid, &points, &masks, &outlines, &heights, settings, line_width,
+            ),
         }
     } else {
         (vec![Vec::new(); n], vec![false; grid.cells()])
@@ -3772,24 +3772,34 @@ mod tests {
     fn test_tree_supports_keep_clear_of_the_model_sides() {
         let tris = bridge_test_model();
         let r = slice(&tris, &tree(), 0.42, &|_| {});
+        let outlines = r.layers.iter();
+        let outlines = outlines.map(|l| layer_outline(&tris, l.z - l.height / 2.0));
+        let outlines: Vec<Vec<Polygon>> = outlines.collect();
+        let inside =
+            |i: usize, p: Point2| outlines[i].iter().filter(|o| contains(o, p)).count() % 2 == 1;
         let mut points = 0;
-        for l in &r.layers {
-            let outline = layer_outline(&tris, l.z - l.height / 2.0);
-            for p in l
-                .paths
-                .iter()
-                .filter(|p| p.kind == PathKind::Support)
-                .flat_map(|p| &p.points)
-            {
-                points += 1;
-                // Outside the model, and the XY gap (1 mm, less a little) clear of it.
-                let inside = outline.iter().filter(|o| contains(o, *p)).count() % 2 == 1;
-                assert!(!inside, "support inside the model at z {}: {p:?}", l.z);
-                let near = outline
-                    .iter()
-                    .map(|o| distance_to_loop(*p, o))
-                    .fold(f32::MAX, f32::min);
-                assert!(near > 0.6, "support {near} mm from the model at z {}", l.z);
+        for (i, l) in r.layers.iter().enumerate() {
+            let supports = l.paths.iter().filter(|p| p.kind == PathKind::Support);
+            for path in supports {
+                let sum = path.points.iter();
+                let sum = sum.fold((0.0, 0.0), |a, q| (a.0 + q.x, a.1 + q.y));
+                let n = path.points.len() as f32;
+                let middle = Point2::new(sum.0 / n, sum.1 / n);
+                // Right under the overhang it holds up, a tip is nearer than the XY gap
+                // (1 mm, less a little); beside the model it never is.
+                let above = (i..(i + 15).min(r.layers.len())).any(|j| {
+                    // Its middle may be just past the edge.
+                    let edge = outlines[j].iter().map(|o| distance_to_loop(middle, o));
+                    inside(j, middle) || edge.fold(f32::MAX, f32::min) < 0.4
+                });
+                let least = if above { 0.05 } else { 0.6 };
+                for p in &path.points {
+                    points += 1;
+                    assert!(!inside(i, *p), "inside the model at z {}: {p:?}", l.z);
+                    let near = outlines[i].iter().map(|o| distance_to_loop(*p, o));
+                    let near = near.fold(f32::MAX, f32::min);
+                    assert!(near > least, "{near} mm from the model at z {}", l.z);
+                }
             }
         }
         assert!(points > 1000, "{points} support points");
@@ -3853,6 +3863,110 @@ mod tests {
         let (high, low) = (branches(top), branches(3));
         assert!(high > 50, "{high} tips");
         assert!(low * 3 < high, "{low} branches low down from {high} tips");
+    }
+
+    /// A ball 40 mm across that touches the plate at one point.
+    fn ball_on_the_plate() -> Vec<Triangle> {
+        let ball = sphere();
+        ball.iter().map(|t| t.map(|p| p * 2.0)).collect()
+    }
+
+    /// A table: a top 50 x 30 x 4 mm, 40 mm up on a leg in its middle.
+    fn table() -> Vec<Triangle> {
+        let mut t = box_at(Vec3::new(10.0, 30.0, 40.0), Vec3::new(0.0, 0.0, 0.0));
+        t.extend(box_at(
+            Vec3::new(50.0, 30.0, 4.0),
+            Vec3::new(0.0, 0.0, 40.0),
+        ));
+        t
+    }
+
+    fn support_circles(layer: &Layer) -> Vec<(Point2, f32)> {
+        let rings = layer.paths.iter();
+        rings
+            .filter(|p| p.kind == PathKind::Support && p.closed)
+            .map(|p| {
+                let n = p.points.len() as f32;
+                let sum = p
+                    .points
+                    .iter()
+                    .fold((0.0, 0.0), |a, q| (a.0 + q.x, a.1 + q.y));
+                let middle = Point2::new(sum.0 / n, sum.1 / n);
+                (middle, middle.distance(p.points[0]) + 0.21)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn test_tree_supports_hold_up_a_sloping_underside() {
+        let tris = ball_on_the_plate();
+        let r = slice(&tris, &tree(), 0.42, &|_| {});
+        // The ball leans out more than the support angle up to about 4 mm.
+        let highest = |s: &PrintSettings| {
+            let r = slice(&tris, s, 0.42, &|_| {});
+            let top = support_layers(&r).last().map(|l| l.0);
+            r.layers[top.expect("supports")].z
+        };
+        let (grid, trees) = (highest(&with_supports(|_| {})), highest(&tree()));
+        assert!(
+            trees >= grid - 0.5,
+            "trees to {trees} mm, grid to {grid} mm"
+        );
+        // All round it, and never in it.
+        for quarter in [(1.0, 1.0), (-1.0, 1.0), (-1.0, -1.0), (1.0, -1.0)] {
+            let here = |c: &(Point2, f32)| c.0.x * quarter.0 > 0.5 && c.0.y * quarter.1 > 0.5;
+            let layers = r
+                .layers
+                .iter()
+                .filter(|l| support_circles(l).iter().any(here));
+            assert!(layers.count() > 8, "{quarter:?}");
+        }
+        for l in &r.layers {
+            let outline = layer_outline(&tris, l.z - l.height / 2.0);
+            for (at, radius) in support_circles(l) {
+                let near = outline.iter().map(|o| distance_to_loop(at, o));
+                let near = near.fold(f32::MAX, f32::min);
+                assert!(!outline.iter().any(|o| contains(o, at)), "in the ball");
+                assert!(near >= radius, "{near} mm at z {} for {radius}", l.z);
+            }
+        }
+    }
+
+    #[test]
+    fn test_no_tree_branch_hangs_in_the_air() {
+        for tris in [ball_on_the_plate(), table(), bridge_test_model()] {
+            let r = slice(&tris, &tree(), 0.42, &|_| {});
+            for i in 1..r.layers.len() {
+                let below = support_circles(&r.layers[i - 1]);
+                let mut raft = r.layers[i - 1].paths.iter();
+                let raft = raft.any(|p| p.kind == PathKind::Raft);
+                // On the model, it stands the bottom gap (one layer) above it.
+                let models = r.layers[i.saturating_sub(2)..i].iter();
+                let models = models.map(|l| layer_outline(&tris, l.z - l.height / 2.0));
+                let models: Vec<Vec<Polygon>> = models.collect();
+                for (at, radius) in support_circles(&r.layers[i]) {
+                    let inside = |m: &Vec<Polygon>| {
+                        m.iter().filter(|o| contains(o, at)).count() % 2 == 1
+                            || m.iter().any(|o| distance_to_loop(at, o) < radius)
+                    };
+                    let held = raft
+                        || below.iter().any(|b| b.0.distance(at) < b.1 + radius)
+                        || models.iter().any(inside);
+                    assert!(held, "layer {i}: nothing under {at:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn test_a_tall_table_takes_less_plastic_with_trees() {
+        let tris = table();
+        let length = |s: &PrintSettings| -> f32 {
+            let r = slice(&tris, s, 0.42, &|_| {});
+            support_layers(&r).iter().map(|l| l.1).sum()
+        };
+        let (grid, trees) = (length(&with_supports(|_| {})), length(&tree()));
+        assert!(trees < grid * 0.8, "trees {trees} mm, grid {grid} mm");
     }
 
     #[test]

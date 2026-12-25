@@ -34,7 +34,7 @@ P3 to P16 were compared with the code at `c18a11d` (main `0c2ebef` merged). What
 | P14 Print settings in Design | Kept |
 | P15 SVG and DXF | Smaller: only the kinds of content main leaves out |
 | P16 Acceptance and documents | Smaller |
-| P17 Tree supports from Design | Added 2026-12-25 at the user's request: the plate's support settings, chosen in Design |
+| P17 Tree supports in Prepare | Done; added 2026-12-25 at the user's request |
 | P18 Shorter Properties card | Added 2026-12-25 at the user's request |
 
 ### Dropped, and where main has it
@@ -593,27 +593,18 @@ Main leaves out DXF ellipses, splines and blocks, and SVG `use`, and names them 
 
 ---
 
-### Task P17: Tree supports from Design
+### Task P17: Tree supports in Prepare
 
-Not in gcodekit6. The slicer already makes tree supports (`src/slicer/tree.rs`), for the whole plate: Prepare has Support > Style: Tree with the tip and branch diameters, and the command line has `--tree-supports`. What is missing is anything in Design.
+Not in gcodekit6. **Decided 2026-12-25:** tree supports are to work in Prepare, where they are chosen already (Support > Style: Tree). Nothing is added to the Design tab. For this task only, `src/slicer/tree.rs` and its call in `src/slicer.rs` may be changed.
 
-**Decided 2026-12-25:** they are chosen in Design. The Print card gets Enable support, Style and, for Tree, the tip and branch diameters. They are the plate's own settings, the same ones that Prepare shows. Supports for one part only stay with main's blockers and enforcers. Tree supports as shapes to edit were considered and not chosen. The slicer does not change.
-
-**Files:**
-- Modify: `src/app/design_ui/properties.rs`
-
-- [ ] **Step 1: Write the failing tests**
+**What was wrong:** nothing was made under sloping undersides, because a tip had to keep the whole XY gap right under the slope it holds up; a branch that could not stay clear ended and left the part above it in the air; joined branches grew past the branch diameter, so trees could take more plastic than the grid.
 
 | Test | Asserts |
 |---|---|
-| `test_design_shows_the_plates_support_settings` | changing support and style in Design changes them in Prepare, and back |
-| `test_the_diameters_show_only_for_trees` | no diameters with support off or with Grid |
-| `test_supports_chosen_in_design_are_sliced` | an overhang sliced from Design with Tree has support lines |
-
-- [ ] **Step 2:** Run `cargo nextest run -E 'test(design)'`. Expected: fails to compile.
-- [ ] **Step 3:** Implement.
-- [ ] **Step 4:** Run again. Expected: PASS, and every G-code test is unchanged.
-- [ ] **Step 5:** Commit: `feat: tree supports in the Design tab`.
+| `test_tree_supports_hold_up_a_sloping_underside` | under a ball, as high as the grid does, on all sides, touching nothing |
+| `test_no_tree_branch_hangs_in_the_air` | a ball, a table and the bridge test model: every branch stands on another, a raft or the model |
+| `test_a_tall_table_takes_less_plastic_with_trees` | at least a fifth less than the grid |
+| `test_tree_supports_keep_clear_of_the_model_sides` | changed: a tip right under its overhang may be nearer than the XY gap |
 
 ---
 

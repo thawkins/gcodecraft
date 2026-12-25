@@ -113,7 +113,7 @@ because main covers them; the plan lists each one with its place in main.
 | FR-21.3 | The closed areas of a sketch can be filled with a hatch (section 7.3). | P13, done |
 | FR-21.4 | A Print settings section holds per-object settings that travel with the object to Prepare (section 5.4). | P14 |
 | FR-22.1 | Text can use an installed font, bold, italic and several lines. When the font is not installed, a built-in one is used, a warning is shown and the stored name is kept. | P4, done |
-| FR-23.1 | The plate's support settings, with the Grid or Tree style and the tree's diameters, can be chosen in the Design tab (not from gcodekit6). | P17 |
+| FR-23.1 | Tree supports work in Prepare: under sloping undersides too, never standing on nothing, and with less plastic than the grid under a wide overhang (not from gcodekit6). | P17, done |
 | FR-23.2 | In the Properties card, values that belong together, such as X, Y and Z, share a row (not from gcodekit6). | P18 |
 
 ## 5. Property map
