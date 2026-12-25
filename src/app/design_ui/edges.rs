@@ -469,7 +469,7 @@ mod tests {
         // Straight through the front wall: 1.5 mm.
         let (from, along) = (Vec3::new(1.0, -50.0, 9.0), Vec3::new(0.0, 1.0, 0.0));
         let mesh = &tab.scene.body(id).expect("a shape").mesh;
-        let hits = mesh.triangles.iter().filter_map(|t| {
+        let hits = mesh.triangles().iter().filter_map(|t| {
             let hit = PlacedObject::face_hit_triangles(std::slice::from_ref(t), from, along);
             hit.map(|(_, far)| far)
         });

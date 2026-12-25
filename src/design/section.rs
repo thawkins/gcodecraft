@@ -35,13 +35,15 @@ impl Section {
 
     /// The area covered by any of these.
     pub fn all_of(sections: &[Self]) -> Self {
-        let all = sections.iter().fold(None, |all: Option<Self>, next| {
-            Some(match all {
-                None => next.clone(),
-                Some(all) => Self(all.0.union(&next.0)),
-            })
-        });
-        all.unwrap_or_default()
+        // Halves, so that no area is joined more often than needed.
+        match sections {
+            [] => Self::default(),
+            [one] => one.clone(),
+            many => {
+                let (a, b) = many.split_at(many.len() / 2);
+                Self(Self::all_of(a).0.union(&Self::all_of(b).0))
+            }
+        }
     }
 
     /// What is in both.
@@ -57,6 +59,13 @@ impl Section {
     /// The area with its edge moved outwards by `by` mm, or inwards when that is below 0.
     pub fn grown(&self, by: f64) -> Self {
         Self(self.0.offset(by))
+    }
+
+    /// The same as `grown`, with this many flat sides to a full circle round corners.
+    pub fn grown_round(&self, by: f64, sides: u32) -> Self {
+        const ROUND_JOINS: i32 = 1;
+        let sides = i32::try_from(sides).unwrap_or(i32::MAX);
+        Self(self.0.offset_with_params(by, ROUND_JOINS, 2.0, sides))
     }
 
     /// Its separate pieces, each with its holes.

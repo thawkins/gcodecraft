@@ -50,7 +50,7 @@ fn outlines(mesh: &Mesh, z: f32) -> Outlines {
     let flat = |t: &&[Vec3; 3]| t.iter().all(|p| (p.z - z).abs() < LEVEL_MM);
     // An edge that two triangles share is walked both ways, so it is not on an outline.
     let mut next = HashMap::new();
-    for t in mesh.triangles.iter().filter(flat) {
+    for t in mesh.triangles().iter().filter(flat) {
         for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
             if next.remove(&(key(b), key(a))).is_none() {
                 next.insert((key(a), key(b)), a);

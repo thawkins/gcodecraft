@@ -19,7 +19,8 @@ The Design tab is GcodeCraft's own. How it was built is in
 | Feature | GcodeCraft |
 |---|---|
 | Basic shapes | **Yes (new)**: box, cylinder, cone, sphere, tube, torus, wedge, prism and pyramid, added with one click |
-| Move, size and turn | **Yes (new)**: handles in the view (M, S, R), or exact numbers on the Properties card; also name, colour, hide, lock, duplicate and mirror |
+| Flat shapes | **Yes (new)**: rectangle or slot, circle, ellipse, line, triangle and polygon, each with a height; round or chamfered corners, an offset, and Keep original to make a wall along the edge |
+| Move, size and turn | **Yes (new)**: handles in the view (M, S, R), or exact numbers on the Properties card, with X, Y and Z in a row, where X and Y can be locked together; also name, colour, hide, lock, duplicate and mirror |
 | Holes and groups | **Yes (new)**: a shape marked as a hole (H) is cut out of the solids it is grouped with (G). Intersect keeps only what the shapes share; Merge makes one fixed shape; Ungroup (Ctrl+Shift+G) gives the parts back |
 | Inches | **Yes (new)**: the Design tab's sizes, places, grid and typed numbers in mm, decimal inches or fractions such as 1 3/8; "20 mm" or "1/2 in" can be typed at any time |
 | A shape's own axes | **Yes (new)**: hold J while dragging, or switch it on in the View card, to move and turn a turned shape along its own directions |
@@ -35,25 +36,30 @@ The Design tab is GcodeCraft's own. How it was built is in
 | Align | **Yes (new)**: bring selected shapes in line by their sides or middles; or, with the Align faces tool (A), put a face of one shape against a face of another, with an optional gap |
 | Reference points and guide lines | **Yes (new)**: right-click a shape to mark a corner, an edge's or face's middle, or any place, or to add a line beside an edge; drag them or type their numbers; shapes snap to them |
 | Measure | **Yes (new)**: the Measure tool (T) shows the distance, the width, depth and height, or the angle between points; it picks corners and edges |
-| Moving several shapes, arrays, pivot | **Yes (new)**: selected shapes move, turn and size together; a shape can be repeated in a line, grid or circle whose count and spacing stay adjustable; the point a shape turns about can be dragged or typed |
+| Moving several shapes, arrays, pivot | **Yes (new)**: selected shapes move, turn and size together, and the Properties card changes the place, turn, colour and common measurements of all of them; a shape can be repeated in a line, grid or circle whose count and spacing stay adjustable; the point a shape turns about can be dragged or typed |
+| Cut, copy, paste and quick turns | **Yes (new)**: Ctrl+X, C and V, also between plates and projects; right-click to paste at a place or to turn by 45, 90 or 180 degrees |
 | Bundles and the object list | **Yes (new)**: a bundle keeps shapes together without joining them; the Objects card shows bundles, groups and their parts, hides or locks each row, and rows can be dragged into another order |
 | Rounded, bevelled edges and hollow shapes | **Yes (new)**: with the Edges tool (E), click edges and faces of a shape, then Fillet, Chamfer or Hollow; each keeps an adjustable size and can be removed. Not for imported models |
 | Deleting faces | **Yes (new)**: pick the faces of a hole, pocket or boss with the Edges tool and press Delete to take it away |
 | Splitting, stretching, offsetting, hull | **Yes (new)**: cut a shape at a plane and keep one or both sides, pull one end out, grow or shrink it, or wrap several shapes in one. Ungroup brings the original back. Offset is not for imported models |
 | Punch, adapter, simplify | **Yes (new)**: cut one shape right through another, join two shapes one above the other by a piece from face to face (hollow between two pipes), or reduce the number of triangles within a tolerance |
-| Sketching | **Yes (new)**: with the Sketch tool (K), draw lines, arcs, circles, rectangles, polygons and smooth curves on the plate or the workplane; type exact sizes while drawing, drag points and trim lines; fix lengths, angles and radii, or keep lines and circles equal, and the rest follows. A photo (PNG, JPEG) can lie under the sketch, to draw over or to trace its dark parts into lines. SVG and DXF drawings open as sketches, with round parts kept as arcs. Closed outlines and holes are found by themselves |
-| Solids from sketches | **Yes (new)**: Extrude, Revolve, Sweep along a line in another sketch, or Loft through several. The height, angle and the sketch itself can be changed afterwards, and edges rounded |
+| Drawing flat shapes | **Yes (new)**: with the Draw tool (D), drag out a rectangle, circle, ellipse, line, triangle or polygon on the plate or the workplane, as a solid or as a pocket. A pocket is cut out of the solid under it, down from its top. Shift makes sides equal, or steps a line by 45 degrees |
+| Outline to sketch, to rectangle | **Yes (new)**: right-click shapes to make a sketch of their outline from above, or to put one flat rectangle as large as their box in their place |
+| Fit, zoom keys and pointer place | **Yes (new)**: + and - zoom, "Fit to shapes" in the command search shows the whole selection or all shapes, and the lower left of the Design view has the pointer's X and Y on the plate or the workplane |
+| Sketching | **Yes (new)**: with the Sketch tool (K), draw lines, arcs, circles, rectangles, polygons and smooth curves on the plate or the workplane; type exact sizes while drawing, drag points and trim lines; fix lengths, angles and radii, or keep lines and circles equal, and the rest follows. A photo (PNG, JPEG) can lie under the sketch, to draw over or to trace its dark parts into lines. SVG and DXF drawings open as sketches, with round parts kept as arcs; DXF ellipses, splines and blocks and SVG `use` are read too, and what is left out, such as writing, is named. Closed outlines and holes are found by themselves |
+| Solids from sketches | **Yes (new)**: Extrude, Revolve, Sweep along a line in another sketch, Loft through several, or Hatch, which fills the outline with parallel lines. The height, angle and the sketch itself can be changed afterwards, and edges rounded |
+| Reliefs from pictures | **Yes (new)**: a PNG or JPEG file becomes a height map with smooth heights, or dithered with only two; width, heights, resolution and which side is high can be changed afterwards, and Intersect clips it to any shape |
 | Screws, nuts and threads | **Yes (new)**: threaded rods, threaded holes, hex, socket and countersunk screws and nuts, in metric, UNC, UNF, G and NPT sizes, with an adjustable gap |
 | Inserts and magnets | **Yes (new)**: holes for heat-set inserts and round magnets in the usual sizes |
 | Lids, hinges, cable chain | **Yes (new)**: a box and a lid that snaps, latches or takes a gasket; a hinge and a cable chain that are printed in one go |
-| Gears and pulleys | **Yes (new)**: gears, worms with their hollowed wheel, and pulleys for GT2 belts, V-belts and rope, with an optional bearing seat |
+| Gears and pulleys | **Yes (new)**: gears in the standard modules, worms with their hollowed wheel, sprockets for 12 roller chains, and pulleys for GT2 belts, V-belts and rope, with an optional bearing seat; pulleys with simple teeth for 8 other belts, for mock-ups |
 | Print check | **Yes (new)**: finds thin walls, overhangs, parts that start in the air, tall parts with a small foot, parts off the plate and shapes that don't close; a click opens the view at that height with the place in red. Overhangs can be hatched, seen from below too |
 | Clearance and support rib | **Yes (new)**: the smallest gap between selected shapes, or where they collide; right-click a face that hangs over to put a rib under it |
 | Volume, mass and filament | **Yes (new)**: for the selection and the whole design, as solid plastic |
 | Several design plates | **Yes (new)**: tabs above the Design view, arranging over as many plates as needed, and "Send all plates" |
 | Colour painting | **Yes (new)**: the Design tab's Paint tool colours faces and shapes; 3MF files carry the colours with filament numbers for other slicers. GcodeCraft's own slicer does not print painted faces yet |
-| Text | **Yes (new)**: solid text in a line or around a circle, and name tags, in two fonts. No Thai or Chinese letters yet |
-| Ready-made helpers | **Yes (new)**: Gridfinity bins and baseplates, hole patterns, pattern plates, fan grilles and ducts, springs, vases, cookie cutters, and a mold around a shape |
+| Text | **Yes (new)**: solid text in lines or around a circle, and name tags, in two fonts of its own or any installed font, with bold and italic. Letters that join or stack, as in Arabic or Thai, are not put together yet |
+| Ready-made helpers | **Yes (new)**: Gridfinity bins and baseplates, hole patterns, pattern plates, fan grilles and ducts, springs, vases, cookie cutters, L- and U-brackets, and a mold around a shape |
 
 ## Preparing models
 
@@ -72,7 +78,7 @@ The Design tab is GcodeCraft's own. How it was built is in
 | Mesh repair | **Yes (new)**: on import, merges points less than 0.0001 mm apart, removes collapsed faces, turns faces the right way out and closes simple holes; the status bar says what was fixed |
 | Cut tool | **Yes (new)**: horizontal cut at a chosen height ("Cut at" on the Objects tab), keeping both parts, the lower or the upper; cut faces are closed and the upper part is turned onto its cut face |
 | Split to objects | **Yes (new)**: Split in the Selected object card makes each separate piece its own object, where it stood |
-| Per-object settings | **Yes (new)**: "Settings for this object" on the Objects tab; a part can override walls, top and bottom layers, infill, ironing, fuzzy skin and size compensation; saved in the project; the object list marks parts that have any |
+| Per-object settings | **Yes (new)**: "Settings for this object" on the Objects tab, or "Print" on the Design tab's Properties card; a part can override walls, top and bottom layers, infill, ironing, fuzzy skin and size compensation; saved in the project; the object list marks parts that have any |
 | Height range settings | **Yes (new)**: "Height ranges" in "Settings for this object": different per-object settings between two heights |
 | Support blockers and enforcers | **Yes (new)**: from "Add modifier..." on a part; a blocker stops supports inside it, an enforcer supports every surface facing down inside it (even with supports off) |
 | Modifier volumes | **Yes (new)**: box, cylinder or sphere per part ("Modifiers" in "Settings for this object") with its own infill density and pattern; 100 % is solid infill. Not yet: imported meshes, walls or other settings inside a modifier |
@@ -131,6 +137,7 @@ a project file fall back to defaults, so older and newer files still open.
 | Support gaps, spacing and interface | **Yes (new)**: top and bottom Z gap, XY gap and line spacing (1 mm steps), interface layers (Advanced, Support) |
 | Skirt and brim | Yes |
 | Raft | **Yes (new)**. Adhesion "Raft" puts 3 raft layers under the whole print, reaching 3 mm past it, with a 0.15 mm gap to the model. With supports on, support columns that reach the bed stand on their own small raft, even without the Raft option. A "Raft under support" switch in the Support section (on by default) turns this off. |
+| Separate parts on one layer | **Yes (new)**: each part is finished before the nozzle goes to the next, nearest first, so there are fewer crossings to leave strings |
 | Retraction | Yes: before travels over a set length (2 mm by default). Optional: on every layer change, and a wipe back along the last line while retracting. These are set in the printer editor. |
 | Flow ratio, infill/wall overlap, elephant-foot and hole compensation | **Yes (new)**: flow ratio per filament; the others in Advanced. All default to today's values |
 | Colour change and pause at a chosen layer | **Yes (new)**: buttons in the preview, marks on the layer slider; M600, and PAUSE (Klipper) or M601. Not on MakerBot / Sailfish printers |

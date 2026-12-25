@@ -50,6 +50,8 @@ manifold-rust = "0.19.10"
 # eframe already, in these versions.
 epaint_default_fonts = "0.36"
 skrifa = "0.44"
+# Finds the fonts installed on this computer.
+fontdb = "0.23"
 cadrum = { version = "=0.9.3", default-features = false }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 

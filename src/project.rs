@@ -88,8 +88,8 @@ fn objects_json(objects: &[PlacedObject]) -> Vec<Value> {
                 // For versions before per-axis scale, which read one figure.
                 "scale_percent": o.scale.x,
                 "extruder": o.extruder,
-                "triangles": o.mesh.triangles.len(),
-                "mesh": crate::codec::base64(&mesh_bytes(&o.mesh.triangles)),
+                "triangles": o.mesh.triangles().len(),
+                "mesh": crate::codec::base64(&mesh_bytes(o.mesh.triangles())),
             });
             // Only parts with overrides say so, so other files stay as they were.
             if !o.overrides.is_empty() {
@@ -104,6 +104,9 @@ fn objects_json(objects: &[PlacedObject]) -> Vec<Value> {
             if let Some(s) = o.source {
                 v["source_design"] =
                     json!({ "plate": s.plate.to_string(), "body": s.body.to_string() });
+                if !o.design_print.is_empty() {
+                    v["source_design"]["print"] = o.design_print.to_json();
+                }
             }
             v
         })
@@ -340,7 +343,7 @@ fn project_from(v: &Value) -> Result<Project, String> {
             let data = o.get("mesh").and_then(|m| m.as_str()).unwrap_or("");
             let mesh = base64_decode(data)
                 .and_then(|b| mesh_from_bytes(&b))
-                .map(|triangles| Mesh { triangles })
+                .map(Mesh::new)
                 .filter(Mesh::is_finite)
                 .ok_or_else(|| match plate {
                     1 => format!("Object {} in the project is damaged.", i + 1),
@@ -349,7 +352,7 @@ fn project_from(v: &Value) -> Result<Project, String> {
                         i + 1
                     ),
                 })?;
-            if mesh.triangles.is_empty() {
+            if mesh.triangles().is_empty() {
                 continue;
             }
             let mut obj = PlacedObject::new(
@@ -399,6 +402,11 @@ fn project_from(v: &Value) -> Result<Project, String> {
                     shape: 0,
                 })
             });
+            obj.design_print = o
+                .get("source_design")
+                .and_then(|s| s.get("print"))
+                .map(crate::overrides::Overrides::from_json)
+                .unwrap_or_default();
             objects.push(obj);
         }
         Ok(objects)
@@ -714,12 +722,13 @@ mod tests {
             (b.name.as_str(), b.x, b.y, b.rotation, b.scale)
         );
         assert_eq!(
-            a.mesh.triangles, b.mesh.triangles,
+            a.mesh.triangles(),
+            b.mesh.triangles(),
             "shapes are stored exactly"
         );
         assert_eq!(
-            back.objects[1].mesh.triangles.len(),
-            p.objects[1].mesh.triangles.len()
+            back.objects[1].mesh.triangles().len(),
+            p.objects[1].mesh.triangles().len()
         );
         let d = back.device.unwrap();
         assert_eq!(
@@ -998,6 +1007,26 @@ mod tests {
     }
 
     #[test]
+    fn test_older_projects_have_no_design_settings() {
+        let mut p = sample();
+        p.objects[0].source = Some(Source {
+            plate: "p1".parse().unwrap(),
+            body: "b2".parse().unwrap(),
+            shape: 0,
+        });
+        let older = to_json(&p);
+        assert!(!older.contains("\"print\""));
+        let back = from_json(&older).unwrap();
+        assert!(back.objects[0].design_print.is_empty());
+        assert_eq!(to_json(&back), older);
+        let walls = crate::settings_registry::Value::Count(5);
+        p.objects[0].design_print.set("walls", walls);
+        let back = from_json(&to_json(&p)).unwrap();
+        assert_eq!(back.objects[0].design_print, p.objects[0].design_print);
+        assert_eq!(back.objects[0].source, p.objects[0].source);
+    }
+
+    #[test]
     fn test_project_object_overrides_round_trip() {
         use crate::settings_registry::Value as SettingValue;
         let mut p = sample();
@@ -1195,7 +1224,7 @@ mod tests {
             assert_eq!(names(got), names(want));
             for (a, b) in got.iter().zip(want) {
                 assert_eq!((a.x, a.y, a.scale), (b.x, b.y, b.scale));
-                assert_eq!(a.mesh.triangles.len(), b.mesh.triangles.len());
+                assert_eq!(a.mesh.triangles().len(), b.mesh.triangles().len());
             }
         }
         // One plate: the file is as before (no plates list, version 1), and an old file

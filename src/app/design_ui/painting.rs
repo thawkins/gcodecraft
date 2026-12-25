@@ -78,7 +78,7 @@ impl DesignTab {
             return Some("The design is still being worked out. Try again in a moment.".into());
         }
         let mesh = self.scene.body(hit.body)?.mesh.clone();
-        let [a, b, c] = *mesh.triangles.get(hit.triangle)?;
+        let [a, b, c] = *mesh.triangles().get(hit.triangle)?;
         let new = Paint {
             at: hit.point,
             normal: (b - a).cross(c - a).normalized(),

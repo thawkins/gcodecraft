@@ -40,6 +40,11 @@ impl Vec3 {
         Self::new(v.x * cz - v.y * sz, v.x * sz + v.y * cz, v.z)
     }
 
+    /// Each of X, Y and Z multiplied by its own factor.
+    pub fn stretched(self, by: Self) -> Self {
+        Self::new(self.x * by.x, self.y * by.y, self.z * by.z)
+    }
+
     pub fn normalized(self) -> Self {
         let len = self.length();
         if len > 1e-12 {
@@ -125,6 +130,26 @@ impl Bounds {
 
     pub fn is_valid(&self) -> bool {
         self.min.x <= self.max.x
+    }
+
+    /// The box moved by this much. An invalid one stays as it is.
+    pub fn moved(&self, by: Vec3) -> Self {
+        if !self.is_valid() {
+            return *self;
+        }
+        Self {
+            min: self.min + by,
+            max: self.max + by,
+        }
+    }
+
+    /// The box stretched by these factors, which mirror it when they are negative. An
+    /// invalid one stays as it is.
+    pub fn stretched(&self, by: Vec3) -> Self {
+        if !self.is_valid() {
+            return *self;
+        }
+        Self::of([self.min.stretched(by), self.max.stretched(by)])
     }
 
     pub fn size(&self) -> Vec3 {

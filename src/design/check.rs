@@ -7,6 +7,7 @@
 use super::kernel::{Kernel, RustManifold};
 use super::scene::Evaluated;
 use super::section::Section;
+use super::sketch::Vec2;
 use super::BodyId;
 use crate::geometry::{Bounds, Vec3};
 use crate::model::Triangle;
@@ -113,13 +114,29 @@ impl Finding {
     }
 }
 
+/// The corners of the box around an area.
+type Around = (Vec2, Vec2);
+
+/// Whether the first box has the second in it, or nearly.
+fn encloses(a: &Around, b: &Around) -> bool {
+    const SLACK: f64 = 1e-3;
+    let low = b.0.x > a.0.x - SLACK && b.0.y > a.0.y - SLACK;
+    low && b.1.x < a.1.x + SLACK && b.1.y < a.1.y + SLACK
+}
+
+/// Whether two boxes meet.
+fn meet(a: &Around, b: &Around) -> bool {
+    let apart = |a: &Around, b: &Around| a.0.x > b.1.x || a.0.y > b.1.y;
+    !apart(a, b) && !apart(b, a)
+}
+
 /// A place that goes on from layer to layer.
 struct Place {
     kind: Kind,
     first: usize,
     last: usize,
-    /// Where it was in the last layer.
-    now: Section,
+    /// Its pieces in the last layer, grown by how far they can shift, with their boxes.
+    near: Vec<(Around, Section)>,
     /// The layer with most of it, and what it is there.
     most: (usize, Section),
     area: f64,
@@ -164,7 +181,10 @@ pub fn check(subjects: &[Subject], limits: &Limits, stop: &AtomicBool) -> Vec<Fi
                 found.extend(wobbly(subject, cut));
             }
         }
-        for (kind, area) in looked_at(&now, (layer > 0).then_some(&below), limits) {
+        for (kind, area) in looked_at(&now, (layer > 0).then_some(&below), limits, stop) {
+            if stop.load(Ordering::Relaxed) {
+                break;
+            }
             note(&mut places, kind, area, layer, &cuts);
         }
         below = now;
@@ -239,7 +259,13 @@ fn wobbly(subject: &Subject, foot: &Section) -> Option<Finding> {
 }
 
 /// What is wrong in one layer, given the one below; the first one lies on the plate.
-fn looked_at(now: &Section, below: Option<&Section>, limits: &Limits) -> Vec<(Kind, Section)> {
+/// Stops early, with what it has, when `stop` is set.
+fn looked_at(
+    now: &Section,
+    below: Option<&Section>,
+    limits: &Limits,
+    stop: &AtomicBool,
+) -> Vec<(Kind, Section)> {
     /// Rounding leaves slivers, which are nothing.
     const SLIVER: f64 = 0.01;
     /// How much wider a wall is let through than the nozzle exactly, in mm.
@@ -247,11 +273,28 @@ fn looked_at(now: &Section, below: Option<&Section>, limits: &Limits) -> Vec<(Ki
     let mut found = Vec::new();
     if let Some(below) = below {
         let mut carried = Vec::new();
+        // Each lies in one piece, so only pieces around it need a look, and the largest
+        // tells soonest. Comparing with all that is below takes long with thousands.
+        let resting = now.common(below).pieces().into_iter();
+        let mut resting: Vec<_> = resting.map(|p| (p.area(), p.bounds(), p)).collect();
+        resting.sort_by(|a, b| b.0.total_cmp(&a.0));
         for piece in now.pieces() {
+            if stop.load(Ordering::Relaxed) {
+                return found;
+            }
             if piece.area() < SLIVER {
                 continue;
             }
-            if piece.common(below).area() < SLIVER / 10.0 {
+            let around = piece.bounds();
+            let near = resting.iter().filter(|(_, b, _)| encloses(&around, b));
+            let mut rests = 0.0;
+            for (_, _, part) in near {
+                rests += piece.common(part).area();
+                if rests >= SLIVER / 10.0 {
+                    break;
+                }
+            }
+            if rests < SLIVER / 10.0 {
                 found.push((Kind::Floating, piece));
             } else {
                 carried.push(piece);
@@ -278,20 +321,26 @@ fn looked_at(now: &Section, below: Option<&Section>, limits: &Limits) -> Vec<(Ki
 fn note(places: &mut Vec<Place>, kind: Kind, area: Section, layer: usize, cuts: &[Section]) {
     /// How far a place can shift from one layer to the next, in mm.
     const SHIFT: f64 = 1.0;
-    let size = area.area();
+    let (size, around) = (area.area(), area.bounds());
     let going_on = places.iter_mut().rev().find(|p| {
-        p.kind == kind && p.last + 2 >= layer && p.now.grown(SHIFT).common(&area).area() > 0.0
+        p.kind == kind
+            && p.last + 2 >= layer
+            && p.near
+                .iter()
+                .any(|(b, near)| meet(b, &around) && near.common(&area).area() > 0.0)
     });
+    let grown = area.grown(SHIFT);
+    let near = (grown.bounds(), grown);
     if let Some(place) = going_on {
         place.area += size;
         if size > place.most.1.area() {
             place.most = (layer, area.clone());
         }
         // Two pieces of one layer that belong to the same place are both kept.
-        place.now = match place.last == layer {
-            true => Section::all_of(&[place.now.clone(), area]),
-            false => area,
-        };
+        if place.last != layer {
+            place.near.clear();
+        }
+        place.near.push(near);
         place.last = layer;
         return;
     }
@@ -301,7 +350,7 @@ fn note(places: &mut Vec<Place>, kind: Kind, area: Section, layer: usize, cuts: 
         kind,
         first: layer,
         last: layer,
-        now: area.clone(),
+        near: vec![near],
         most: (layer, area),
         area: size,
         body: body.map_or(0, |(i, _)| i),
@@ -348,7 +397,7 @@ pub fn clearances(subjects: &[Subject], stop: &AtomicBool) -> Result<Vec<Clearan
                 },
                 overlap: if collide { overlap } else { 0.0 },
                 marked: match collide {
-                    true => both.to_mesh().triangles,
+                    true => both.to_mesh().into_triangles(),
                     false => Vec::new(),
                 },
             });
@@ -519,5 +568,24 @@ mod tests {
         assert!((amount.mass(1.24) - 7.44).abs() < 1e-4);
         // 6 cm3 through a hole of 2.405 mm2.
         assert!((amount.filament(1.75) - 2.4945).abs() < 1e-3);
+    }
+
+    #[test]
+    fn test_a_dithered_relief_is_checked_in_time() {
+        use super::super::relief::{tests::picture, Dither, Relief, Settings};
+        let settings = Settings {
+            x: 50.0,
+            dither: Dither::Bayer,
+            ..Settings::default()
+        };
+        let grey = picture(100, 100, |x, _| (x * 2) as u8);
+        let dots = subjects(|d| {
+            d.add_relief("Dots".into(), Relief::of(grey.into(), settings));
+        });
+        let start = std::time::Instant::now();
+        let found = check(&dots, &LIMITS, &AtomicBool::new(false));
+        assert_eq!(found.len(), 8);
+        // It takes 2 to 3 seconds, and took 40 when each dot was compared with all others.
+        assert!(start.elapsed().as_secs() < 15, "{:?}", start.elapsed());
     }
 }

@@ -12,7 +12,7 @@ use crate::view3d::Camera;
 use eframe::egui::{Modifiers, Pos2, Rect};
 
 /// The tools the Design view has so far.
-pub const TOOLS: [Tool; 10] = [
+pub const TOOLS: [Tool; 11] = [
     Tool::Move,
     Tool::Scale,
     Tool::Rotate,
@@ -21,6 +21,7 @@ pub const TOOLS: [Tool; 10] = [
     Tool::Align,
     Tool::Measure,
     Tool::Edges,
+    Tool::Draw,
     Tool::Sketch,
     Tool::Paint,
 ];
@@ -42,7 +43,8 @@ pub fn handles(tool: Tool, several: bool) -> Vec<Handle> {
         | Tool::Measure
         | Tool::Edges
         | Tool::Sketch
-        | Tool::Paint => {}
+        | Tool::Paint
+        | Tool::Draw => {}
     }
     handles
 }
@@ -65,7 +67,8 @@ pub fn frame(tool: Tool, body: &Body, bounds: &Bounds, own_axes: bool) -> Frame 
         | Tool::Measure
         | Tool::Edges
         | Tool::Sketch
-        | Tool::Paint => Frame::from(bounds),
+        | Tool::Paint
+        | Tool::Draw => Frame::from(bounds),
     }
 }
 
@@ -100,10 +103,17 @@ pub fn stand_in(bodies: &[Body], bounds: &Bounds) -> Option<Body> {
 fn carried(body: &Body, from: &Body, to: &Body) -> Body {
     let mut body = body.clone();
     let by = to.kind.size().x / from.kind.size().x;
+    let mut lift = Vec3::default();
     if by != 1.0 {
-        body.kind = body.kind.with_size(body.kind.size() * by);
+        let wanted = body.kind.size() * by;
+        body.kind = body.kind.with_size(wanted);
+        if let BodyKind::Relief(_) = body.kind {
+            // It gets lighter or darker with its size, and has a least height.
+            let taller = body.kind.size().z - wanted.z;
+            lift = Vec3::new(0.0, 0.0, taller / 2.0 * standing(&body)).turned(body.rotation);
+        }
     }
-    let from_middle = (body.position - from.position) * by;
+    let from_middle = (body.position - from.position) * by + lift;
     body.position = to.position + from_middle.turned(to.rotation);
     if to.rotation != Vec3::default() {
         body.rotation = model::rotation_inside(to.rotation, body.rotation);
@@ -331,13 +341,33 @@ fn keep_larger(a: &mut f32, b: &mut f32) {
     }
 }
 
+/// Which of its own sides a body stands on: 1 for its bottom, -1 when it is upside down.
+fn standing(body: &Body) -> f32 {
+    let up = Vec3::new(0.0, 0.0, 1.0).turned(body.rotation);
+    if up.z < 0.0 {
+        -1.0
+    } else {
+        1.0
+    }
+}
+
 /// Gives the body this size, growing towards `side` (-1, 0 or 1 in each of its own
 /// directions) so that its other side stays where it is.
-fn resize(body: &mut Body, size: Vec3, side: Vec3) {
+pub(super) fn resize(body: &mut Body, size: Vec3, side: Vec3) {
     let before = body.kind.size();
     body.kind = body.kind.with_size(size);
     let grown = body.kind.size() - before;
-    let shift = Vec3::new(grown.x * side.x, grown.y * side.y, grown.z * side.z) * 0.5;
+    let up = match body.kind {
+        // It gets lighter or darker with its width, and stays on what it stands on.
+        BodyKind::Relief(_) if size.z == before.z => standing(body),
+        BodyKind::Relief(_)
+        | BodyKind::Primitive(_)
+        | BodyKind::Mesh(_)
+        | BodyKind::Group(_)
+        | BodyKind::Sketch(_)
+        | BodyKind::Part(_) => side.z,
+    };
+    let shift = Vec3::new(grown.x * side.x, grown.y * side.y, grown.z * up) * 0.5;
     body.position = body.position + shift.turned(body.rotation);
 }
 

@@ -23,6 +23,15 @@ cargo run --release -- model.stl other.3mf
 5. Press `Ctrl+K` to find any other tool, shape or command by its name.
 6. Click **Slice plate**, or **Send to Prepare** to change print settings first.
 
+To draw a plate with a pocket instead:
+
+1. Press `D`, pick **Rectangle** and drag it out on the plate.
+2. Type its height and **Corner radius** on the Properties card.
+3. Press `D` again, pick **Circle**, choose **Pocket**, set its depth as **Height**, and
+   drag it out on the rectangle.
+4. To print one shape in another way, untick **Use plate settings** on its Properties card
+   and add a setting, such as walls or infill.
+
 To see a finished example, a bracket with three screw holes:
 
 ```bash

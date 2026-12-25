@@ -373,7 +373,9 @@ impl Primitive {
             spin(&[(0.0, -h), (bottom, -h), (top, h), (0.0, h)], sides)
         };
         match self {
-            Self::Box { x, y, z } => moved(Mesh::cube(Vec3::new(x, y, z)), -z / 2.0),
+            Self::Box { x, y, z } => {
+                Mesh::cube(Vec3::new(x, y, z)).moved(Vec3::new(0.0, 0.0, -z / 2.0))
+            }
             Self::Cylinder {
                 radius,
                 height,
@@ -435,14 +437,6 @@ impl Primitive {
     }
 }
 
-/// The mesh moved up by `z`.
-fn moved(mut mesh: Mesh, z: f32) -> Mesh {
-    for v in mesh.triangles.iter_mut().flatten() {
-        v.z += z;
-    }
-    mesh
-}
-
 /// The surface made by spinning an outline of (radius, height) points about the upright
 /// axis in `sides` flat steps. The outline runs so that the outside is on its right, and
 /// either starts and ends on the axis or ends where it began.
@@ -465,7 +459,7 @@ fn spin(outline: &[(f32, f32)], sides: u32) -> Mesh {
             }
         }
     }
-    Mesh { triangles }
+    Mesh::new(triangles)
 }
 
 /// A ramp reaching `x`, `y` and `z` each way from the origin, highest at the back.
@@ -474,18 +468,16 @@ fn wedge(x: f32, y: f32, z: f32) -> Mesh {
     let (front_l, front_r) = (p(-1.0, -1.0, -1.0), p(1.0, -1.0, -1.0));
     let (back_l, back_r) = (p(-1.0, 1.0, -1.0), p(1.0, 1.0, -1.0));
     let (top_l, top_r) = (p(-1.0, 1.0, 1.0), p(1.0, 1.0, 1.0));
-    Mesh {
-        triangles: vec![
-            [front_l, back_l, back_r],
-            [front_l, back_r, front_r],
-            [back_l, top_l, top_r],
-            [back_l, top_r, back_r],
-            [front_l, front_r, top_r],
-            [front_l, top_r, top_l],
-            [front_l, top_l, back_l],
-            [front_r, back_r, top_r],
-        ],
-    }
+    Mesh::new(vec![
+        [front_l, back_l, back_r],
+        [front_l, back_r, front_r],
+        [back_l, top_l, top_r],
+        [back_l, top_r, back_r],
+        [front_l, front_r, top_r],
+        [front_l, top_r, top_l],
+        [front_l, top_l, back_l],
+        [front_r, back_r, top_r],
+    ])
 }
 
 #[cfg(test)]

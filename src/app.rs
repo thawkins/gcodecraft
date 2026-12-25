@@ -10,6 +10,7 @@ mod presets_ui;
 mod project_ui;
 mod settings_ui;
 
+use crate::design::clipboard::Clipboard;
 use crate::design::group::GroupOp;
 use crate::design::io::import;
 use crate::design::library::Library;
@@ -179,6 +180,7 @@ fn tool_strip(
     ui: &mut Ui,
     at: egui::Pos2,
     tools: &[gizmo::Tool],
+    columns: usize,
     current: gizmo::Tool,
     hint: impl Fn(gizmo::Tool) -> &'static str,
 ) -> Option<gizmo::Tool> {
@@ -191,37 +193,40 @@ fn tool_strip(
             .corner_radius(8)
             .inner_margin(egui::Margin::same(6))
             .show(ui, |ui| {
+                let mut button = |ui: &mut Ui, t: gizmo::Tool| {
+                    let selected = current == t;
+                    let b =
+                        egui::Button::selectable(selected, "").min_size(egui::vec2(BUTTON, BUTTON));
+                    let response = ui.add(b);
+                    let painter = ui.painter();
+                    let r = response.rect;
+                    let color = if selected || response.hovered() {
+                        Color32::WHITE
+                    } else {
+                        theme::TEXT
+                    };
+                    crate::tool_icons::draw(
+                        painter,
+                        r.shrink(5.0).translate(egui::vec2(-1.0, -1.0)),
+                        t,
+                        color,
+                    );
+                    // The keyboard shortcut, small in the corner.
+                    painter.text(
+                        r.right_bottom() + egui::vec2(-4.0, -2.0),
+                        egui::Align2::RIGHT_BOTTOM,
+                        t.key(),
+                        egui::FontId::proportional(10.0),
+                        theme::TEXT_DIM,
+                    );
+                    let tip = format!("{} ({})\n{}", t.label(), t.key(), hint(t));
+                    if response.on_hover_text(tip).clicked() {
+                        clicked = Some(t);
+                    }
+                };
                 ui.vertical(|ui| {
-                    for &t in tools {
-                        let selected = current == t;
-                        let b = egui::Button::selectable(selected, "")
-                            .min_size(egui::vec2(BUTTON, BUTTON));
-                        let response = ui.add(b);
-                        let painter = ui.painter();
-                        let r = response.rect;
-                        let color = if selected || response.hovered() {
-                            Color32::WHITE
-                        } else {
-                            theme::TEXT
-                        };
-                        crate::tool_icons::draw(
-                            painter,
-                            r.shrink(5.0).translate(egui::vec2(-1.0, -1.0)),
-                            t,
-                            color,
-                        );
-                        // The keyboard shortcut, small in the corner.
-                        painter.text(
-                            r.right_bottom() + egui::vec2(-4.0, -2.0),
-                            egui::Align2::RIGHT_BOTTOM,
-                            t.key(),
-                            egui::FontId::proportional(10.0),
-                            theme::TEXT_DIM,
-                        );
-                        let tip = format!("{} ({})\n{}", t.label(), t.key(), hint(t));
-                        if response.on_hover_text(tip).clicked() {
-                            clicked = Some(t);
-                        }
+                    for row in tools.chunks(columns) {
+                        ui.horizontal(|ui| row.iter().for_each(|t| button(ui, *t)));
                     }
                 });
             });
@@ -292,6 +297,8 @@ pub struct GcodeCraftApp {
     pending_project: Option<project_ui::ProjectAction>,
     /// The native window close is waiting for the unsaved-changes answer.
     close_requested: bool,
+    /// The question is answered: the window closes without asking again.
+    closing: bool,
     egui_ctx: egui::Context,
     /// The file dialog that is open, if any: its answer arrives here (`dialogs`).
     file_dialog: Option<Receiver<Option<dialogs::Picked>>>,
@@ -299,6 +306,8 @@ pub struct GcodeCraftApp {
     presets: crate::presets::UserPresets,
     /// How this person likes the Design page.
     design_settings: DesignSettings,
+    /// The shapes that were cut or copied on the Design page.
+    design_clipboard: Clipboard,
     /// Shapes this person saved to use again.
     own_shapes: Library,
     /// A preset being named before it is saved: which kind, and the name so far.
@@ -448,10 +457,12 @@ impl GcodeCraftApp {
             settled_fp: String::new(),
             pending_project: None,
             close_requested: false,
+            closing: false,
             egui_ctx: ctx.clone(),
             file_dialog: None,
             presets: Default::default(),
             design_settings: Default::default(),
+            design_clipboard: Default::default(),
             own_shapes: Default::default(),
             naming: None,
             tool: gizmo::Tool::Move,
@@ -475,9 +486,9 @@ impl GcodeCraftApp {
         self.object_draw_cache.clear();
     }
 
-    /// Object `i`'s box on the plate (from its placed triangles).
+    /// Object `i`'s box on the plate.
     fn object_bounds(&self, i: usize) -> crate::geometry::Bounds {
-        crate::geometry::Bounds::of(self.plate[i].iter().flatten().copied())
+        self.objects[i].world_bounds()
     }
 
     fn refresh_object(&mut self, i: usize) {
@@ -903,8 +914,10 @@ impl GcodeCraftApp {
     /// What a saved project holds: the plate and settings (`fingerprint`) plus the
     /// colour changes and pauses, which change the print file but need no new slice.
     pub(super) fn project_fingerprint(&self) -> String {
+        // Changes nothing in the print, but what happens when the design is sent again.
+        let by_design: Vec<_> = self.objects.iter().map(|o| &o.design_print).collect();
         format!(
-            "{}|{:?}|{}|{:?}",
+            "{}|{by_design:?}|{:?}|{}|{:?}",
             self.fingerprint(),
             self.layer_events,
             self.other_plates_fingerprint(),
@@ -1695,9 +1708,10 @@ impl GcodeCraftApp {
             | gizmo::Tool::Measure
             | gizmo::Tool::Edges
             | gizmo::Tool::Sketch
-            | gizmo::Tool::Paint => "",
+            | gizmo::Tool::Paint
+            | gizmo::Tool::Draw => "",
         };
-        if let Some(t) = tool_strip(ui, at, &gizmo::Tool::PREPARE, self.tool, hint) {
+        if let Some(t) = tool_strip(ui, at, &gizmo::Tool::PREPARE, 1, self.tool, hint) {
             self.tool = t;
         }
     }
@@ -2155,6 +2169,10 @@ impl GcodeCraftApp {
     // ----- input and the screenshot option ---------------------------------------------------
 
     fn handle_keys_and_drops(&mut self, ctx: &egui::Context) {
+        // They would change what "Save changes?" asks about, behind it.
+        if self.is_asking_to_save() {
+            return;
+        }
         let dropped: Vec<PathBuf> = ctx.input(|i| {
             i.raw
                 .dropped_files
@@ -2281,7 +2299,8 @@ impl GcodeCraftApp {
     }
 
     fn handle_close_request(&mut self, ctx: &egui::Context) {
-        if self.screenshot.is_some()
+        if self.closing
+            || self.screenshot.is_some()
             || !ctx.input(|i| i.viewport().close_requested())
             || !self.has_work_to_lose()
         {
@@ -2289,16 +2308,26 @@ impl GcodeCraftApp {
         }
         self.close_requested = true;
         ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        // The question is of no use in a window that is minimised or covered.
+        ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
     }
 
     fn finish_close(&mut self) {
         self.close_requested = false;
+        self.closing = true;
         self.egui_ctx
             .send_viewport_cmd(egui::ViewportCommand::Close);
     }
 }
 
 impl eframe::App for GcodeCraftApp {
+    /// Runs before each frame, and also while the window is minimised or covered, when
+    /// nothing is drawn: closing it must not lose unsaved work then either.
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.handle_close_request(ctx);
+    }
+
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.poll_slice(&ctx);
@@ -2314,16 +2343,28 @@ impl eframe::App for GcodeCraftApp {
         if idle {
             self.design.settle();
         }
+        if let Some(said) = self.design.finish_waiting() {
+            self.status = said;
+        }
+        if self.design.is_drawing_waiting() {
+            ctx.request_repaint();
+        }
         self.handle_keys_and_drops(&ctx);
         // Printer dialogs ("Print again?", confirmations) show on every page.
         self.device.overlay(&ctx);
-        self.handle_close_request(&ctx);
         self.discard_dialog(&ctx);
 
         let bar_frame = egui::Frame::new()
             .fill(theme::BG)
             .inner_margin(egui::Margin::symmetric(12, 6));
         use design_ui::Screen;
+        // In the Design view a typed number is taken in as soon as the mouse goes down
+        // elsewhere, before what is dragged there is selected instead.
+        let leave_on = match self.mode {
+            Mode::Design => egui::SurrenderFocusOn::Presses,
+            Mode::Prepare | Mode::Preview | Mode::Printer => egui::SurrenderFocusOn::Clicks,
+        };
+        ctx.options_mut(|o| o.input_options.surrender_focus_on = leave_on);
         let screen = self.design_screen();
         if screen != Screen::Presentation {
             egui::Panel::top("toolbar")
@@ -2419,8 +2460,8 @@ fn empty_plate_hint(ui: &Ui, rect: egui::Rect) {
 const PREPARE_HINT: &str = "Click a model to select it · drag its handles to move (M), scale (S) or rotate (R) · drag empty space to turn the view · right-drag to pan · scroll to zoom";
 
 /// A mouse hint along the bottom left of a 3D view, wrapped to end before `right` (such
-/// as the Slice plate / Send print buttons).
-fn view_hint(ui: &Ui, rect: egui::Rect, right: f32, hint: &str) {
+/// as the Slice plate / Send print buttons). Gives its upper edge.
+fn view_hint(ui: &Ui, rect: egui::Rect, right: f32, hint: &str) -> f32 {
     let width = (right - rect.left() - 12.0).max(120.0);
     let galley = ui.painter().layout(
         hint.to_string(),
@@ -2430,6 +2471,7 @@ fn view_hint(ui: &Ui, rect: egui::Rect, right: f32, hint: &str) {
     );
     let at = rect.left_bottom() + egui::vec2(12.0, -12.0 - galley.size().y);
     ui.painter().galley(at, galley, theme::TEXT_DIM);
+    at.y
 }
 
 /// Position (shown from the plate's corner; `ox`/`oy` is the plate's centre), rotation
@@ -2770,7 +2812,7 @@ fn object_fingerprint(o: &PlacedObject) -> String {
         o.y,
         o.rotation,
         o.scale,
-        o.mesh.triangles.len(),
+        o.mesh.triangles().len(),
         o.extruder,
         o.overrides,
         o.ranges,
@@ -3113,14 +3155,14 @@ mod tests {
     #[test]
     fn test_split_selected_object_into_its_pieces() {
         let mut app = GcodeCraftApp::for_tests();
-        let mut tris = Mesh::cube(Vec3::new(10.0, 10.0, 10.0)).triangles;
+        let mut tris = Mesh::cube(Vec3::new(10.0, 10.0, 10.0)).into_triangles();
         tris.extend(
             Mesh::cube(Vec3::new(4.0, 4.0, 4.0))
-                .triangles
+                .triangles()
                 .iter()
                 .map(|t| t.map(|v| v + Vec3::new(20.0, 0.0, 0.0))),
         );
-        app.add_object(PlacedObject::new("pair", Mesh { triangles: tris }));
+        app.add_object(PlacedObject::new("pair", Mesh::new(tris)));
         app.note_changes(true);
         app.apply_to_selected(ObjectAction::Split);
         assert_eq!(app.status, "Split pair into 2 objects.");
@@ -3184,11 +3226,12 @@ mod tests {
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/temp/repair-import");
         std::fs::create_dir_all(&dir).unwrap();
         // A cube with one side missing and another side turned inside out.
-        let mut broken = Mesh::cube(Vec3::new(20.0, 20.0, 20.0));
-        broken.triangles.drain(6..8);
-        for t in &mut broken.triangles[4..6] {
+        let mut broken = Mesh::cube(Vec3::new(20.0, 20.0, 20.0)).into_triangles();
+        broken.drain(6..8);
+        for t in &mut broken[4..6] {
             t.swap(1, 2);
         }
+        let broken = Mesh::new(broken);
         let path = dir.join("broken.stl");
         std::fs::write(&path, broken.to_binary_stl()).unwrap();
         let clean = dir.join("clean.stl");
@@ -3204,7 +3247,7 @@ mod tests {
             app.status,
             "Added 1 model. Repaired broken: flipped 2 faces, closed 1 hole."
         );
-        assert_eq!(app.objects[0].mesh.triangles.len(), 12);
+        assert_eq!(app.objects[0].mesh.triangles().len(), 12);
         // A clean model says nothing about repairs.
         app.load_paths(&[clean]);
         assert_eq!(app.status, "Added 1 model.");

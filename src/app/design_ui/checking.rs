@@ -222,7 +222,9 @@ impl DesignTab {
                     let below = |s: Subject| {
                         (
                             s.id,
-                            crate::cut::cut(&s.shape.mesh.triangles, at).0.triangles,
+                            crate::cut::cut(s.shape.mesh.triangles(), at)
+                                .0
+                                .into_triangles(),
                         )
                     };
                     self.checking.opened = Some(Opened {
@@ -429,7 +431,7 @@ mod tests {
         tab.settle();
         tab.scene.settle(&tab.doc);
         let shape = tab.scene.body(tab.doc.design().bodies[0].id);
-        let shape = shape.expect("a shape").mesh.triangles.clone();
+        let shape = shape.expect("a shape").mesh.triangles().to_vec();
         let facing = |up: f32| {
             let faces = (0..shape.len()).filter_map(|i| Face::of(&shape, i));
             let mut faces = faces.filter(|f| f.normal.z * up > 0.9);

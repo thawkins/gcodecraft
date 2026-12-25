@@ -10,11 +10,14 @@ use super::body::{Body, BodyKind};
 use super::cut::Stretch;
 use super::exact;
 use super::exact::Kept;
+use super::handoff::sent_again;
 use super::kernel::{has_no_surface, is_watertight, Kernel, RustManifold};
+use super::notes::Anchor;
 use super::primitive::{within, MAX_SIZE_MM, MIN_SIZE_MM};
 use super::{check_triangles, BodyId, Design};
 use crate::geometry::{Bounds, Vec3};
 use crate::model::{self, Mesh, Triangle};
+use crate::overrides::Overrides;
 use std::collections::VecDeque;
 use std::sync::Arc;
 
@@ -39,11 +42,13 @@ impl Surface {
     pub(super) fn centred(mut mesh: Mesh) -> (Self, Vec3) {
         let bounds = mesh.bounds();
         let middle = bounds.center();
-        for v in mesh.triangles.iter_mut().flatten() {
-            *v = *v - middle;
-        }
+        mesh = mesh.moved(middle * -1.0);
         // Points that were very near each other can fall together by this.
-        mesh.triangles.retain(|t| !has_no_surface(t));
+        if mesh.triangles().iter().any(has_no_surface) {
+            let mut triangles = mesh.into_triangles();
+            triangles.retain(|t| !has_no_surface(t));
+            mesh = Mesh::new(triangles);
+        }
         let surface = Self {
             mesh: Arc::new(mesh),
             size: bounds.size(),
@@ -54,10 +59,10 @@ impl Surface {
 
     /// Takes in a mesh from a file, as `centred` does, if it can be used.
     pub(super) fn checked(mesh: Mesh) -> Result<(Self, Vec3), String> {
-        if !mesh.is_finite() || mesh.triangles.is_empty() {
+        if !mesh.is_finite() || mesh.triangles().is_empty() {
             return Err("The mesh is damaged.".into());
         }
-        check_triangles(mesh.triangles.len()).map_err(|e| e.to_string())?;
+        check_triangles(mesh.triangles().len()).map_err(|e| e.to_string())?;
         let (surface, middle) = Self::centred(mesh);
         let size = surface.size;
         if size.x.min(size.y).min(size.z) < MIN_SIZE_MM {
@@ -90,13 +95,14 @@ impl Surface {
         self.size
     }
 
-    /// The triangles, stretched by these factors.
+    /// The box around it when it is stretched by these factors and then turned.
+    pub(super) fn bounds_when(&self, by: Vec3, turned: Vec3) -> Bounds {
+        self.mesh.bounds_when(by, turned)
+    }
+
+    /// The triangles, stretched by these factors. Negative ones mirror it.
     pub fn stretched(&self, by: Vec3) -> Mesh {
-        let mut mesh = (*self.mesh).clone();
-        for v in mesh.triangles.iter_mut().flatten() {
-            *v = scaled(*v, by);
-        }
-        mesh
+        Mesh::clone(&self.mesh).stretched(by)
     }
 
     /// The surface made this size. It keeps its true shape when all of it grows alike.
@@ -113,10 +119,7 @@ impl Surface {
 
     /// The mirror image, left to right (axis 0) or front to back (axis 1).
     pub(super) fn mirrored(&self, axis: usize) -> Self {
-        let mut mesh = self.stretched(flip(axis));
-        // Mirroring turns the triangles inside out; this turns them back.
-        mesh.triangles.iter_mut().for_each(|t| t.swap(1, 2));
-        let mut made = Self::centred(mesh).0;
+        let mut made = Self::centred(self.stretched(flip(axis))).0;
         made.exact = self.exact.clone().map(|mut e| {
             e.mirrored[axis] = !e.mirrored[axis];
             e
@@ -133,8 +136,15 @@ pub(super) fn factors(from: Vec3, to: Vec3) -> Vec3 {
 }
 
 pub(super) fn scaled(v: Vec3, by: Vec3) -> Vec3 {
-    Vec3::new(v.x * by.x, v.y * by.y, v.z * by.z)
+    v.stretched(by)
 }
+
+/// The factors that change nothing.
+pub(super) const ALIKE: Vec3 = Vec3 {
+    x: 1.0,
+    y: 1.0,
+    z: 1.0,
+};
 
 /// The factors that mirror one direction.
 fn flip(axis: usize) -> Vec3 {
@@ -209,6 +219,11 @@ impl Group {
         self.result.stretched(self.scale)
     }
 
+    /// The box around the finished shape once it is turned.
+    pub(super) fn bounds(&self, rotation: Vec3) -> Bounds {
+        self.result.bounds_when(self.scale, rotation)
+    }
+
     /// The group stretched to this size.
     pub fn with_size(&self, size: Vec3) -> Self {
         Self {
@@ -257,24 +272,22 @@ impl Group {
 
 /// The copies of a body, one after the other.
 fn copies(pattern: Pattern, original: &Body) -> Result<Mesh, String> {
-    let one = original.finished_mesh()?.triangles;
+    let one = original.finished_mesh()?.into_triangles();
     check_triangles(one.len() * pattern.count()).map_err(|e| e.to_string())?;
     let places = pattern.placements(original.position);
     let copy = |t: &Triangle, i: usize| t.map(|p| places[i].of(p));
     let triangles = (0..places.len()).flat_map(|i| one.iter().map(move |t| copy(t, i)));
-    Ok(Mesh {
-        triangles: triangles.collect(),
-    })
+    Ok(Mesh::new(triangles.collect()))
 }
 
 /// Makes one solid of a mesh that holds this many copies of a shape one after the other,
 /// which may overlap.
 fn joined(mesh: &Mesh, copies: usize) -> Result<RustManifold, String> {
-    let each = mesh.triangles.len() / copies.max(1);
+    let each = mesh.triangles().len() / copies.max(1);
     if copies < 2 || each == 0 {
         return RustManifold::from_mesh(mesh);
     }
-    let parts: Vec<&[Triangle]> = mesh.triangles.chunks(each).collect();
+    let parts: Vec<&[Triangle]> = mesh.triangles().chunks(each).collect();
     let boxes: Vec<Bounds> = parts
         .iter()
         .map(|p| Bounds::of(p.iter().flatten().copied()))
@@ -287,11 +300,7 @@ fn joined(mesh: &Mesh, copies: usize) -> Result<RustManifold, String> {
     if !any_meet {
         return RustManifold::from_mesh(mesh);
     }
-    let solid = |part: &&[Triangle]| {
-        RustManifold::from_mesh(&Mesh {
-            triangles: part.to_vec(),
-        })
-    };
+    let solid = |part: &&[Triangle]| RustManifold::from_mesh(&Mesh::new(part.to_vec()));
     let mut solids = parts
         .iter()
         .map(solid)
@@ -345,7 +354,7 @@ pub fn combine(op: GroupOp, bodies: &[Body]) -> Result<Combined, String> {
         | GroupOp::Hull
         | GroupOp::Adapter => together(op, bodies)?,
     };
-    check_triangles(mesh.triangles.len()).map_err(|e| e.to_string())?;
+    check_triangles(mesh.triangles().len()).map_err(|e| e.to_string())?;
     if !is_watertight(&mesh) {
         return Err("The combined shape does not stay closed.".into());
     }
@@ -382,7 +391,12 @@ fn together(op: GroupOp, bodies: &[Body]) -> Result<Mesh, String> {
         };
     }
     if op == GroupOp::Hull {
-        let points: Vec<Vec3> = made.to_mesh().triangles.into_iter().flatten().collect();
+        let points: Vec<Vec3> = made
+            .to_mesh()
+            .into_triangles()
+            .into_iter()
+            .flatten()
+            .collect();
         made = RustManifold::hull_of(&points);
     }
     if op == GroupOp::Adapter {
@@ -396,7 +410,7 @@ fn together(op: GroupOp, bodies: &[Body]) -> Result<Mesh, String> {
         made = made.difference(&hole?);
     }
     let mesh = made.to_mesh();
-    if mesh.triangles.is_empty() {
+    if mesh.triangles().is_empty() {
         return Err(match op {
             GroupOp::Intersect => "The shapes have no space in common.".into(),
             GroupOp::Join
@@ -411,6 +425,16 @@ fn together(op: GroupOp, bodies: &[Body]) -> Result<Mesh, String> {
     Ok(mesh)
 }
 
+/// The print settings for one body in the place of these: those all the solids have.
+pub(super) fn shared_print<'a>(bodies: impl Iterator<Item = &'a Body>) -> Overrides {
+    let mut solids = bodies.filter(|b| !b.hole).map(|b| &b.print);
+    let first = solids.next().cloned().unwrap_or_default();
+    match solids.all(|print| *print == first) {
+        true => first,
+        false => Overrides::default(),
+    }
+}
+
 /// One body of a group that is taken apart, put where it was seen. A shape that was
 /// stretched into something it can't be, such as an oval cylinder, becomes a plain mesh.
 fn released(member: &Body, group: &Body, scale: Vec3) -> Body {
@@ -422,14 +446,11 @@ fn released(member: &Body, group: &Body, scale: Vec3) -> Body {
         body.features.iter_mut().for_each(|f| f.scale(scale.x));
         body.position = scaled(member.position, scale);
     } else {
-        let mut mesh = member
+        let mesh = member
             .finished_mesh()
             .unwrap_or_else(|_| member.placed_mesh());
         body.features.clear();
-        for v in mesh.triangles.iter_mut().flatten() {
-            *v = scaled(*v, scale);
-        }
-        let (surface, middle) = Surface::centred(mesh);
+        let (surface, middle) = Surface::centred(mesh.stretched(scale));
         body.kind = BodyKind::Mesh(surface);
         body.position = middle;
         body.rotation = Vec3::default();
@@ -458,6 +479,7 @@ impl Design {
         let first = members.iter().find(|b| !b.hole).unwrap_or(&members[0]);
         let mut group = Body {
             id: BodyId(self.next_id),
+            print: shared_print(members.iter()),
             name: String::new(),
             position: made.middle,
             rotation: Vec3::default(),
@@ -487,6 +509,70 @@ impl Design {
         Some(id)
     }
 
+    /// Gives a new group the id of one of its members, so that what is known about that body
+    /// elsewhere, as in Prepare, is known about the group. The member gets the group's.
+    pub(super) fn take_place_of(&mut self, group: BodyId, member: BodyId) {
+        let Some(body) = self.body_mut(group) else {
+            return;
+        };
+        let BodyKind::Group(made) = &mut body.kind else {
+            return;
+        };
+        if let Some(inside) = made.members.iter_mut().find(|m| m.id == member) {
+            (inside.id, body.id) = (group, member);
+            let open = self.sketches.iter_mut();
+            open.filter(|s| s.solid == Some(member))
+                .for_each(|s| s.solid = Some(group));
+        }
+    }
+
+    /// Puts one more body into a group that only joins and was not stretched. Everything
+    /// else about the group stays as it is.
+    pub(super) fn take_in(&mut self, group: BodyId, more: BodyId) -> Result<(), String> {
+        const GONE: &str = "The group is gone.";
+        let body = self.body(group).ok_or(GONE)?;
+        let BodyKind::Group(old) = &body.kind else {
+            return Err(GONE.into());
+        };
+        let mut member = self.body(more).ok_or(GONE)?.clone();
+        let back = model::rotation_undone(body.rotation, Vec3::default());
+        member.position = (member.position - body.position).turned(back);
+        member.rotation = model::rotation_undone(body.rotation, member.rotation);
+        member.bundle = None;
+        let mut members = old.members.clone();
+        members.push(member);
+        let made = combine(old.op, &members)?;
+        for m in &mut members {
+            m.position = m.position - made.middle;
+        }
+        // Places on it are kept as shares of its size, which may be another one now.
+        let (from, to) = (old.size() * 0.5, made.result.size * 0.5);
+        let shares = |p: Vec3| {
+            let p = scaled(p, from) - made.middle;
+            Vec3::new(p.x / to.x, p.y / to.y, p.z / to.z)
+        };
+        let kind = BodyKind::Group(Group {
+            op: made.op,
+            members,
+            result: made.result,
+            scale: Vec3::new(1.0, 1.0, 1.0),
+        });
+        for note in &mut self.notes {
+            if let Anchor::Body { id, at } = &mut note.anchor {
+                if *id == group {
+                    *at = shares(*at);
+                }
+            }
+        }
+        self.bodies.retain(|b| b.id != more);
+        let body = self.body_mut(group).ok_or(GONE)?;
+        body.kind = kind;
+        body.position = body.position + made.middle.turned(body.rotation);
+        body.pivot = shares(body.pivot);
+        body.paint.iter_mut().for_each(|p| p.at = shares(p.at));
+        Ok(())
+    }
+
     /// Takes a group apart and returns the ids of the bodies that were in it; `None` when
     /// this is not a group.
     pub fn ungroup(&mut self, id: BodyId) -> Option<Vec<BodyId>> {
@@ -506,8 +592,15 @@ impl Design {
                 copy.each_mut(&mut |b| b.id = BodyId(self.take_id()));
             }
         }
-        let bundle = self.bodies[at].bundle;
-        members.iter_mut().for_each(|m| m.bundle = bundle);
+        let (bundle, print) = (self.bodies[at].bundle, &self.bodies[at].print);
+        // What was changed on the group since it was made goes on for its solids.
+        let at_first = shared_print(members.iter());
+        for m in &mut members {
+            m.bundle = bundle;
+            if !m.hole {
+                m.print = sent_again(&m.print, &at_first, print);
+            }
+        }
         let ids = members.iter().map(|m| m.id).collect();
         self.bodies.splice(at..=at, members);
         Some(ids)
@@ -521,7 +614,7 @@ impl Design {
         self.group(&[id], made)
     }
 
-    /// Gives a mesh or a ready-made part an exact shape with flat faces, so that it can be
+    /// Gives a mesh, a ready-made part or a hatch an exact shape with flat faces, so that it can be
     /// rounded and hollowed. Does nothing to other bodies. It can take a moment.
     pub fn make_exact(&mut self, id: BodyId) -> Result<(), String> {
         let Some(body) = self.body_mut(id).filter(|b| b.kind.is_inexact()) else {
@@ -582,7 +675,8 @@ impl Body {
             BodyKind::Primitive(_)
             | BodyKind::Mesh(_)
             | BodyKind::Sketch(_)
-            | BodyKind::Part(_) => None,
+            | BodyKind::Part(_)
+            | BodyKind::Relief(_) => None,
         }
     }
 
@@ -614,7 +708,8 @@ impl Body {
             BodyKind::Primitive(_)
             | BodyKind::Mesh(_)
             | BodyKind::Sketch(_)
-            | BodyKind::Part(_) => None,
+            | BodyKind::Part(_)
+            | BodyKind::Relief(_) => None,
         }
     }
 
@@ -679,11 +774,21 @@ impl Body {
         self.place(self.kind.mesh())
     }
 
-    fn place(&self, mut mesh: Mesh) -> Mesh {
-        for v in mesh.triangles.iter_mut().flatten() {
-            *v = v.turned(self.rotation) + self.position;
+    /// The box that stands in for the outline of a shape with these bounds when that has too
+    /// many lines. A relief's is turned with it.
+    pub(super) fn frame(&self, bounds: Bounds) -> Mesh {
+        let block = |size: Vec3| {
+            let (x, y, z) = (size.x, size.y, size.z);
+            super::primitive::Primitive::Box { x, y, z }.mesh()
+        };
+        if let BodyKind::Relief(relief) = &self.kind {
+            return self.place(block(relief.size()));
         }
-        mesh
+        block(bounds.size()).moved(bounds.center())
+    }
+
+    fn place(&self, mesh: Mesh) -> Mesh {
+        mesh.turned(self.rotation).moved(self.position)
     }
 
     /// The surface with its features, with its middle at the origin.
@@ -725,13 +830,14 @@ impl Body {
             | BodyKind::Mesh(_)
             | BodyKind::Sketch(_)
             | BodyKind::Part(_)
+            | BodyKind::Relief(_)
             | BodyKind::Group(_) => 1,
         }
     }
 
     /// The box around the body where it stands.
     pub fn bounds(&self) -> Bounds {
-        self.placed_mesh().bounds()
+        self.kind.bounds(self.rotation).moved(self.position)
     }
 }
 
@@ -746,6 +852,7 @@ impl BodyKind {
             Self::Group(group) => *group = group.mirrored(0),
             Self::Sketch(solid) => *solid = solid.mirrored(),
             Self::Part(part) => *part = part.mirrored(),
+            Self::Relief(relief) => *relief = relief.mirrored(),
         }
         0
     }
@@ -764,8 +871,12 @@ impl BodyKind {
                 && match self {
                     Self::Primitive(shape) => shape.can_stretch(by),
                     Self::Mesh(_) | Self::Group(_) | Self::Sketch(_) => true,
+                    Self::Relief(_) => by.x == by.y,
                     Self::Part(_) => false,
                 };
+        if let Self::Relief(relief) = self {
+            return relief.stretched(by).filter(|_| fits).map(Self::Relief);
+        }
         fits.then(|| self.with_size(scaled(self.size(), by)))
     }
 }
@@ -996,7 +1107,7 @@ mod tests {
                     Vec3::new(-1.0, -0.7, 0.6),
                 ] {
                     let reach = |mesh: &Mesh, dir: Vec3| {
-                        let points = mesh.triangles.iter().flatten();
+                        let points = mesh.triangles().iter().flatten();
                         points.map(|v| v.dot(dir)).fold(f32::MIN, f32::max)
                     };
                     let (now, was) = (reach(&now, dir), reach(&was, scaled(dir, flip(axis))));
@@ -1021,8 +1132,33 @@ mod tests {
         let small = doc.design().body(b).expect("the small box").bounds();
         assert_at(small.center(), Vec3::new(-12.0, 7.0, 4.0));
         let slope = doc.design().body(a).expect("the wedge").placed_mesh();
-        let highest = slope.triangles.iter().flatten().filter(|v| v.z > 19.9);
+        let highest = slope.triangles().iter().flatten().filter(|v| v.z > 19.9);
         assert!(highest.clone().count() > 0 && highest.into_iter().all(|v| v.y > 9.9));
+    }
+
+    #[test]
+    fn test_a_bodys_bounds_are_those_of_its_mesh() {
+        let (doc, id, _) = drilled();
+        let mut design = doc.design().clone();
+        let part = design
+            .add_part(super::super::parts::SORTS[0])
+            .expect("a part");
+        let round = design.add_primitive(drill(7.0));
+        let bodies = [id, part, round].map(|id| design.body(id).expect("a body").clone());
+        let mut solid = bodies[0].clone();
+        solid.kind = BodyKind::Mesh(Surface::centred(solid.kind.mesh()).0);
+        for mut body in bodies.into_iter().chain([solid]) {
+            body.position = Vec3::new(12.7, -3.1, 40.3);
+            for turn in [Vec3::default(), Vec3::new(20.0, -35.0, 110.0)] {
+                body.rotation = turn;
+                for _ in 0..2 {
+                    assert_eq!(body.bounds(), body.placed_mesh().bounds(), "{}", body.name);
+                }
+                // Stretched, it has another box, not the one from before.
+                body.resize(scaled(body.kind.size(), Vec3::new(1.5, 1.5, 0.8)));
+                assert_eq!(body.bounds(), body.placed_mesh().bounds(), "{}", body.name);
+            }
+        }
     }
 
     #[test]
@@ -1030,5 +1166,95 @@ mod tests {
         assert_eq!(factors(EVEN, Vec3::new(-5.0, f32::NAN, 2.0)).z, 2.0);
         assert_eq!(factors(EVEN, Vec3::new(-5.0, f32::NAN, 2.0)).x, MIN_SIZE_MM);
         assert_eq!(factors(EVEN, Vec3::new(-5.0, f32::NAN, 2.0)).y, MIN_SIZE_MM);
+    }
+
+    #[test]
+    fn test_a_group_takes_the_print_settings_its_solids_share() {
+        use crate::settings_registry::Value;
+        let mut design = Design::default();
+        let ids = [0, 3, 1].map(|n| design.add_primitive(Primitive::DEFAULTS[n]));
+        design.bodies[2].hole = true;
+        design.bodies[0].print.set("walls", Value::Count(5));
+        let own = design.bodies[0].print.clone();
+        // The hole has none, and does not count.
+        for (with, want) in [
+            (vec![ids[0]], own.clone()),
+            (vec![ids[0], ids[2]], own.clone()),
+            (vec![ids[0], ids[1]], Default::default()),
+        ] {
+            let mut design = design.clone();
+            let bodies: Vec<Body> = with
+                .iter()
+                .filter_map(|id| design.body(*id).cloned())
+                .collect();
+            let made = combine(GroupOp::Join, &bodies).expect("a shape");
+            let group = design.group(&with, made).expect("a group");
+            assert_eq!(design.body(group).expect("it").print, want);
+            design.ungroup(group);
+            assert_eq!(design.body(ids[0]).expect("back").print, own);
+        }
+        let array = Pattern::Line {
+            count: 3,
+            step: Vec3::new(30.0, 0.0, 0.0),
+        };
+        let array = design.repeat(ids[0], array).expect("an array");
+        assert_eq!(design.body(array).expect("it").print, own);
+    }
+
+    #[test]
+    fn test_ungrouping_hands_over_the_print_settings_of_the_group() {
+        use crate::settings_registry::Value;
+        let own = |settings: &[(&str, u32)]| {
+            let mut own = Overrides::default();
+            for (key, v) in settings {
+                assert!(own.set(key, Value::Count(*v)));
+            }
+            own
+        };
+        let walls = |v| own(&[("walls", v)]);
+        let (none, top) = (own(&[]), own(&[("top_layers", 9)]));
+        // What the two solids have, what the group is given, and what they have then.
+        for (had, given, want) in [
+            ([&none, &none], walls(6), [walls(6), walls(6)]),
+            ([&walls(5), &walls(5)], walls(6), [walls(6), walls(6)]),
+            // One removed on the group is gone.
+            (
+                [&walls(5), &walls(5)],
+                none.clone(),
+                [none.clone(), none.clone()],
+            ),
+            // Those that differ stay when nothing was set on the group.
+            ([&walls(5), &top], none.clone(), [walls(5), top.clone()]),
+            (
+                [&walls(5), &top],
+                walls(6),
+                [walls(6), own(&[("walls", 6), ("top_layers", 9)])],
+            ),
+        ] {
+            let mut design = Design::default();
+            let ids = [0, 3, 1].map(|n| design.add_primitive(Primitive::DEFAULTS[n]));
+            design.bodies[2].hole = true;
+            for (body, had) in design.bodies.iter_mut().zip(had) {
+                body.print = had.clone();
+            }
+            let made = combine(GroupOp::Join, &design.bodies).expect("a shape");
+            let group = design.group(&ids, made).expect("a group");
+            design.body_mut(group).expect("it").print = given;
+            design.ungroup(group);
+            let now = |i: usize| design.body(ids[i]).expect("back").print.clone();
+            assert_eq!([now(0), now(1)], want);
+            assert_eq!(now(2), none, "a hole is not printed");
+        }
+        let mut design = Design::default();
+        let id = design.add_primitive(Primitive::DEFAULTS[0]);
+        let line = Pattern::Line {
+            count: 3,
+            step: Vec3::new(30.0, 0.0, 0.0),
+        };
+        let array = design.repeat(id, line).expect("an array");
+        design.body_mut(array).expect("it").print = walls(6);
+        design.ungroup(array);
+        assert_eq!(design.bodies.len(), 3);
+        assert!(design.bodies.iter().all(|b| b.print == walls(6)));
     }
 }

@@ -195,11 +195,7 @@ mod tests {
     const BLUE: Color32 = Color32::from_rgb(0, 0, 255);
 
     fn block(size: Vec3, at: Vec3) -> Vec<Triangle> {
-        let mut mesh = Mesh::cube(size);
-        for v in mesh.triangles.iter_mut().flatten() {
-            *v = *v + at;
-        }
-        mesh.triangles
+        Mesh::cube(size).moved(at).into_triangles()
     }
 
     fn view() -> (Camera, Rect) {

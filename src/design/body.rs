@@ -1,14 +1,16 @@
 //! One body of a design: its shape, where it is, and how it is shown.
 
 use super::feature::Feature;
-use super::group::{Group, GroupOp, Surface};
+use super::group::{Group, GroupOp, Surface, ALIKE};
 use super::paint::Paint;
 use super::parts::Part;
 use super::primitive::{within, Primitive, MAX_SIZE_MM};
-use super::solid::SketchSolid;
+use super::relief::Relief;
+use super::solid::{Making, SketchSolid};
 use super::{BodyId, BundleId, PlateId};
-use crate::geometry::Vec3;
+use crate::geometry::{Bounds, Vec3};
 use crate::model::Mesh;
+use crate::overrides::Overrides;
 
 /// The colour of a new body.
 pub(super) const NEW_BODY_COLOUR: [u8; 3] = [0x4a, 0x90, 0xe2];
@@ -25,6 +27,8 @@ pub enum BodyKind {
     Sketch(SketchSolid),
     /// Ready-made, such as a screw.
     Part(Part),
+    /// A picture as a height map.
+    Relief(Relief),
 }
 
 impl BodyKind {
@@ -34,6 +38,7 @@ impl BodyKind {
             Self::Primitive(shape) => shape.label(),
             Self::Mesh(_) => "Solid",
             Self::Part(part) => part.values().sort().label,
+            Self::Relief(_) => "Relief",
             Self::Sketch(solid) => solid.making().label(),
             Self::Group(group) => match group.op {
                 GroupOp::Join => "Group",
@@ -53,7 +58,10 @@ impl BodyKind {
         match self {
             Self::Mesh(surface) => surface.exact().is_none(),
             Self::Part(_) => true,
-            Self::Primitive(_) | Self::Group(_) | Self::Sketch(_) => false,
+            // It has far too many faces.
+            Self::Relief(_) => false,
+            Self::Sketch(solid) => matches!(solid.making(), Making::Hatch(_)),
+            Self::Primitive(_) | Self::Group(_) => false,
         }
     }
 
@@ -65,6 +73,7 @@ impl BodyKind {
             Self::Group(group) => group.size(),
             Self::Sketch(solid) => solid.size(),
             Self::Part(part) => part.size(),
+            Self::Relief(relief) => relief.size(),
         }
     }
 
@@ -76,6 +85,7 @@ impl BodyKind {
             Self::Group(group) => Self::Group(group.with_size(size)),
             Self::Sketch(solid) => Self::Sketch(solid.with_size(size)),
             Self::Part(part) => Self::Part(part.with_size(size)),
+            Self::Relief(relief) => Self::Relief(relief.with_size(size)),
         }
     }
 
@@ -83,10 +93,24 @@ impl BodyKind {
     pub fn mesh(&self) -> Mesh {
         match self {
             Self::Primitive(shape) => shape.mesh(),
-            Self::Mesh(surface) => surface.stretched(Vec3::new(1.0, 1.0, 1.0)),
+            Self::Mesh(surface) => surface.mesh().clone(),
             Self::Group(group) => group.mesh(),
             Self::Sketch(solid) => solid.mesh(),
             Self::Part(part) => part.mesh(),
+            Self::Relief(relief) => relief.mesh(),
+        }
+    }
+
+    /// The box around `mesh` once it is turned by these degrees, without making the mesh
+    /// where that is large.
+    pub(super) fn bounds(&self, rotation: Vec3) -> Bounds {
+        match self {
+            Self::Primitive(shape) => shape.mesh().bounds_when(ALIKE, rotation),
+            Self::Mesh(surface) => surface.bounds_when(ALIKE, rotation),
+            Self::Group(group) => group.bounds(rotation),
+            Self::Sketch(solid) => solid.bounds(rotation),
+            Self::Part(part) => part.bounds(rotation),
+            Self::Relief(relief) => relief.bounds(rotation),
         }
     }
 }
@@ -117,6 +141,8 @@ pub struct Body {
     pub visible: bool,
     /// Can't be moved or changed in the view.
     pub locked: bool,
+    /// The print settings it doesn't take from the plate. In a group only the group's count.
+    pub print: Overrides,
     /// The bundle it is in, which a body inside a group never is.
     pub bundle: Option<BundleId>,
 }
@@ -139,6 +165,7 @@ impl Body {
             hole: false,
             visible: true,
             locked: false,
+            print: Overrides::default(),
             bundle: None,
         }
     }
@@ -199,7 +226,11 @@ impl Body {
         match &mut self.kind {
             BodyKind::Primitive(shape) => *shape = shape.clamped(),
             // Kept in range whenever their size is set.
-            BodyKind::Mesh(_) | BodyKind::Group(_) | BodyKind::Sketch(_) | BodyKind::Part(_) => {}
+            BodyKind::Mesh(_)
+            | BodyKind::Group(_)
+            | BodyKind::Sketch(_)
+            | BodyKind::Part(_)
+            | BodyKind::Relief(_) => {}
         }
         self.features.iter_mut().for_each(Feature::clamp);
         self.clamp_paint();

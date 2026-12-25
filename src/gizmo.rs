@@ -30,6 +30,8 @@ pub enum Tool {
     Sketch,
     /// Colour faces in the Design view (no handles).
     Paint,
+    /// Drag out flat shapes in the Design view (no handles).
+    Draw,
 }
 
 impl Tool {
@@ -48,6 +50,7 @@ impl Tool {
             Self::Edges => "Edges",
             Self::Sketch => "Sketch",
             Self::Paint => "Paint",
+            Self::Draw => "Draw",
         }
     }
 
@@ -63,6 +66,7 @@ impl Tool {
             Self::Edges => "E",
             Self::Sketch => "K",
             Self::Paint => "P",
+            Self::Draw => "D",
         }
     }
 }
@@ -225,7 +229,8 @@ pub fn handles(tool: Tool) -> Vec<Handle> {
         | Tool::Measure
         | Tool::Edges
         | Tool::Sketch
-        | Tool::Paint => Vec::new(),
+        | Tool::Paint
+        | Tool::Draw => Vec::new(),
     }
 }
 

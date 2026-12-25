@@ -3,9 +3,10 @@
 
 use super::super::kernel::Kernel;
 use super::super::sketch::Vec2;
-use super::shaping::{cylinder, stacked, turned, upright, Solid, ROUND};
+use super::profiles::sides;
+use super::shaping::{stacked, turned, upright, Solid, ROUND};
 use super::thread::led;
-use super::{count, mm, Field, Sort, Values, What};
+use super::{count, mm, preset, Field, Sort, Values, What};
 use crate::model::Mesh;
 use std::f64::consts::{PI, TAU};
 
@@ -91,16 +92,29 @@ fn outline(teeth: u32, sides: &[(f64, f64, f64)]) -> Vec<Vec2> {
     (0..teeth).flat_map(tooth).collect()
 }
 
-fn with_bore(gear: Solid, v: &Values, room: f64, high: f64) -> Result<Mesh, String> {
+/// How near the straight sides of an outline come to its middle, at zero.
+pub(super) fn nearest(outline: &[Vec2]) -> f64 {
+    let ends = outline.iter().zip(outline.iter().cycle().skip(1));
+    let distance = |(a, b): (&Vec2, &Vec2)| {
+        let along = *b - *a;
+        let part = -a.dot(along) / along.dot(along).max(f64::MIN_POSITIVE);
+        (*a + along * part.clamp(0.0, 1.0)).length()
+    };
+    ends.map(distance).fold(f64::MAX, f64::min)
+}
+
+/// Drills the bore. `room` is the radius it has to stay in.
+pub(super) fn with_bore(gear: Solid, v: &Values, room: f64, high: f64) -> Result<Mesh, String> {
     let bore = v.get("bore") / 2.0;
-    if bore > room - 0.8 {
-        return Err("The bore is too wide.".into());
-    }
     if bore == 0.0 {
         return Ok(gear.to_mesh());
     }
+    if bore > room - 0.8 {
+        return Err("The bore is too wide.".into());
+    }
+    let round = sides(bore).max(ROUND);
     Ok(gear
-        .difference(&cylinder(bore, -1.0, high + 1.0)?)
+        .difference(&turned(&[(bore, -1.0), (bore, high + 1.0)], round)?)
         .to_mesh())
 }
 
@@ -117,8 +131,22 @@ pub(super) static SPUR: Sort = Sort {
         BORE,
         PLAY,
     ],
-    preset_keys: &[],
-    presets: &[],
+    preset_keys: &["module"],
+    presets: &[
+        preset("0.5", &[0.5]),
+        preset("0.6", &[0.6]),
+        preset("0.7", &[0.7]),
+        preset("0.8", &[0.8]),
+        preset("1", &[1.0]),
+        preset("1.25", &[1.25]),
+        preset("1.5", &[1.5]),
+        preset("2", &[2.0]),
+        preset("2.5", &[2.5]),
+        preset("3", &[3.0]),
+        preset("4", &[4.0]),
+        preset("5", &[5.0]),
+        preset("6", &[6.0]),
+    ],
     tall: Some("width"),
     build: |v| {
         const STEPS: u32 = 14;
@@ -151,6 +179,71 @@ pub(super) static SPUR: Sort = Sort {
         let width = v.get("width");
         let gear = upright(&outline(teeth as u32, &sides), 0.0, width)?;
         with_bore(gear, v, low, width)
+    },
+};
+
+// The shape of the sprocket and the list of chains are from gcodekit6
+// (crates/gcodekit6-designer/src/parametric_shapes.rs and standards.rs),
+// Copyright (c) 2024-2026 Tim Hawkins and GCodeKit Contributors, Copyright (c) 2026 feveal,
+// under the MIT licence, whose terms are those in the LICENSE file of this program.
+
+/// The outline of a sprocket: a round valley for each roller, and flat tips between them.
+fn sprocket(v: &Values) -> Result<Vec<Vec2>, String> {
+    /// How far a valley goes round its roller.
+    const ROUND_ROLLER: f64 = 0.7 * PI;
+    let (pitch, teeth, roller) = (v.get("pitch"), v.get("teeth"), v.get("roller") / 2.0);
+    // Wider ones would leave no teeth between them.
+    if roller > 0.4 * pitch {
+        return Err("The roller is too wide for this pitch.".into());
+    }
+    let middle = pitch / 2.0 / (PI / teeth).sin();
+    let steps = (f64::from(sides(roller)) * ROUND_ROLLER / TAU).ceil() as u32;
+    let tooth = |i: u32| {
+        let turn = TAU * f64::from(i) / teeth;
+        let valley = (0..=steps).map(move |step| {
+            let along = 0.5 - f64::from(step) / f64::from(steps);
+            let round = turn + PI + along * ROUND_ROLLER;
+            Vec2::polar(middle, turn) + Vec2::polar(roller, round)
+        });
+        let tip = [0.45, 0.55];
+        let tip = tip.map(|part| Vec2::polar(middle + 0.6 * roller, turn + part * TAU / teeth));
+        valley.chain(tip)
+    };
+    Ok((0..teeth as u32).flat_map(tooth).collect())
+}
+
+pub(super) static SPROCKET: Sort = Sort {
+    id: "sprocket",
+    label: "Sprocket",
+    family: FAMILY,
+    hole: false,
+    fields: &[
+        count("teeth", "Teeth", 3, 500, 15.0),
+        mm("pitch", "Pitch", 1.0, 200.0, 12.7),
+        mm("roller", "Roller diameter", 0.5, 150.0, 7.95),
+        mm("width", "Width", 0.4, 500.0, 7.0),
+        BORE,
+    ],
+    preset_keys: &["pitch", "roller"],
+    presets: &[
+        preset("ISO 04B (6 mm)", &[6.0, 4.0]),
+        preset("ANSI 25 (1/4\" - 6.35 mm)", &[6.35, 3.3]),
+        preset("ISO 05B (8 mm)", &[8.0, 5.0]),
+        preset("ISO 06B (3/8\" - 9.525 mm)", &[9.525, 6.35]),
+        preset("ANSI 35 (3/8\" - 9.525 mm)", &[9.525, 5.08]),
+        preset("ISO 08B (1/2\" - 12.7 mm)", &[12.7, 8.51]),
+        preset("ANSI 40 (1/2\" - 12.7 mm)", &[12.7, 7.95]),
+        preset("ANSI 41 (1/2\" - 12.7 mm)", &[12.7, 7.77]),
+        preset("ISO 10B (5/8\" - 15.875 mm)", &[15.875, 10.16]),
+        preset("ISO 12B (3/4\" - 19.05 mm)", &[19.05, 12.07]),
+        preset("ANSI 60 (3/4\" - 19.05 mm)", &[19.05, 11.91]),
+        preset("ISO 16B (1\" - 25.4 mm)", &[25.4, 15.88]),
+    ],
+    tall: Some("width"),
+    build: |v| {
+        let width = v.get("width");
+        let outline = sprocket(v)?;
+        with_bore(upright(&outline, 0.0, width)?, v, nearest(&outline), width)
     },
 };
 
@@ -277,6 +370,7 @@ fn wheel(v: &Values) -> Result<Mesh, String> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::shaping::cylinder;
     use super::super::tests::solid;
     use super::*;
 
@@ -290,7 +384,7 @@ mod tests {
             let sizes = [("teeth", teeth), ("module", module), ("bore", 2.0)];
             let gear = solid(&SPUR, &sizes);
             let mesh = gear.to_mesh();
-            let radii = mesh.triangles.iter().flatten().map(|p| p.x.hypot(p.y));
+            let radii = mesh.triangles().iter().flatten().map(|p| p.x.hypot(p.y));
             let outer = f64::from(radii.fold(0.0, f32::max));
             assert!((2.0 * outer - module * (teeth + 2.0)).abs() < 1e-3);
             // A ring at the pitch line is cut into as many pieces as there are teeth.
@@ -315,6 +409,129 @@ mod tests {
                 .filter(|p| into(*p));
             assert_eq!(count.count(), teeth as usize);
         }
+    }
+
+    fn largest_radius(solid: &Solid) -> f64 {
+        let mesh = solid.to_mesh();
+        let radii = mesh.triangles().iter().flatten().map(|p| p.x.hypot(p.y));
+        f64::from(radii.fold(0.0, f32::max))
+    }
+
+    #[test]
+    fn test_a_sprocket_has_its_sizes_and_teeth() {
+        // The pitch circle of 15 teeth, and 0.6 of the roller's radius beyond it.
+        let sprocket = solid(&SPROCKET, &[]);
+        assert!((largest_radius(&sprocket) - 32.93).abs() < 0.01);
+        let link = |i: f64| Vec2::polar(12.7 / 2.0 / (PI / 15.0).sin(), TAU * i / 15.0);
+        assert!(((link(1.0) - link(0.0)).length() - 12.7).abs() < 1e-9);
+        for i in 0..15 {
+            // A roller fits in each valley, and there is a tooth after it.
+            let place = |i: f64, radius: f64| {
+                let (at, pin) = (link(i), cylinder(radius, 1.0, 2.0).expect("a pin"));
+                pin.moved(at.x, at.y, 0.0)
+            };
+            let i = f64::from(i);
+            assert!(overlap(&sprocket, &place(i, 7.95 / 2.0 - 0.02)) < 1e-6);
+            assert!(overlap(&sprocket, &place(i + 0.5, 0.5)) > 0.1);
+        }
+    }
+
+    #[test]
+    fn test_the_valleys_of_a_sprocket_are_round_within_a_hundredth() {
+        let wide = [("pitch", 100.0), ("roller", 70.0)];
+        let mut values = Values::new(&SPROCKET);
+        wide.iter().for_each(|(key, v)| values.set(key, *v));
+        let line = sprocket(&values).expect("a sprocket");
+        let middle = Vec2::new(100.0 / 2.0 / (PI / 15.0).sin(), 0.0);
+        let on = |p: &Vec2| ((*p - middle).length() - 35.0).abs() < 1e-6;
+        let chords = line.windows(2).filter(|w| w.iter().all(on));
+        let depth = |w: &[Vec2]| 35.0 - ((w[0] + w[1]) * 0.5 - middle).length();
+        let depths: Vec<f64> = chords.map(depth).collect();
+        assert!(depths.len() > 8 && depths.iter().all(|d| *d <= 0.0101));
+    }
+
+    #[test]
+    fn test_sprockets_of_any_size_are_closed_or_say_why() {
+        for teeth in [3.0, 4.0, 5.0, 8.0, 500.0] {
+            for roller in [1.0, 5.0, 10.0, 10.16] {
+                let sizes = [("teeth", teeth), ("roller", roller), ("bore", 0.0)];
+                let sprocket = solid(&SPROCKET, &sizes);
+                assert!(sprocket.volume() > 0.0, "{teeth} {roller}");
+            }
+        }
+        let refused = |changes: &[(&str, f64)]| {
+            let mut values = Values::new(&SPROCKET);
+            changes.iter().for_each(|(key, v)| values.set(key, *v));
+            (SPROCKET.build)(&values).expect_err("no sprocket")
+        };
+        assert!(refused(&[("roller", 12.0)]).contains("roller"));
+        assert_eq!(refused(&[("bore", 70.0)]), "The bore is too wide.");
+    }
+
+    #[test]
+    fn test_the_widest_bore_leaves_wheels_in_one_piece() {
+        use super::super::pulleys::TIMING;
+        let wheels: [(&'static Sort, &[(&str, f64)]); 4] = [
+            (&TIMING, &[("teeth", 6.0), ("pitch", 30.0)]),
+            (&TIMING, &[("teeth", 10.0), ("pitch", 50.0)]),
+            (
+                &SPROCKET,
+                &[("teeth", 3.0), ("pitch", 200.0), ("roller", 0.5)],
+            ),
+            (&SPROCKET, &[]),
+        ];
+        for (sort, sizes) in wheels {
+            let mut values = Values::new(sort);
+            sizes.iter().for_each(|(key, v)| values.set(key, *v));
+            // Halves the range between a bore that fits and one that does not.
+            let (mut made, mut fits, mut refused) = (None, 0.0, 250.0);
+            for _ in 0..16 {
+                let bore = (fits + refused) / 2.0;
+                values.set("bore", bore);
+                match (sort.build)(&values) {
+                    Ok(mesh) => (made, fits) = (Some(mesh), bore),
+                    Err(_) => refused = bore,
+                }
+            }
+            let wheel = Solid::from_mesh(&made.expect("a wheel")).expect("a closed solid");
+            assert_eq!(
+                wheel.section(1.0).pieces().len(),
+                1,
+                "{} {sizes:?}",
+                sort.id
+            );
+        }
+    }
+
+    #[test]
+    fn test_chains_and_belts_have_the_pitch_in_their_name() {
+        for sort in [&SPROCKET, &super::super::pulleys::TIMING] {
+            for preset in sort.presets {
+                let mut values = Values::new(sort);
+                values.take(preset);
+                let named = preset.name.trim_end_matches(" mm)");
+                let named = named.rsplit([' ', '(']).next().expect("a number");
+                assert_eq!(named.parse(), Ok(values.get("pitch")), "{}", preset.name);
+            }
+        }
+    }
+
+    #[test]
+    fn test_lists_set_only_their_own_numbers() {
+        let named = |sort: &'static Sort, name: &str| {
+            let mut presets = sort.presets.iter();
+            presets.find(|p| p.name.starts_with(name)).expect("a size")
+        };
+        assert_eq!((SPROCKET.presets.len(), SPUR.presets.len()), (12, 13));
+        let mut values = Values::new(&SPROCKET);
+        values.set("teeth", 24.0);
+        values.take(named(&SPROCKET, "ANSI 25"));
+        let now = ["pitch", "roller", "teeth"].map(|key| values.get(key));
+        assert_eq!(now, [6.35, 3.30, 24.0]);
+        let mut values = Values::new(&SPUR);
+        values.set("teeth", 24.0);
+        values.take(named(&SPUR, "1.5"));
+        assert_eq!((values.get("module"), values.get("teeth")), (1.5, 24.0));
     }
 
     #[test]

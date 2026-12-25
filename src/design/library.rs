@@ -114,7 +114,12 @@ impl Design {
         let bounds = other.bodies.iter().map(Body::bounds);
         let around = Bounds::of(bounds.flat_map(|b| [b.min, b.max]));
         let middle = around.center();
-        let shift = Vec3::new(-middle.x, -middle.y, -around.min.z);
+        self.insert_moved(other, Vec3::new(-middle.x, -middle.y, -around.min.z))
+    }
+
+    /// Adds the bodies of another design to the active plate, moved by `shift`, and returns
+    /// their new ids.
+    pub(super) fn insert_moved(&mut self, other: Self, shift: Vec3) -> Vec<BodyId> {
         let bundles: HashMap<_, _> = other
             .bundles
             .into_iter()

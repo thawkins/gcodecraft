@@ -409,7 +409,7 @@ impl MachineSettings {
         for (i, axis) in AXES.iter().enumerate() {
             let spm = self.steps_per_mm[i];
             let mut parts = vec![match spm {
-                Some(s) => format!("{s:.6} steps/mm"),
+                Some(s) => format!("{s:.3} steps/mm"),
                 None => "steps/mm unknown".into(),
             }];
             if let (Some(len), Some(s)) = (self.length_steps[i], spm.filter(|s| *s > 0.0)) {
@@ -625,7 +625,7 @@ mod tests {
         assert!(text.contains("\"Creator Pro\": 2 nozzle(s)"), "{text}");
         assert!(text.contains("Ditto printing on"), "{text}");
         assert!(text.contains("length 227.0 mm"), "{text}");
-        assert!(text.contains("X: 94.117647 steps/mm"), "{text}");
+        assert!(text.contains("X: 94.118 steps/mm"), "{text}");
         assert!(text.contains("homes to max"), "{text}");
     }
 

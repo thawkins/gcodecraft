@@ -1,12 +1,18 @@
 //! The Properties card: exact numbers for the selected body, and what can be done with the
 //! whole selection.
 
+use super::super::settings_ui::{apply_override_edit, overrides_editor};
+use super::viewing::units_of;
 use super::*;
 use crate::design::array::{Pattern, MAX_COPIES, MAX_GRID};
+use crate::design::clipboard::Clipboard;
 use crate::design::group::{combine, Combined, GroupOp};
 use crate::design::place::Part;
 use crate::design::primitive::{Measure, MAX_SIZE_MM, MIN_SIZE_MM};
+use crate::design::sketch::Vec2;
 use crate::design::snap::Axis;
+use crate::design::units::Units;
+use crate::overrides::{Overrides, PER_OBJECT};
 use std::sync::mpsc::{Receiver, TryRecvError};
 
 /// The gap left between a body and its copy, in mm.
@@ -29,6 +35,31 @@ pub(super) enum MeasuredFrom {
     Edges,
 }
 
+impl MeasuredFrom {
+    /// The row to choose it.
+    pub(super) fn choice(&mut self, ui: &mut Ui) {
+        ui.label("Position of");
+        ui.horizontal(|ui| {
+            ui.selectable_value(self, Self::Middle, "Middle");
+            ui.selectable_value(self, Self::Edges, "Left, front, bottom");
+        });
+        ui.end_row();
+    }
+}
+
+/// A size of which X or Y was changed, with the other one changed in proportion. Both stay
+/// in the range sizes are allowed in.
+pub(super) fn in_step(was: Vec3, new: Vec3) -> Vec3 {
+    let by = if new.x != was.x {
+        new.x / was.x
+    } else {
+        new.y / was.y
+    };
+    let (least, most) = (was.x.min(was.y), was.x.max(was.y));
+    let by = by.min(MAX_SIZE_MM / most).max(MIN_SIZE_MM / least);
+    Vec3::new(was.x * by, was.y * by, new.z)
+}
+
 /// A row with a length: dragging it changes the value live, typing on Enter.
 pub(super) fn mm_field(ui: &mut Ui, label: &str, value: &mut f32, min: f32) -> bool {
     ui.label(label);
@@ -37,42 +68,189 @@ pub(super) fn mm_field(ui: &mut Ui, label: &str, value: &mut f32, min: f32) -> b
     changed
 }
 
+/// The axes with their colours. The blue is lighter than on the plate, to be read on a card.
+const AXES: [(&str, Color32); 3] = [
+    ("X", crate::gizmo::RED),
+    ("Y", crate::gizmo::GREEN),
+    ("Z", Color32::from_rgb(90, 140, 255)),
+];
+
+/// What the fields in a row for X, Y and Z are.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum AxisValue {
+    /// Lengths, not below the `least`, in mm.
+    Length { least: f32 },
+    /// Degrees.
+    Angle,
+}
+
+/// Lengths that can be on either side of zero.
+pub(super) const PLACE: AxisValue = AxisValue::Length {
+    least: -MAX_SIZE_MM,
+};
+
+impl AxisValue {
+    const DECIMALS: usize = 2;
+
+    /// About what the field shows, to know how wide it has to be.
+    fn text(self, ui: &Ui, value: f32) -> String {
+        let units = units_of(ui.ctx());
+        match self {
+            Self::Length { .. } if units == Units::Millimetres => {
+                let decimals = 1..=Self::DECIMALS;
+                egui::emath::format_with_decimals_in_range(f64::from(value), decimals)
+                    + units.suffix()
+            }
+            Self::Length { .. } => units.text(value, Self::DECIMALS),
+            Self::Angle => format!("{value:.1}\u{b0}"),
+        }
+    }
+
+    fn field(self, ui: &mut Ui, value: &mut f32) -> egui::Response {
+        match self {
+            Self::Length { least } => {
+                length_value(ui, value, 0.5, Self::DECIMALS, least..=MAX_SIZE_MM)
+            }
+            Self::Angle => ui.add(
+                egui::DragValue::new(value)
+                    .speed(1.0)
+                    .max_decimals(1)
+                    .range(-360.0..=360.0)
+                    .update_while_editing(false)
+                    .suffix("\u{b0}"),
+            ),
+        }
+    }
+}
+
+/// A row with a field for each of X, Y and Z. Whether one was changed.
+pub(super) fn xyz_field(ui: &mut Ui, label: &str, value: &mut Vec3, what: AxisValue) -> bool {
+    let Vec3 { x, y, z } = value;
+    axis_fields(ui, label, &mut [x, y, z], what)
+}
+
+/// A row with a field for X, for Y, and for Z if there is a third value, each with its axis
+/// in front. They go on below each other when there is no room for all. Whether one was
+/// changed.
+fn axis_fields(ui: &mut Ui, label: &str, values: &mut [&mut f32], what: AxisValue) -> bool {
+    const LETTER: f32 = 10.0;
+    const GAP: f32 = 5.0;
+    // How wide a field is when there is room.
+    const WIDE: f32 = 78.0;
+    // Less than elsewhere, for three to fit.
+    const PADDING: f32 = 4.0;
+    ui.label(label);
+    let row = ui.id().with(("axes", label));
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let wide = |text: String| {
+        let galley = ui.painter().layout_no_wrap(text, font.clone(), theme::TEXT);
+        galley.size() + 2.0 * egui::vec2(PADDING, ui.spacing().button_padding.y)
+    };
+    // As long as most get, so that the row looks the same with all of those, or longer when
+    // there is a longer one.
+    let usual = wide(match what {
+        AxisValue::Length { .. } => what.text(ui, 299.87),
+        AxisValue::Angle => what.text(ui, -359.5),
+    });
+    let height = usual.y.max(ui.spacing().interact_size.y);
+    let texts = values.iter().map(|v| wide(what.text(ui, **v)).x);
+    let least = texts.fold(usual.x, f32::max).ceil();
+    // Each takes its letter, its field and the gaps behind them; there is none at the end.
+    let room = ui.available_width() + GAP;
+    let around = LETTER + 2.0 * GAP;
+    let fit = ((room / (around + least)).max(1.0) as usize).min(AXES.len());
+    // Nothing moves away from the mouse or from where it is typed.
+    let field = |axis: &str| row.with(axis);
+    let busy = ui.input(|i| i.pointer.any_down())
+        || ui.memory(|m| m.focused()).is_some_and(|id| {
+            let ids: Option<[egui::Id; 3]> = ui.data(|d| d.get_temp(row.with("fields")));
+            ids.is_some_and(|ids| ids.contains(&id))
+        });
+    let held: Option<(f32, usize)> = ui.data(|d| d.get_temp(row));
+    let held = held.filter(|(was, _)| busy && (was - room).abs() < 1.0);
+    let beside = held.map_or(fit, |(_, beside)| beside);
+    ui.data_mut(|d| d.insert_temp(row, (room, beside)));
+    let width = (room / AXES.len() as f32 - around).min(WIDE.max(least));
+    let width = width.max(if beside < AXES.len() { least } else { 0.0 });
+    let mut changed = false;
+    let mut ids = [row; 3];
+    ui.vertical(|ui| {
+        let mut axes = AXES.into_iter().zip(&mut ids);
+        for values in values.chunks_mut(beside) {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = GAP;
+                ui.spacing_mut().button_padding.x = PADDING;
+                // As wide while it is typed in, unless the text gets longer.
+                ui.spacing_mut().interact_size.x = width.floor();
+                for value in values {
+                    let Some(((axis, colour), id)) = axes.next() else {
+                        return;
+                    };
+                    let name = egui::Label::new(egui::RichText::new(axis).color(colour));
+                    let name = ui.add_sized([LETTER, height], name);
+                    // Its own id, whichever line it is on.
+                    let own = egui::UiBuilder::new().id(field(axis));
+                    let shown = ui.scope_builder(own, |ui| what.field(ui, value)).inner;
+                    changed |= shown.changed();
+                    *id = shown.labelled_by(name.id).id;
+                }
+            });
+        }
+    });
+    ui.data_mut(|d| d.insert_temp(row.with("fields"), ids));
+    ui.end_row();
+    changed
+}
+
 /// The fields of one body. `bed` is the plate's size: like Prepare's, positions are shown
 /// from its front left corner.
-fn body_fields(ui: &mut Ui, body: &mut Body, from: &mut MeasuredFrom, bed: (f32, f32)) {
+fn body_fields(
+    ui: &mut Ui,
+    body: &mut Body,
+    from: &mut MeasuredFrom,
+    lock: &mut bool,
+    bed: (f32, f32),
+) {
     settings_grid(ui, "design_body", |ui| {
         ui.label("Name");
         ui.add(egui::TextEdit::singleline(&mut body.name).desired_width(180.0));
         ui.end_row();
 
-        ui.label("Position of");
-        ui.horizontal(|ui| {
-            ui.selectable_value(from, MeasuredFrom::Middle, "Middle");
-            ui.selectable_value(from, MeasuredFrom::Edges, "Left, front, bottom");
-        });
-        ui.end_row();
+        from.choice(ui);
         let edge = match from {
             MeasuredFrom::Middle => Vec3::default(),
             MeasuredFrom::Edges => body.bounds().min - body.position,
         };
         let offset = edge + Vec3::new(bed.0 / 2.0, bed.1 / 2.0, 0.0);
         let mut shown = body.position + offset;
-        let mut moved = mm_field(ui, "Position X", &mut shown.x, -MAX_SIZE_MM);
-        moved |= mm_field(ui, "Position Y", &mut shown.y, -MAX_SIZE_MM);
-        moved |= mm_field(ui, "Position Z", &mut shown.z, -MAX_SIZE_MM);
-        if moved {
+        if xyz_field(ui, "Position", &mut shown, PLACE) {
             body.position = shown - offset;
         }
 
-        let mut size = body.kind.size();
-        let mut resized = mm_field(ui, "Size X", &mut size.x, MIN_SIZE_MM);
-        resized |= mm_field(ui, "Size Y", &mut size.y, MIN_SIZE_MM);
-        resized |= mm_field(ui, "Size Z", &mut size.z, MIN_SIZE_MM);
+        let was = body.kind.size();
+        let mut size = was;
+        let sizes = AxisValue::Length { least: MIN_SIZE_MM };
+        let resized = xyz_field(ui, "Size", &mut size, sizes);
+        if *lock && (size.x, size.y) != (was.x, was.y) {
+            size = in_step(was, size);
+        }
+        ui.label("");
+        let hint = "Typing one of them changes the other in proportion";
+        if let BodyKind::Relief(_) = body.kind {
+            // The picture sets the proportion.
+            ui.add_enabled(false, egui::Checkbox::new(&mut true, "Lock X to Y"))
+                .on_disabled_hover_text(hint);
+        } else {
+            ui.checkbox(lock, "Lock X to Y").on_hover_text(hint);
+        }
+        ui.end_row();
         let others = match &mut body.kind {
             BodyKind::Primitive(shape) => shape.other_measures(),
-            BodyKind::Mesh(_) | BodyKind::Group(_) | BodyKind::Sketch(_) | BodyKind::Part(_) => {
-                Vec::new()
-            }
+            BodyKind::Mesh(_)
+            | BodyKind::Group(_)
+            | BodyKind::Sketch(_)
+            | BodyKind::Part(_)
+            | BodyKind::Relief(_) => Vec::new(),
         };
         for (label, measure) in others {
             match measure {
@@ -96,23 +274,7 @@ fn body_fields(ui: &mut Ui, body: &mut Body, from: &mut MeasuredFrom, bed: (f32,
         }
 
         let mut turned = body.rotation;
-        for (label, angle) in [
-            ("Rotate X", &mut turned.x),
-            ("Rotate Y", &mut turned.y),
-            ("Rotate Z", &mut turned.z),
-        ] {
-            ui.label(label);
-            ui.add(
-                egui::DragValue::new(angle)
-                    .speed(1.0)
-                    .max_decimals(1)
-                    .range(-360.0..=360.0)
-                    .update_while_editing(false)
-                    .suffix("°"),
-            );
-            ui.end_row();
-        }
-
+        xyz_field(ui, "Rotate", &mut turned, AxisValue::Angle);
         if turned != body.rotation {
             body.turn_to(turned);
         }
@@ -133,6 +295,43 @@ fn body_fields(ui: &mut Ui, body: &mut Body, from: &mut MeasuredFrom, bed: (f32,
     });
 }
 
+/// The print settings of its own, as in "Settings for this object" in Prepare. `open` is the
+/// body whose settings are shown although it has none yet.
+fn print_fields(ui: &mut Ui, body: &mut Body, open: &mut Option<BodyId>, plate: &PrintSettings) {
+    if body.hole {
+        // Nothing of it is printed.
+        return;
+    }
+    let mut from_plate = body.print.is_empty() && *open != Some(body.id);
+    settings_grid(ui, "design_print", |ui| {
+        ui.label("Print");
+        let hint = "Untick it to print this shape with settings of its own, such as its infill";
+        let ticked = ui.checkbox(&mut from_plate, "Use plate settings");
+        if ticked.on_hover_text(hint).changed() {
+            *open = (!from_plate).then_some(body.id);
+            if from_plate {
+                body.print = Overrides::default();
+            }
+        }
+        ui.end_row();
+    });
+    if from_plate {
+        return;
+    }
+    if let BodyKind::Group(_) = body.kind {
+        dim(
+            ui,
+            "A group prints with these, not with those of the shapes in it.",
+        );
+    }
+    let edit = overrides_editor(ui, "design", &body.print, &PER_OBJECT, plate, "the plate's");
+    if let Some(edit) = edit {
+        apply_override_edit(&mut body.print, edit, plate);
+        // The list stays when the last one is removed, to choose another.
+        *open = Some(body.id);
+    }
+}
+
 /// The fields of an array: how many copies, and how far apart.
 fn array_fields(ui: &mut Ui, body: &mut Body) {
     let Some(pattern) = body.pattern() else {
@@ -148,16 +347,13 @@ fn array_fields(ui: &mut Ui, body: &mut Body) {
     settings_grid(ui, "design_array", |ui| match &mut new {
         Pattern::Line { count: n, step } => {
             count(ui, "Copies", n, MAX_COPIES);
-            mm_field(ui, "Step X", &mut step.x, -MAX_SIZE_MM);
-            mm_field(ui, "Step Y", &mut step.y, -MAX_SIZE_MM);
-            mm_field(ui, "Step Z", &mut step.z, -MAX_SIZE_MM);
+            xyz_field(ui, "Step", step, PLACE);
         }
         Pattern::Grid { counts, steps } => {
             let ([across, back], [x, y]) = (counts, steps);
             count(ui, "Copies across", across, MAX_GRID);
             count(ui, "Copies back", back, MAX_GRID);
-            mm_field(ui, "Step X", x, -MAX_SIZE_MM);
-            mm_field(ui, "Step Y", y, -MAX_SIZE_MM);
+            axis_fields(ui, "Step", &mut [x, y], PLACE);
         }
         Pattern::Circle {
             count: n,
@@ -200,8 +396,24 @@ pub(super) fn colour_button(ui: &mut Ui, [r, g, b]: [u8; 3], selected: bool) -> 
 impl DesignTab {
     /// The Properties card.
     pub(super) fn properties(&mut self, ui: &mut Ui, bed: (f32, f32)) {
-        match self.selection.ids() {
-            [] => return dim(ui, "Nothing is selected."),
+        let ids = self.card.show(self.doc.design(), self.selection.ids());
+        if ids.is_empty() {
+            self.card.drawn(ui.ctx());
+            return dim(ui, "Nothing is selected.");
+        }
+        // Each has its own fields, or what was typed for one could go to another.
+        ui.push_id(&ids, |ui| self.fields_of(ui, &ids, bed));
+        self.card.drawn(ui.ctx());
+        self.pivot_fields(ui, bed);
+        ui.add_space(6.0);
+        self.selection_buttons(ui);
+        self.cut_fields(ui);
+    }
+
+    /// The fields of these bodies.
+    fn fields_of(&mut self, ui: &mut Ui, ids: &[BodyId], bed: (f32, f32)) {
+        self.own_print = self.own_print.filter(|id| ids == [*id]);
+        match ids {
             [id] => {
                 let Some(body) = self.doc.design().body(*id) else {
                     return;
@@ -209,12 +421,20 @@ impl DesignTab {
                 let (id, mut new, locked) = (*id, body.clone(), body.locked);
                 let mut refused = None;
                 ui.add_enabled_ui(!locked, |ui| {
-                    body_fields(ui, &mut new, &mut self.measured_from, bed);
+                    body_fields(
+                        ui,
+                        &mut new,
+                        &mut self.measured_from,
+                        &mut self.lock_x_to_y,
+                        bed,
+                    );
                     array_fields(ui, &mut new);
                     super::cutting::amount_field(ui, &mut new);
-                    super::solids::making_fields(ui, &mut new);
-                    refused = super::parts::part_fields(ui, &mut new);
+                    refused = super::solids::making_fields(ui, &mut new);
+                    refused = super::parts::part_fields(ui, &mut new).or(refused.take());
+                    super::reliefs::relief_fields(ui, &mut new, self.nozzle);
                     super::edges::feature_fields(ui, &mut new);
+                    print_fields(ui, &mut new, &mut self.own_print, &self.plate_settings);
                 });
                 if let Some(why) = refused {
                     self.refuse(why);
@@ -234,13 +454,10 @@ impl DesignTab {
             }
             ids => {
                 dim(ui, &format!("{} objects are selected.", ids.len()));
-                self.bundle_name(ui);
+                self.bundle_name(ui, ids);
+                self.several(ui, ids, bed);
             }
         }
-        self.pivot_fields(ui, bed);
-        ui.add_space(6.0);
-        self.selection_buttons(ui);
-        self.cut_fields(ui);
     }
 
     /// The Workplane card: the planes to put it on, and how far it is lifted off.
@@ -352,7 +569,7 @@ impl DesignTab {
             let bundles = self.doc.design().whole_bundles(self.selection.ids());
             if button(
                 ui,
-                several && self.selected_bundle().is_none(),
+                several && self.bundle_of(self.selection.ids()).is_none(),
                 "Bundle",
                 hint,
             ) {
@@ -550,17 +767,17 @@ impl DesignTab {
         None
     }
 
-    /// The bundle that is selected, when all of it is and nothing else.
-    fn selected_bundle(&self) -> Option<BundleId> {
-        let (design, ids) = (self.doc.design(), self.selection.ids());
+    /// The bundle that these are, when they are all of it and nothing else.
+    fn bundle_of(&self, ids: &[BodyId]) -> Option<BundleId> {
+        let design = self.doc.design();
         let bundles = design.whole_bundles(ids);
         let all = |b: &BundleId| design.bundled(*b).len() == ids.len();
         bundles.into_iter().find(all)
     }
 
-    /// The name of the selected bundle, to change.
-    fn bundle_name(&mut self, ui: &mut Ui) {
-        let Some(id) = self.selected_bundle() else {
+    /// The name of the bundle that these are, to change.
+    fn bundle_name(&mut self, ui: &mut Ui, ids: &[BodyId]) {
+        let Some(id) = self.bundle_of(ids) else {
             return;
         };
         let bundles = &self.doc.design().bundles;
@@ -686,11 +903,39 @@ impl DesignTab {
         if self.tool == Tool::Sketch {
             return self.delete_curves();
         }
+        self.remove_selected();
+    }
+
+    /// Takes the selected bodies out, except locked ones.
+    pub(super) fn remove_selected(&mut self) {
         self.settle();
         let selection = self.selection.clone();
         self.change(|d| d.bodies.retain(|b| b.locked || !selection.contains(b.id)));
         self.settle();
         self.selection.keep_existing(self.doc.design());
+    }
+
+    /// Adds copied bodies as one undo step, and selects them.
+    pub(super) fn paste(
+        &mut self,
+        from: &Clipboard,
+        middle: Option<Vec2>,
+    ) -> Result<(), DesignError> {
+        self.settle();
+        let pasted = self.try_change(|d| d.paste(from, middle));
+        self.settle();
+        let ids = pasted?;
+        self.selection.set(None);
+        ids.iter().for_each(|id| self.selection.toggle(*id));
+        Ok(())
+    }
+
+    /// Turns the selected bodies together, as one undo step.
+    pub(super) fn turn_selected(&mut self, degrees: f32) {
+        self.settle();
+        let ids = self.selection.ids().to_vec();
+        self.change(|d| d.turn_together(&ids, degrees));
+        self.settle();
     }
 
     /// Adds copies of the selected bodies to the right of them, and selects the copies.
@@ -707,7 +952,7 @@ impl DesignTab {
 }
 
 /// The box around all of these bodies.
-fn bounds_of(design: &Design, ids: &[BodyId]) -> Bounds {
+pub(super) fn bounds_of(design: &Design, ids: &[BodyId]) -> Bounds {
     let bodies = ids.iter().filter_map(|id| design.body(*id));
     Bounds::of(bodies.map(Body::bounds).flat_map(|b| [b.min, b.max]))
 }
