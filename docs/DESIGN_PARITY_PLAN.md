@@ -28,7 +28,7 @@ P3 to P16 were compared with the code at `c18a11d` (main `0c2ebef` merged). What
 | P8 Combine, bundle, align, Objects card | **Dropped**; its keys move to P9 |
 | P9 Clipboard, turns and keys | Done |
 | P10 Outline to sketch | Done |
-| P11 View | Smaller: gallery and grid settings dropped |
+| P11 View | Done; gallery and grid settings dropped |
 | P12 Image reliefs | Smaller: mask dropped |
 | P13 Hatches | Kept, as a way to make a solid from a sketch |
 | P14 Print settings in Design | Kept |
@@ -438,7 +438,7 @@ This is gcodekit6's Convert to Path, Convert to Rectangle and "STL shadow".
 
 Prepare and Preview do not change.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 | Test | Asserts |
 |---|---|
@@ -447,10 +447,10 @@ Prepare and Preview do not change.
 | `test_fit_keeps_the_direction` | yaw and pitch unchanged |
 | `test_the_pointer_place_is_from_the_plate_corner` | the middle of a 250 mm plate reads 125, 125 |
 
-- [ ] **Step 2:** Run `cargo nextest run -E 'test(view3d) + test(design)'`. Expected: fails to compile.
-- [ ] **Step 3:** Implement.
-- [ ] **Step 4:** Run again. Expected: PASS.
-- [ ] **Step 5:** Commit: `feat: fit the Design view to its shapes and show the pointer's place`.
+- [x] **Step 2:** Run `cargo nextest run -E 'test(view3d) + test(design)'`. Expected: fails to compile.
+- [x] **Step 3:** Implement.
+- [x] **Step 4:** Run again. Expected: PASS.
+- [x] **Step 5:** Commit: `feat: fit the Design view to its shapes and show the pointer's place`.
 
 ---
 
