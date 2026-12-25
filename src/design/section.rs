@@ -35,13 +35,15 @@ impl Section {
 
     /// The area covered by any of these.
     pub fn all_of(sections: &[Self]) -> Self {
-        let all = sections.iter().fold(None, |all: Option<Self>, next| {
-            Some(match all {
-                None => next.clone(),
-                Some(all) => Self(all.0.union(&next.0)),
-            })
-        });
-        all.unwrap_or_default()
+        // Halves, so that no area is joined more often than needed.
+        match sections {
+            [] => Self::default(),
+            [one] => one.clone(),
+            many => {
+                let (a, b) = many.split_at(many.len() / 2);
+                Self(Self::all_of(a).0.union(&Self::all_of(b).0))
+            }
+        }
     }
 
     /// What is in both.

@@ -327,17 +327,18 @@ impl Relief {
     }
 
     /// The same made this size. Its width and depth stay in proportion: the one that changes
-    /// most counts. Both heights change with its height.
+    /// most counts. Both heights change with its height, as far as both can.
     pub fn with_size(&self, size: Vec3) -> Self {
         let now = self.size();
         let (x, y, z) = (size.x / now.x, size.y / now.y, size.z / now.z);
         let far = |by: f32| by.max(1.0 / by);
         let by = f64::from(if far(y) > far(x) { y } else { x });
         let settings = self.settings;
+        let up = f64::from(z).clamp(LEAST_HEIGHT / settings.low, MOST_MM / settings.high);
         self.with(Settings {
             x: settings.x * by,
-            low: settings.low * f64::from(z),
-            high: settings.high * f64::from(z),
+            low: settings.low * up,
+            high: settings.high * up,
             ..settings
         })
     }
@@ -707,5 +708,75 @@ pub mod tests {
         // It is turned like the relief.
         let (frame, seen) = (frame.bounds(), body.placed_mesh().bounds());
         assert!((frame.min - seen.min).length() < 3.0 && (frame.max - seen.max).length() < 3.0);
+    }
+
+    /// Thin lines in a large picture, which grow lighter with fewer samples.
+    fn line_art() -> Relief {
+        let lines = picture(
+            1000,
+            700,
+            |x, y| if x % 97 < 3 || y % 91 < 3 { 0 } else { 255 },
+        );
+        Relief::of(Arc::new(lines), Settings::default())
+    }
+
+    #[test]
+    fn test_the_foot_stays_when_a_side_is_dragged() {
+        for side in [Vec3::new(1.0, 0.0, 0.0), Vec3::new(-1.0, -1.0, 0.0)] {
+            for wide in [30.0, 170.0] {
+                let mut design = Design::default();
+                let id = design.add_relief("Lines".into(), line_art());
+                let body = design.body_mut(id).expect("the relief");
+                let was = body.kind.size();
+                let by = wide / was.x;
+                let size = Vec3::new(was.x * by, was.y * by, was.z);
+                super::super::tools::resize(body, size, side);
+                assert!(
+                    (body.kind.size().z - was.z).abs() > 1e-3,
+                    "lighter or darker"
+                );
+                let low = body.bounds().min.z;
+                assert!(low.abs() < 1e-4, "{side:?} {wide}: {low}");
+            }
+        }
+    }
+
+    #[test]
+    fn test_squeezing_a_relief_keeps_its_form() {
+        let slope = relief(picture(40, 20, |x, _| (x * 6) as u8), |_| {});
+        for (high, back) in [(0.01, 3.0), (0.3, 3.0), (1e6, 3.0)] {
+            let size = |z| Vec3::new(40.0, 20.0, z);
+            let made = slope.with_size(size(high)).with_size(size(back));
+            let s = made.settings();
+            assert!(
+                (s.low - 0.8).abs() < 1e-4 && (s.high - 3.0).abs() < 1e-4,
+                "{s:?}"
+            );
+        }
+        assert!(slope.with_size(Vec3::new(40.0, 20.0, 0.01)).settings().low >= LEAST_HEIGHT);
+    }
+
+    #[test]
+    fn test_ungrouping_leaves_a_relief_as_it_was_seen() {
+        for by in [0.1, 1.0, 30.0] {
+            let mut design = Design::default();
+            let id = design.add_relief("Lines".into(), line_art());
+            let block = design.add_primitive(Primitive::DEFAULTS[0]);
+            let bodies: Vec<_> = design.bodies.clone();
+            let made = combine(GroupOp::Join, &bodies).expect("a shape");
+            let group = design.group(&[id, block], made).expect("a group");
+            let body = design.body_mut(group).expect("the group");
+            body.kind = body.kind.with_size(body.kind.size() * by);
+            design.ungroup(group);
+            let body = &design.bodies.iter().find(|b| b.name == "Lines");
+            let size = body.expect("the relief").kind.size();
+            let wanted = line_art().size() * by;
+            assert!(
+                (size - wanted).length() < 1e-3 * by.max(1.0),
+                "{by}: {size:?} {wanted:?}"
+            );
+            let kept = matches!(body.expect("it").kind, BodyKind::Relief(_));
+            assert_eq!(kept, by == 1.0);
+        }
     }
 }

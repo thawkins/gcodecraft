@@ -103,10 +103,17 @@ pub fn stand_in(bodies: &[Body], bounds: &Bounds) -> Option<Body> {
 fn carried(body: &Body, from: &Body, to: &Body) -> Body {
     let mut body = body.clone();
     let by = to.kind.size().x / from.kind.size().x;
+    let mut lift = Vec3::default();
     if by != 1.0 {
-        body.kind = body.kind.with_size(body.kind.size() * by);
+        let wanted = body.kind.size() * by;
+        body.kind = body.kind.with_size(wanted);
+        if let BodyKind::Relief(_) = body.kind {
+            // It gets lighter or darker with its size, and has a least height.
+            let taller = body.kind.size().z - wanted.z;
+            lift = Vec3::new(0.0, 0.0, taller / 2.0).turned(body.rotation);
+        }
     }
-    let from_middle = (body.position - from.position) * by;
+    let from_middle = (body.position - from.position) * by + lift;
     body.position = to.position + from_middle.turned(to.rotation);
     if to.rotation != Vec3::default() {
         body.rotation = model::rotation_inside(to.rotation, body.rotation);
@@ -336,11 +343,21 @@ fn keep_larger(a: &mut f32, b: &mut f32) {
 
 /// Gives the body this size, growing towards `side` (-1, 0 or 1 in each of its own
 /// directions) so that its other side stays where it is.
-fn resize(body: &mut Body, size: Vec3, side: Vec3) {
+pub(super) fn resize(body: &mut Body, size: Vec3, side: Vec3) {
     let before = body.kind.size();
     body.kind = body.kind.with_size(size);
     let grown = body.kind.size() - before;
-    let shift = Vec3::new(grown.x * side.x, grown.y * side.y, grown.z * side.z) * 0.5;
+    let up = match body.kind {
+        // It gets lighter or darker with its width, and its foot stays where it is.
+        BodyKind::Relief(_) if side.z == 0.0 => 1.0,
+        BodyKind::Relief(_)
+        | BodyKind::Primitive(_)
+        | BodyKind::Mesh(_)
+        | BodyKind::Group(_)
+        | BodyKind::Sketch(_)
+        | BodyKind::Part(_) => side.z,
+    };
+    let shift = Vec3::new(grown.x * side.x, grown.y * side.y, grown.z * up) * 0.5;
     body.position = body.position + shift.turned(body.rotation);
 }
 

@@ -111,6 +111,19 @@ impl EvalJob {
     }
 }
 
+impl EvalJob {
+    /// The same job, told to stop after the shape it is at.
+    fn stopped(self) -> Self {
+        self.stop.store(true, Ordering::Relaxed);
+        self
+    }
+
+    /// Whether its thread is still at work, for a job whose answer nobody wants.
+    fn is_running(&self) -> bool {
+        matches!(self.rx.try_recv(), Err(TryRecvError::Empty))
+    }
+}
+
 impl Drop for EvalJob {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
@@ -122,6 +135,11 @@ impl Drop for EvalJob {
 pub struct Scene {
     entries: HashMap<BodyId, Entry>,
     job: Option<EvalJob>,
+    /// Jobs that a newer edit made useless, whose threads may still be at a shape.
+    leaving: Vec<EvalJob>,
+    /// Whether an edit waits for one of them, so that quick edits of a large shape don't
+    /// start a thread each.
+    waiting: bool,
     /// The document's revision when it was last compared with the entries.
     seen: Option<u64>,
     version: u64,
@@ -140,7 +158,8 @@ impl Scene {
         work: impl Fn(BodyId, &Recipe) -> Answer + Send + 'static,
     ) {
         self.poll();
-        if self.seen == Some(doc.revision()) {
+        self.leaving.retain(EvalJob::is_running);
+        if !self.waiting && self.seen == Some(doc.revision()) {
             return;
         }
         self.seen = Some(doc.revision());
@@ -158,9 +177,26 @@ impl Scene {
             .collect();
         // The running job is already doing exactly this (a colour changed, say).
         if self.job.as_ref().is_some_and(|j| j.recipes == changed) {
+            self.waiting = false;
             return;
         }
-        self.job = (!changed.is_empty()).then(|| EvalJob::start(changed, work));
+        let waited = std::mem::take(&mut self.waiting);
+        if changed.is_empty() {
+            self.leaving.extend(self.job.take().map(EvalJob::stopped));
+            return;
+        }
+        if waited || !self.leaving.is_empty() {
+            // The running job's shapes are out of date, but newer than those shown.
+            if let Some(job) = &mut self.job {
+                job.recipes.retain(|id, _| changed.contains_key(id));
+            }
+            self.waiting = self.job.is_some() || self.leaving.len() > 1;
+            if self.waiting {
+                return;
+            }
+        }
+        self.leaving.extend(self.job.take().map(EvalJob::stopped));
+        self.job = Some(EvalJob::start(changed, work));
     }
 
     /// Takes in the running job's answer if it is ready.
@@ -261,14 +297,14 @@ impl Scene {
 
     /// How much of the running job is done, from 0 to 1; `None` when nothing is running.
     pub fn progress(&self) -> Option<f32> {
-        self.job
-            .as_ref()
-            .map(|j| f32::from_bits(j.progress.load(Ordering::Relaxed)))
+        let done = |j: &EvalJob| f32::from_bits(j.progress.load(Ordering::Relaxed));
+        let running = self.job.as_ref().map(done);
+        running.or(self.waiting.then_some(0.0))
     }
 
     /// Whether everything in `doc` has been worked out, or found impossible.
     pub fn is_current(&self, doc: &DesignDoc) -> bool {
-        self.job.is_none() && self.seen == Some(doc.revision())
+        self.job.is_none() && !self.waiting && self.seen == Some(doc.revision())
     }
 
     /// Goes up whenever any finished shape changes, for telling when to redraw.
@@ -553,5 +589,49 @@ mod tests {
         assert!(scene.error(id).is_some() && scene.body(id).is_none());
         scene.update(&doc);
         assert!(scene.progress().is_none());
+    }
+
+    #[test]
+    fn test_quick_edits_of_a_slow_shape_do_not_pile_up() {
+        use std::sync::atomic::AtomicUsize;
+        let (mut doc, id) = with_body(cube(10.0));
+        let mut scene = Scene::default();
+        let (now, most) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+        let slow = || {
+            let (now, most) = (now.clone(), most.clone());
+            move |id, recipe: &Recipe| {
+                most.fetch_max(now.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+                std::thread::sleep(std::time::Duration::from_millis(30));
+                now.fetch_sub(1, Ordering::SeqCst);
+                evaluate(id, recipe)
+            }
+        };
+        let mut seen = 0;
+        for i in 1..=100 {
+            doc.edit(|d| d.body_mut(id).expect("the body").position.x = i as f32)
+                .expect("valid");
+            scene.update_with(&doc, slow());
+            assert!(scene.progress().is_some() && !scene.is_current(&doc));
+            std::thread::sleep(std::time::Duration::from_millis(3));
+            seen = seen.max(scene.version());
+        }
+        assert!(most.load(Ordering::SeqCst) <= 2);
+        assert!(seen > 2, "it is seen to change meanwhile");
+        while scene.progress().is_some() {
+            scene.update_with(&doc, slow());
+        }
+        assert!(scene.is_current(&doc));
+        let middle = scene.body(id).expect("a shape").bounds.center();
+        assert!((middle.x - 100.0).abs() < 1e-3);
+        // Taking edits back leaves nothing to wait for.
+        for _ in 0..5 {
+            for x in [50.0, 100.0] {
+                doc.edit(|d| d.body_mut(id).expect("the body").position.x = x)
+                    .expect("valid");
+                scene.update_with(&doc, slow());
+            }
+        }
+        assert!(scene.is_current(&doc));
+        assert!(most.load(Ordering::SeqCst) <= 2);
     }
 }

@@ -322,7 +322,8 @@ fn plain(kind: &BodyKind) -> Result<Vec<Solid>, String> {
             Some(kept) => kept.solids(),
             None => Err(NOT_EXACT.into()),
         },
-        BodyKind::Part(_) | BodyKind::Relief(_) => Err(NOT_EXACT.into()),
+        BodyKind::Part(_) => Err(NOT_EXACT.into()),
+        BodyKind::Relief(_) => Err("A relief can't be rounded, hollowed or offset.".into()),
         BodyKind::Group(group) => combined(group),
         BodyKind::Sketch(solid) => from_sketch(solid),
     }

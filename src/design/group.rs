@@ -799,14 +799,26 @@ impl Body {
 
     /// The box around the body where it stands.
     pub fn bounds(&self) -> Bounds {
-        if let BodyKind::Relief(relief) = &self.kind {
-            let own = relief.bounds(self.rotation);
-            return Bounds {
-                min: own.min + self.position,
-                max: own.max + self.position,
-            };
+        // These know theirs, and their meshes can be large.
+        let own = match &self.kind {
+            BodyKind::Relief(relief) => relief.bounds(self.rotation),
+            BodyKind::Mesh(_) | BodyKind::Group(_) if self.rotation == Vec3::default() => {
+                let half = self.kind.size() * 0.5;
+                Bounds {
+                    min: half * -1.0,
+                    max: half,
+                }
+            }
+            BodyKind::Primitive(_)
+            | BodyKind::Mesh(_)
+            | BodyKind::Group(_)
+            | BodyKind::Sketch(_)
+            | BodyKind::Part(_) => return self.placed_mesh().bounds(),
+        };
+        Bounds {
+            min: own.min + self.position,
+            max: own.max + self.position,
         }
-        self.placed_mesh().bounds()
     }
 }
 
@@ -843,7 +855,14 @@ impl BodyKind {
                     Self::Relief(_) => by.x == by.y,
                     Self::Part(_) => false,
                 };
-        fits.then(|| self.with_size(scaled(self.size(), by)))
+        let made = fits.then(|| self.with_size(scaled(self.size(), by)))?;
+        if let Self::Relief(_) = self {
+            // Its heights have limits, and other samples can make it lighter or darker.
+            const WITHIN_MM: f32 = 1e-3;
+            let off = made.size() - scaled(self.size(), by);
+            return (off.length() < WITHIN_MM).then_some(made);
+        }
+        Some(made)
     }
 }
 

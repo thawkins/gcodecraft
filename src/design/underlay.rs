@@ -30,6 +30,14 @@ pub struct Picture {
     png: Vec<u8>,
 }
 
+/// Whether a picture this wide and high can be read.
+fn check_pixels((wide, high): (u32, u32)) -> Result<(), String> {
+    if u64::from(wide) * u64::from(high) > MAX_FILE_PIXELS {
+        return Err("A picture has more than 100 million pixels.".into());
+    }
+    Ok(())
+}
+
 impl Picture {
     /// Reads a PNG or JPEG file and makes it smaller when it is large.
     pub fn read(path: &Path) -> Result<Self, String> {
@@ -42,10 +50,7 @@ impl Picture {
         let reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format();
         let decoder = reader.map_err(|e| not_read(&e))?.into_decoder();
         let mut decoder = decoder.map_err(|e| not_read(&e))?;
-        let (wide, high) = decoder.dimensions();
-        if u64::from(wide) * u64::from(high) > MAX_FILE_PIXELS {
-            return Err("It has more than 100 million pixels.".into());
-        }
+        check_pixels(decoder.dimensions())?;
         // Phones say in the file which way up a photo is.
         let turned = decoder.orientation().map_err(|e| not_read(&e))?;
         let mut image = DynamicImage::from_decoder(decoder).map_err(|e| not_read(&e))?;
@@ -58,8 +63,11 @@ impl Picture {
 
     /// The picture in a PNG file's bytes.
     pub fn from_png(png: Vec<u8>) -> Result<Self, String> {
-        let image = image::load_from_memory_with_format(&png, ImageFormat::Png);
-        let image = image.map_err(|e| format!("A picture in it can't be read: {e}"))?;
+        let not_read = |e| format!("A picture in it can't be read: {e}");
+        let reader = ImageReader::with_format(Cursor::new(&png), ImageFormat::Png);
+        let decoder = reader.into_decoder().map_err(not_read)?;
+        check_pixels(decoder.dimensions())?;
+        let image = DynamicImage::from_decoder(decoder).map_err(not_read)?;
         let pixels = image.into_rgba8();
         Ok(Self { pixels, png })
     }
@@ -330,6 +338,8 @@ pub mod tests {
         assert_eq!(picture.pixels.dimensions(), (1024, 512));
         let again = Picture::from_png(picture.png.clone()).expect("a picture");
         assert_eq!(again, picture);
+        assert!(check_pixels((20_000, 20_000)).is_err());
+        assert!(check_pixels((10_000, 10_000)).is_ok());
         // Cut off, too many pixels, or too large a file.
         let whole = std::fs::read(&path).expect("read");
         std::fs::write(&path, &again.png[..again.png.len() / 2]).expect("written");
