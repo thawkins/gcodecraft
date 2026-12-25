@@ -1813,6 +1813,22 @@ pub fn contains(poly: &[Point2], p: Point2) -> bool {
 }
 
 fn orient_by_nesting(loops: Vec<Polygon>) -> Vec<Polygon> {
+    let far = Point2::new(f32::MAX, f32::MAX);
+    let boxes: Vec<(Point2, Point2)> = loops
+        .iter()
+        .map(|l| {
+            let start = (far, Point2::new(f32::MIN, f32::MIN));
+            l.iter().fold(start, |(low, high), p| {
+                let low = Point2::new(low.x.min(p.x), low.y.min(p.y));
+                (low, Point2::new(high.x.max(p.x), high.y.max(p.y)))
+            })
+        })
+        .collect();
+    // Most loops are nowhere near each other, and going along them all takes long.
+    let in_box = |j: usize, p: Point2| {
+        let (low, high) = boxes[j];
+        p.x >= low.x && p.x <= high.x && p.y >= low.y && p.y <= high.y
+    };
     let depths: Vec<usize> = loops
         .iter()
         .enumerate()
@@ -1820,7 +1836,7 @@ fn orient_by_nesting(loops: Vec<Polygon>) -> Vec<Polygon> {
             loops
                 .iter()
                 .enumerate()
-                .filter(|(j, o)| *j != i && contains(o, l[0]))
+                .filter(|(j, o)| *j != i && in_box(*j, l[0]) && contains(o, l[0]))
                 .count()
         })
         .collect();

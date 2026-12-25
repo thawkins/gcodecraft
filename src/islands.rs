@@ -61,23 +61,72 @@ impl<'a> Island<'a> {
     }
 }
 
+/// Which of many boxes may hold a place, without going through them all.
+struct Finder {
+    low: Point2,
+    cell: f32,
+    /// By cell, the boxes that reach into it, in their order.
+    cells: Vec<Vec<usize>>,
+}
+
+impl Finder {
+    const ACROSS: usize = 64;
+
+    fn of(islands: &[Island]) -> Self {
+        let (mut low, mut high) = (islands[0].least, islands[0].most);
+        for i in islands {
+            low = Point2::new(low.x.min(i.least.x), low.y.min(i.least.y));
+            high = Point2::new(high.x.max(i.most.x), high.y.max(i.most.y));
+        }
+        let cell = (high.x - low.x).max(high.y - low.y).max(0.001) / Self::ACROSS as f32;
+        let cells = vec![Vec::new(); Self::ACROSS * Self::ACROSS];
+        let mut finder = Self { low, cell, cells };
+        for (k, i) in islands.iter().enumerate() {
+            let ((x, y), (right, up)) = (finder.cell_of(i.least), finder.cell_of(i.most));
+            for row in y..=up {
+                for column in x..=right {
+                    finder.cells[row * Self::ACROSS + column].push(k);
+                }
+            }
+        }
+        finder
+    }
+
+    /// Places outside go to the nearest cell at the edge.
+    fn cell_of(&self, p: Point2) -> (usize, usize) {
+        let number = |v: f32| ((v / self.cell).max(0.0) as usize).min(Self::ACROSS - 1);
+        (number(p.x - self.low.x), number(p.y - self.low.y))
+    }
+
+    fn near(&self, p: Point2) -> &[usize] {
+        let (column, row) = self.cell_of(p);
+        &self.cells[row * Self::ACROSS + column]
+    }
+}
+
 /// The turn each of a layer's `paths` is printed in, with the nozzle at `from`: paths of
 /// one island share a turn. The skirt and the like come before all islands, supports
 /// after them. `None` when there are no two islands to choose between.
 pub fn turns(paths: &[ToolPath], from: Point2) -> Option<Vec<usize>> {
-    let loops: Vec<(usize, Island)> = paths
+    let (at, loops): (Vec<usize>, Vec<Island>) = paths
         .iter()
         .enumerate()
         .filter_map(|(i, p)| Some((i, Island::inside(p)?)))
-        .collect();
+        .unzip();
+    if loops.len() < 2 {
+        return None;
+    }
     // A loop inside an odd number of others is a hole.
-    let hole = |i: usize, l: &Island| {
-        let others = loops.iter().filter(|(j, _)| *j != i);
-        others.filter(|(_, o)| o.holds(l.outline[0])).count() % 2 == 1
+    let finder = Finder::of(&loops);
+    let hole = |(k, l): (usize, &Island)| {
+        let start = l.outline[0];
+        let others = finder.near(start).iter().filter(|&&j| j != k);
+        others.filter(|&&j| loops[j].holds(start)).count() % 2 == 1
     };
-    let holes: Vec<bool> = loops.iter().map(|(i, l)| hole(*i, l)).collect();
-    let (walls, islands): (Vec<usize>, Vec<Island>) = loops
+    let holes: Vec<bool> = loops.iter().enumerate().map(hole).collect();
+    let (walls, islands): (Vec<usize>, Vec<Island>) = at
         .into_iter()
+        .zip(loops)
         .zip(holes)
         .filter_map(|(l, hole)| (!hole).then_some(l))
         .unzip();
@@ -100,11 +149,15 @@ pub fn turns(paths: &[ToolPath], from: Point2) -> Option<Vec<usize>> {
         turn += 1;
     }
 
+    let finder = Finder::of(&islands);
     let island_of = |i: usize, p: Point2| {
         if let Ok(own) = walls.binary_search(&i) {
             return Some(own);
         }
-        let smallest = (0..islands.len())
+        let smallest = finder
+            .near(p)
+            .iter()
+            .copied()
             .filter(|&k| islands[k].holds(p))
             .min_by(|&a, &b| islands[a].area.total_cmp(&islands[b].area));
         // Thin parts have lines outside every wall: they go with the nearest island.
