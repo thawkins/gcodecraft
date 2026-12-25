@@ -18,11 +18,11 @@ mod writing;
 
 use super::body::{Body, BodyKind};
 use super::check_triangles;
-use super::group::Surface;
+use super::group::{Surface, ALIKE};
 use super::kernel::{is_watertight, Kernel, RustManifold};
 use super::sketch::Vec2;
 use super::{BodyId, Design};
-use crate::geometry::Vec3;
+use crate::geometry::{Bounds, Vec3};
 use crate::model::Mesh;
 
 /// What kind of number a measurement is, with the least and most it can be.
@@ -300,7 +300,7 @@ impl Part {
     pub fn of(mut values: Values, mirrored: bool) -> Result<Self, String> {
         values.clamp();
         let mesh = (values.sort.build)(&values)?;
-        check_triangles(mesh.triangles.len()).map_err(|e| e.to_string())?;
+        check_triangles(mesh.triangles().len()).map_err(|e| e.to_string())?;
         let (result, middle) = Surface::checked(mesh)?;
         if !is_watertight(result.mesh()) {
             return Err("The part does not stay closed with these measurements.".into());
@@ -343,6 +343,11 @@ impl Part {
 
     pub fn mesh(&self) -> Mesh {
         self.result.mesh().clone()
+    }
+
+    /// The box around it once it is turned.
+    pub(super) fn bounds(&self, rotation: Vec3) -> Bounds {
+        self.result.bounds_when(ALIKE, rotation)
     }
 
     /// The same as high as this, when it has a length to change, and for a flat shape as

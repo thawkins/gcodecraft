@@ -144,7 +144,7 @@ impl SketchSolid {
         sketch.plane = BasePlane::Plate.into();
         sketch.solid = None;
         let mesh = exact::sketch_mesh(&sketch, &making)?;
-        check_triangles(mesh.triangles.len()).map_err(|e| e.to_string())?;
+        check_triangles(mesh.triangles().len()).map_err(|e| e.to_string())?;
         let (result, middle) = Surface::checked(mesh)?;
         let solid = Self {
             sketch,
@@ -192,6 +192,11 @@ impl SketchSolid {
     /// The finished shape.
     pub fn mesh(&self) -> Mesh {
         self.result.stretched(self.scale)
+    }
+
+    /// The box around the finished shape once it is turned.
+    pub(super) fn bounds(&self, rotation: Vec3) -> Bounds {
+        self.result.bounds_when(self.scale, rotation)
     }
 
     /// The same made this size.
@@ -965,13 +970,10 @@ mod tests {
 
     #[test]
     fn test_too_many_parts_are_refused() {
-        let mut mesh = Mesh::default();
-        for i in 0..=MAX_PARTS / 4 {
+        let mesh = Mesh::joined((0..=MAX_PARTS / 4).map(|i| {
             let place = Vec3::new((i % 100) as f32, (i / 100) as f32, 0.0) * 2.0;
-            let cube = Mesh::cube(Vec3::new(1.0, 1.0, 1.0));
-            let corners = cube.triangles.iter().map(|t| t.map(|v| v + place));
-            mesh.triangles.extend(corners);
-        }
+            Mesh::cube(Vec3::new(1.0, 1.0, 1.0)).moved(place)
+        }));
         let mut design = Design::default();
         let id = design.add_primitive(round(10.0));
         design.body_mut(id).expect("a body").kind = BodyKind::Mesh(Surface::centred(mesh).0);

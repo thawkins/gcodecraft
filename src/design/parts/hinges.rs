@@ -4,6 +4,7 @@
 use super::super::kernel::Kernel;
 use super::shaping::{block, cylinder, turned, Solid, ROUND};
 use super::{count, mm, Sort, Values};
+use crate::geometry::Vec3;
 use std::f64::consts::SQRT_2;
 
 const FAMILY: &str = "Boxes, hinges, chains";
@@ -90,12 +91,7 @@ fn leaves(v: &Values) -> Result<[Solid; 2], String> {
 
 /// The mirror image, front to back.
 fn flipped(solid: &Solid) -> Result<Solid, String> {
-    let mut mesh = solid.to_mesh();
-    for t in &mut mesh.triangles {
-        t.iter_mut().for_each(|p| p.y = -p.y);
-        t.swap(1, 2);
-    }
-    Solid::from_mesh(&mesh)
+    Solid::from_mesh(&solid.to_mesh().stretched(Vec3::new(1.0, -1.0, 1.0)))
 }
 
 pub(super) static CHAIN: Sort = Sort {

@@ -91,7 +91,7 @@ pub fn from_mesh(mesh: &Mesh) -> Result<(Skin, Vec3), String> {
 
 /// A closed mesh as solids: triangles that lie flat against each other become one face.
 fn faceted(mesh: &Mesh) -> Result<Vec<Solid>, String> {
-    let count = mesh.triangles.len();
+    let count = mesh.triangles().len();
     if count > MOST_TRIANGLES {
         return Err(format!(
             "It has {count} triangles, and a mesh can be made exact up to {MOST_TRIANGLES}. \
@@ -136,7 +136,7 @@ fn connected(mesh: &Mesh) -> Vec<Vec<Triangle>> {
         }
     }
     let mut pieces: HashMap<usize, Vec<Triangle>> = HashMap::new();
-    for (triangle, [a, ..]) in mesh.triangles.iter().zip(corners) {
+    for (triangle, [a, ..]) in mesh.triangles().iter().zip(corners) {
         let piece = find(&mut leader, *a as usize);
         pieces.entry(piece).or_default().push(*triangle);
     }
@@ -253,7 +253,7 @@ pub fn parts(body: &Body) -> Result<Parts, String> {
         }
         let (mesh, faces) = triangles(std::slice::from_ref(&solid), longest(size))?;
         for face in solid.iter_face().map(Face::id) {
-            let of = mesh.triangles.iter().zip(&faces);
+            let of = mesh.triangles().iter().zip(&faces);
             let of: Vec<Triangle> = of.filter(|(_, f)| **f == face).map(|(t, _)| *t).collect();
             let area = |[a, b, c]: &Triangle| (*b - *a).cross(*c - *a).length();
             let Some([a, b, c]) = of.iter().max_by(|a, b| area(a).total_cmp(&area(b))) else {
@@ -916,7 +916,7 @@ fn triangles(solids: &[Solid], longest: f64) -> Result<(Mesh, Vec<u64>), String>
         .zip(made.face_ids.iter().copied())
         .filter(|([a, b, c], _)| a != b && b != c && a != c)
         .unzip();
-    Ok((Mesh { triangles }, faces))
+    Ok((Mesh::new(triangles), faces))
 }
 
 #[cfg(test)]
@@ -1219,8 +1219,8 @@ mod tests {
         let mut b = cube();
         let edges = upright_edges();
         b.features = vec![Feature::Fillet { radius: 3.0, edges }];
-        let once = mesh(&b).expect("a mesh").triangles;
-        assert_eq!(once, mesh(&b).expect("a mesh").triangles);
+        let once = mesh(&b).expect("a mesh").into_triangles();
+        assert_eq!(once, mesh(&b).expect("a mesh").triangles());
     }
 
     /// A group of a box with rounded edges and a drill through it.
@@ -1303,20 +1303,17 @@ mod tests {
     #[test]
     fn test_hollows_stay_and_large_meshes_are_refused() {
         let outer = Mesh::cube(at(20.0, 20.0, 20.0));
-        let mut inner = Mesh::cube(at(10.0, 10.0, 10.0));
-        for v in inner.triangles.iter_mut().flatten() {
-            v.z += 5.0;
-        }
-        inner.triangles.iter_mut().for_each(|t| t.swap(1, 2));
-        let mut mesh = outer;
-        mesh.triangles.extend(inner.triangles);
+        let inner = Mesh::cube(at(10.0, 10.0, 10.0)).moved(at(0.0, 0.0, 5.0));
+        let mut inner = inner.into_triangles();
+        inner.iter_mut().for_each(|t| t.swap(1, 2));
+        let mesh = Mesh::joined([outer, Mesh::new(inner)]);
         let (surface, _) = from_mesh(&mesh).expect("a box with a hollow");
         let mut body = cube();
         body.kind = BodyKind::Mesh(surface);
         assert_volume(&body, 7000.0);
-        let mut ball = body.kind.mesh();
-        let one = ball.triangles[0];
-        ball.triangles.resize(MOST_TRIANGLES + 1, one);
-        assert!(from_mesh(&ball).is_err_and(|why| why.contains("Simplify")));
+        let mut ball = body.kind.mesh().into_triangles();
+        let one = ball[0];
+        ball.resize(MOST_TRIANGLES + 1, one);
+        assert!(from_mesh(&Mesh::new(ball)).is_err_and(|why| why.contains("Simplify")));
     }
 }

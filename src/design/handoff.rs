@@ -81,7 +81,7 @@ pub fn objects(doc: &DesignDoc, scene: &Scene, plate: PlateId) -> Result<Sent, S
 
 fn shape_number(mesh: &Mesh) -> u64 {
     let mut hasher = DefaultHasher::new();
-    for v in mesh.triangles.iter().flatten() {
+    for v in mesh.triangles().iter().flatten() {
         [v.x, v.y, v.z].map(f32::to_bits).hash(&mut hasher);
     }
     hasher.finish()

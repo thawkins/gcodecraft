@@ -408,7 +408,12 @@ impl Relief {
         if self.mirrored {
             triangles.iter_mut().for_each(|t| t.swap(1, 2));
         }
-        Mesh { triangles }
+        let half = self.size() * 0.5;
+        let bounds = Bounds {
+            min: half * -1.0,
+            max: half,
+        };
+        Mesh::with_bounds(triangles, bounds)
     }
 
     /// The box around it once it is turned like this, about its middle. Quick, unlike asking
@@ -492,7 +497,7 @@ pub mod tests {
     fn heights(relief: &Relief) -> Vec<f32> {
         let foot = relief.size().z / 2.0;
         let mesh = relief.mesh();
-        let top = mesh.triangles.iter().flatten().map(|p| p.z + foot);
+        let top = mesh.triangles().iter().flatten().map(|p| p.z + foot);
         let mut heights: Vec<f32> = top.filter(|z| *z > 0.1).collect();
         heights.sort_by(f32::total_cmp);
         heights.dedup_by(|a, b| (*a - *b).abs() < 1e-4);
@@ -605,7 +610,7 @@ pub mod tests {
         let corner = picture(40, 30, |x, y| if x < 10 && y < 10 { 0 } else { 255 });
         let relief = relief(corner, |_| {});
         let thick = |mesh: &Mesh| {
-            let points = mesh.triangles.iter().flatten();
+            let points = mesh.triangles().iter().flatten();
             let high = Bounds::of(points.filter(|p| p.z > 1.0).copied());
             high.center()
         };

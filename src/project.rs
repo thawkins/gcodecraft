@@ -88,8 +88,8 @@ fn objects_json(objects: &[PlacedObject]) -> Vec<Value> {
                 // For versions before per-axis scale, which read one figure.
                 "scale_percent": o.scale.x,
                 "extruder": o.extruder,
-                "triangles": o.mesh.triangles.len(),
-                "mesh": crate::codec::base64(&mesh_bytes(&o.mesh.triangles)),
+                "triangles": o.mesh.triangles().len(),
+                "mesh": crate::codec::base64(&mesh_bytes(o.mesh.triangles())),
             });
             // Only parts with overrides say so, so other files stay as they were.
             if !o.overrides.is_empty() {
@@ -340,7 +340,7 @@ fn project_from(v: &Value) -> Result<Project, String> {
             let data = o.get("mesh").and_then(|m| m.as_str()).unwrap_or("");
             let mesh = base64_decode(data)
                 .and_then(|b| mesh_from_bytes(&b))
-                .map(|triangles| Mesh { triangles })
+                .map(Mesh::new)
                 .filter(Mesh::is_finite)
                 .ok_or_else(|| match plate {
                     1 => format!("Object {} in the project is damaged.", i + 1),
@@ -349,7 +349,7 @@ fn project_from(v: &Value) -> Result<Project, String> {
                         i + 1
                     ),
                 })?;
-            if mesh.triangles.is_empty() {
+            if mesh.triangles().is_empty() {
                 continue;
             }
             let mut obj = PlacedObject::new(
@@ -714,12 +714,13 @@ mod tests {
             (b.name.as_str(), b.x, b.y, b.rotation, b.scale)
         );
         assert_eq!(
-            a.mesh.triangles, b.mesh.triangles,
+            a.mesh.triangles(),
+            b.mesh.triangles(),
             "shapes are stored exactly"
         );
         assert_eq!(
-            back.objects[1].mesh.triangles.len(),
-            p.objects[1].mesh.triangles.len()
+            back.objects[1].mesh.triangles().len(),
+            p.objects[1].mesh.triangles().len()
         );
         let d = back.device.unwrap();
         assert_eq!(
@@ -1195,7 +1196,7 @@ mod tests {
             assert_eq!(names(got), names(want));
             for (a, b) in got.iter().zip(want) {
                 assert_eq!((a.x, a.y, a.scale), (b.x, b.y, b.scale));
-                assert_eq!(a.mesh.triangles.len(), b.mesh.triangles.len());
+                assert_eq!(a.mesh.triangles().len(), b.mesh.triangles().len());
             }
         }
         // One plate: the file is as before (no plates list, version 1), and an old file

@@ -48,12 +48,12 @@ type Answer = Result<Evaluated, String>;
 fn evaluate(_: BodyId, recipe: &Recipe) -> Answer {
     let solid = recipe.0.solid()?;
     let mesh = solid.to_mesh();
-    check_triangles(mesh.triangles.len()).map_err(|e| e.to_string())?;
+    check_triangles(mesh.triangles().len()).map_err(|e| e.to_string())?;
     if !is_watertight(&mesh) {
         return Err("The shape is too small or too far away to stay closed.".into());
     }
     Ok(Evaluated {
-        bounds: Bounds::of(mesh.triangles.iter().flatten().copied()),
+        bounds: mesh.bounds(),
         edges: Edges::of(&mesh),
         volume: solid.volume(),
         area: mesh.area(),

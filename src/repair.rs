@@ -65,7 +65,7 @@ pub fn repair(mesh: Mesh) -> (Mesh, Repairs) {
     report.merged_vertices = merged;
 
     // Triangles as point numbers; a triangle with two corners on one point is dropped.
-    let mut tris: Vec<[u32; 3]> = Vec::with_capacity(mesh.triangles.len());
+    let mut tris: Vec<[u32; 3]> = Vec::with_capacity(mesh.triangles().len());
     for &[a, b, c] in corners.as_chunks::<3>().0 {
         if a == b || b == c || c == a {
             report.dropped_degenerate += 1;
@@ -88,7 +88,7 @@ pub fn repair(mesh: Mesh) -> (Mesh, Repairs) {
         return (mesh, report);
     }
     let triangles = tris.iter().map(|t| t.map(|i| points[i as usize])).collect();
-    (Mesh { triangles }, report)
+    (Mesh::new(triangles), report)
 }
 
 /// Every distinct point of the mesh (merged within `MERGE_MM`), each triangle corner as
@@ -99,7 +99,7 @@ fn merge_points(mesh: &Mesh) -> (Vec<Vec3>, Vec<u32>, usize) {
     let mut exact: HashMap<[u32; 3], u32> = HashMap::new();
     let mut distinct: Vec<Vec3> = Vec::new();
     let corner_ids: Vec<u32> = mesh
-        .triangles
+        .triangles()
         .iter()
         .flatten()
         .map(|v| {
@@ -356,7 +356,7 @@ mod tests {
 
     /// Signed volume of the mesh; positive when the faces point outwards.
     fn volume(m: &Mesh) -> f32 {
-        m.triangles
+        m.triangles()
             .iter()
             .map(|t| t[0].dot(t[1].cross(t[2])) / 6.0)
             .sum()
@@ -368,7 +368,7 @@ mod tests {
         [0.3, 5.0, 10.0, 15.0, 19.7]
             .into_iter()
             .map(|z| {
-                let mut polys: Vec<[i32; 5]> = layer_outline(&m.triangles, z)
+                let mut polys: Vec<[i32; 5]> = layer_outline(m.triangles(), z)
                     .iter()
                     .map(|p| {
                         let (mut lo, mut hi) = (p[0], p[0]);
@@ -390,21 +390,22 @@ mod tests {
         let clean = cube();
         let (out, r) = repair(clean.clone());
         assert!(r.is_empty(), "{r:?}");
-        assert_eq!(out.triangles, clean.triangles);
+        assert_eq!(out.triangles(), clean.triangles());
         let cylinder = Mesh::cylinder(5.0, 3.0, 10.0, 32);
         let (out, r) = repair(cylinder.clone());
         assert!(r.is_empty(), "{r:?}");
-        assert_eq!(out.triangles, cylinder.triangles);
+        assert_eq!(out.triangles(), cylinder.triangles());
     }
 
     #[test]
     fn test_repair_cube_with_missing_face_and_flipped_faces_slices_like_a_clean_cube() {
         let clean = cube();
-        let mut broken = clean.clone();
+        let mut broken = clean.clone().into_triangles();
         // Side x = +10 (triangles 6 and 7) is missing; the front side (4, 5) is flipped.
-        broken.triangles.drain(6..8);
-        broken.triangles[4] = flip(broken.triangles[4]);
-        broken.triangles[5] = flip(broken.triangles[5]);
+        broken.drain(6..8);
+        broken[4] = flip(broken[4]);
+        broken[5] = flip(broken[5]);
+        let broken = Mesh::new(broken);
         // Its faces no longer enclose the cube (support and overhang checks read them).
         assert!(
             (volume(&broken) - 8000.0).abs() > 100.0,
@@ -414,15 +415,14 @@ mod tests {
         let (fixed, r) = repair(broken);
         assert_eq!(r.holes_closed, 1, "{r:?}");
         assert_eq!(r.flipped, 2, "{r:?}");
-        assert_eq!(fixed.triangles.len(), 12);
+        assert_eq!(fixed.triangles().len(), 12);
         assert_eq!(outlines(&fixed), outlines(&clean));
         assert!((volume(&fixed) - 8000.0).abs() < 1.0, "{}", volume(&fixed));
     }
 
     #[test]
     fn test_repair_turns_an_inside_out_part_the_right_way() {
-        let mut m = cube();
-        m.triangles = m.triangles.into_iter().map(flip).collect();
+        let m = Mesh::new(cube().into_triangles().into_iter().map(flip).collect());
         assert!(volume(&m) < 0.0);
         let (fixed, r) = repair(m);
         assert_eq!(r.flipped, 12, "{r:?}");
@@ -431,22 +431,22 @@ mod tests {
 
     #[test]
     fn test_repair_merges_near_vertices_and_drops_collapsed_triangles() {
-        let mut m = cube();
+        let mut m = cube().into_triangles();
         // One corner of one triangle is a hair away from where its neighbours have it.
         // (Not its first copy, which the others would join.)
-        m.triangles[7][2].x += 0.00002;
+        m[7][2].x += 0.00002;
         // A triangle whose corners collapse onto one point once merged.
-        let p = m.triangles[0][0];
-        m.triangles.push([
+        let p = m[0][0];
+        m.push([
             p,
             p + Vec3::new(0.00001, 0.0, 0.0),
             p + Vec3::new(0.0, 0.00001, 0.0),
         ]);
-        let (fixed, r) = repair(m);
+        let (fixed, r) = repair(Mesh::new(m));
         // The moved corner, and two corners of the collapsed triangle.
         assert_eq!(r.merged_vertices, 3, "{r:?}");
         assert_eq!(r.dropped_degenerate, 1, "{r:?}");
-        assert_eq!(fixed.triangles, cube().triangles);
+        assert_eq!(fixed.triangles(), cube().triangles());
     }
 
     #[test]
@@ -458,13 +458,11 @@ mod tests {
         let b = Vec3::new(10.0, 0.0, 1.0);
         let c = Vec3::new(10.0, 10.0, 1.0);
         let d = Vec3::new(0.0, 10.0, 1.0);
-        let sheet = Mesh {
-            triangles: vec![[a, b, c], [a, d, c]],
-        };
+        let sheet = Mesh::new(vec![[a, b, c], [a, d, c]]);
         let (fixed, r) = repair(sheet);
         assert_eq!(r.flipped, 1, "{r:?}");
         assert_eq!(r.holes_closed, 0, "{r:?}");
-        assert_eq!(fixed.triangles, vec![[a, b, c], [a, c, d]]);
+        assert_eq!(fixed.triangles(), vec![[a, b, c], [a, c, d]]);
     }
 
     #[test]

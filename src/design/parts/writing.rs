@@ -443,7 +443,7 @@ mod tests {
             t.iter()
                 .any(|p| (p.x - middle.x).hypot(p.y - middle.y) < 1.0)
         };
-        assert!(!o.triangles.iter().any(near));
+        assert!(!o.triangles().iter().any(near));
         let wide = |t: &str| text(&TEXT, t, &plain).expect("text").bounds().size().x;
         assert!(wide("HH") > 1.9 * wide("H"));
         for wrong in ["", "  "] {
@@ -456,7 +456,7 @@ mod tests {
         let radii = |along: f64| {
             let changes = [("along", along), ("bolder", 0.0)];
             let mesh = text(&TEXT, "HEHEHE", &changes).expect("text");
-            let all = mesh.triangles.iter().flatten().map(|p| p.x.hypot(p.y));
+            let all = mesh.triangles().iter().flatten().map(|p| p.x.hypot(p.y));
             let far = all.clone().fold(0.0, f32::max);
             (all.fold(f32::MAX, f32::min), far, mesh.bounds().center().y)
         };

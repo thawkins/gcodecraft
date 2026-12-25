@@ -141,7 +141,7 @@ impl Targets {
             for axis in Axis::ALL {
                 let mut faces = vec![axis.of(bounds.min), axis.of(bounds.max)];
                 // Flat sides, such as the walls inside a hole.
-                for t in &shape.mesh.triangles {
+                for t in shape.mesh.triangles() {
                     let [a, b, c] = t.map(|p| axis.of(p));
                     if (a - b).abs() < SAME_PLACE && (a - c).abs() < SAME_PLACE {
                         faces.push(a);

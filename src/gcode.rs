@@ -2864,7 +2864,7 @@ mod tests {
     fn bridge_gcode(s: &PrintSettings) -> GcodeOutput {
         let at = |size: Vec3, x: f32, z: f32| -> Vec<Triangle> {
             Mesh::cube(size)
-                .triangles
+                .triangles()
                 .iter()
                 .map(|t| t.map(|v| v + Vec3::new(x, 0.0, z)))
                 .collect()

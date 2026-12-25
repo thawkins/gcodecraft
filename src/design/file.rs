@@ -212,7 +212,7 @@ fn colour_text([r, g, b]: [u8; 3]) -> String {
 fn surface_json(index: usize, surface: &Surface) -> Value {
     let mut v = json!({
         "id": mesh_id(index),
-        "mesh": base64(&mesh_bytes(&surface.mesh().triangles)),
+        "mesh": base64(&mesh_bytes(surface.mesh().triangles())),
     });
     if let Some(exact) = surface.exact() {
         v["exact"] = json!({
@@ -561,7 +561,7 @@ fn colour_from(text: &str) -> Option<[u8; 3]> {
 fn surface_from(m: &Value) -> Result<Surface, String> {
     let bytes = base64_decode(text(m, "mesh")?);
     let triangles = bytes.and_then(|b| mesh_from_bytes(&b)).unwrap_or_default();
-    let (surface, _) = Surface::checked(Mesh { triangles })?;
+    let (surface, _) = Surface::checked(Mesh::new(triangles))?;
     let exact = m.get("exact").and_then(|e| {
         let scale = e.get("scale").and_then(Value::as_f64);
         let mirrored = |axis| e.pointer(axis).and_then(Value::as_bool).unwrap_or(false);

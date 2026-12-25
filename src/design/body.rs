@@ -1,14 +1,14 @@
 //! One body of a design: its shape, where it is, and how it is shown.
 
 use super::feature::Feature;
-use super::group::{Group, GroupOp, Surface};
+use super::group::{Group, GroupOp, Surface, ALIKE};
 use super::paint::Paint;
 use super::parts::Part;
 use super::primitive::{within, Primitive, MAX_SIZE_MM};
 use super::relief::Relief;
 use super::solid::SketchSolid;
 use super::{BodyId, BundleId, PlateId};
-use crate::geometry::Vec3;
+use crate::geometry::{Bounds, Vec3};
 use crate::model::Mesh;
 
 /// The colour of a new body.
@@ -91,11 +91,24 @@ impl BodyKind {
     pub fn mesh(&self) -> Mesh {
         match self {
             Self::Primitive(shape) => shape.mesh(),
-            Self::Mesh(surface) => surface.stretched(Vec3::new(1.0, 1.0, 1.0)),
+            Self::Mesh(surface) => surface.mesh().clone(),
             Self::Group(group) => group.mesh(),
             Self::Sketch(solid) => solid.mesh(),
             Self::Part(part) => part.mesh(),
             Self::Relief(relief) => relief.mesh(),
+        }
+    }
+
+    /// The box around `mesh` once it is turned by these degrees, without making the mesh
+    /// where that is large.
+    pub(super) fn bounds(&self, rotation: Vec3) -> Bounds {
+        match self {
+            Self::Primitive(shape) => shape.mesh().bounds_when(ALIKE, rotation),
+            Self::Mesh(surface) => surface.bounds_when(ALIKE, rotation),
+            Self::Group(group) => group.bounds(rotation),
+            Self::Sketch(solid) => solid.bounds(rotation),
+            Self::Part(part) => part.bounds(rotation),
+            Self::Relief(relief) => relief.bounds(rotation),
         }
     }
 }

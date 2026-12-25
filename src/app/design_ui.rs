@@ -467,7 +467,7 @@ impl DesignTab {
             return None;
         }
         let hit = view::pick(cam, rect, &self.doc, &self.scene, at)?;
-        let shape = &self.scene.body(hit.body)?.mesh.triangles;
+        let shape = &self.scene.body(hit.body)?.mesh.triangles();
         Some((hit, Face::of(shape, hit.triangle)?))
     }
 
@@ -499,7 +499,7 @@ impl DesignTab {
                 }
                 let shapes: Vec<&[Triangle]> = selected
                     .iter()
-                    .filter_map(|id| Some(self.scene.body(*id)?.mesh.triangles.as_slice()))
+                    .filter_map(|id| Some(self.scene.body(*id)?.mesh.triangles()))
                     .collect();
                 if let Some(by) = place::set_down(&shapes, point, normal, sink) {
                     self.change_selected(|b| b.position = b.position + by);
@@ -1678,8 +1678,8 @@ mod tests {
         tab.align_selected(Axis::Y, Part::High);
         tab.scene.settle(&tab.doc);
         let wedge = tab.scene.body(ids[1]).expect("a shape").clone();
-        let slope = (0..wedge.mesh.triangles.len())
-            .filter_map(|i| Some((i, Face::of(&wedge.mesh.triangles, i)?)))
+        let slope = (0..wedge.mesh.triangles().len())
+            .filter_map(|i| Some((i, Face::of(wedge.mesh.triangles(), i)?)))
             .find(|(_, f)| f.normal.z > 0.1 && f.normal.z < 0.9)
             .expect("a slope");
         let hit = |(triangle, face): &(usize, Face)| Hit {
@@ -1700,7 +1700,7 @@ mod tests {
         assert!((bounds(1).min.z - bounds(0).min.z).abs() < 0.01);
         assert!((bounds(1).max.y - bounds(0).max.y).abs() < 0.01);
         // The cylinder touches the slope and does not go into it.
-        let triangles = &back.scene.body(ids[2]).expect("a shape").mesh.triangles;
+        let triangles = &back.scene.body(ids[2]).expect("a shape").mesh.triangles();
         let above = |p: &Vec3| (*p - slope.1.middle).dot(slope.1.normal);
         let lowest = triangles
             .iter()

@@ -125,12 +125,9 @@ mod tests {
 
     /// A 20 x 10 x 6 mm box standing at the middle of the plate, and its edges.
     fn block() -> (Mesh, Vec<[Vec3; 2]>) {
-        let mut mesh = Mesh::cube(Vec3::new(20.0, 10.0, 6.0));
-        let bounds = crate::geometry::Bounds::of(mesh.triangles.iter().flatten().copied());
-        let to_middle = Vec3::new(0.0, 0.0, 3.0) - bounds.center();
-        for p in mesh.triangles.iter_mut().flatten() {
-            *p = *p + to_middle;
-        }
+        let mesh = Mesh::cube(Vec3::new(20.0, 10.0, 6.0));
+        let to_middle = Vec3::new(0.0, 0.0, 3.0) - mesh.bounds().center();
+        let mesh = mesh.moved(to_middle);
         let edges = Edges::of(&mesh).straight();
         (mesh, edges)
     }
@@ -150,8 +147,8 @@ mod tests {
     #[test]
     fn test_a_guide_line_lies_in_the_face_beside_its_edge() {
         let (mesh, edges) = block();
-        let top = (0..mesh.triangles.len())
-            .filter_map(|i| Face::of(&mesh.triangles, i))
+        let top = (0..mesh.triangles().len())
+            .filter_map(|i| Face::of(mesh.triangles(), i))
             .find(|f| f.normal.z > 0.9)
             .expect("the top");
         let near_front = Vec3::new(1.0, -4.0, 6.0);

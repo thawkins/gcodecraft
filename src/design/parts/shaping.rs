@@ -19,9 +19,7 @@ pub(super) fn point(x: f64, y: f64, z: f64) -> Vec3 {
 /// The solid inside a closed surface.
 pub(super) fn solid(triangles: Vec<Triangle>) -> Result<Solid, String> {
     let triangles = triangles.into_iter().filter(|t| !has_no_surface(t));
-    Solid::from_mesh(&Mesh {
-        triangles: triangles.collect(),
-    })
+    Solid::from_mesh(&Mesh::new(triangles.collect()))
 }
 
 /// A solid through outlines at growing heights. All have as many corners, which are joined

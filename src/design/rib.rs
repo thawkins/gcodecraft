@@ -91,7 +91,7 @@ pub fn rib(face: &Face, size: RibSize, around: &[&Mesh]) -> Result<Mesh, String>
         made = made.difference(&RustManifold::from_mesh(mesh)?);
     }
     let mesh = made.to_mesh();
-    if mesh.triangles.is_empty() {
+    if mesh.triangles().is_empty() {
         return Err("There is no room for a rib under this face.".into());
     }
     Ok(mesh)
@@ -135,9 +135,9 @@ mod tests {
         scene.settle(&doc);
         let mesh = scene.body(id).expect("a shape").mesh.clone();
         let down = |t: &[Vec3; 3]| (t[1] - t[0]).cross(t[2] - t[0]).normalized().z;
-        let lowest = (0..mesh.triangles.len())
-            .min_by(|a, b| down(&mesh.triangles[*a]).total_cmp(&down(&mesh.triangles[*b])));
-        let face = Face::of(&mesh.triangles, lowest.expect("a face")).expect("a face");
+        let lowest = (0..mesh.triangles().len())
+            .min_by(|a, b| down(&mesh.triangles()[*a]).total_cmp(&down(&mesh.triangles()[*b])));
+        let face = Face::of(mesh.triangles(), lowest.expect("a face")).expect("a face");
         (mesh, face)
     }
 
@@ -149,7 +149,7 @@ mod tests {
             let bounds = made.bounds();
             assert!(bounds.min.z.abs() < 1e-4);
             // Its top runs along under the face, the gap away from it.
-            let on_top = made.triangles.iter().flatten().filter(|p| p.z > 1.0);
+            let on_top = made.triangles().iter().flatten().filter(|p| p.z > 1.0);
             for p in on_top {
                 let below = (*p - face.middle).dot(face.normal);
                 assert!((below - SIZE.gap).abs() < 1e-3, "{degrees} {below}");

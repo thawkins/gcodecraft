@@ -44,7 +44,7 @@ pub fn parse_obj(text: &str) -> Result<Mesh, String> {
     if triangles.is_empty() {
         return Err("The OBJ file has no faces in it.".into());
     }
-    Ok(Mesh { triangles })
+    Ok(Mesh::new(triangles))
 }
 
 /// Everything in a 3MF file as one mesh.
@@ -53,9 +53,7 @@ pub fn load_3mf(path: &Path) -> Result<Mesh, String> {
 }
 
 fn as_one(objects: Vec<(String, Mesh)>) -> Mesh {
-    Mesh {
-        triangles: objects.into_iter().flat_map(|(_, m)| m.triangles).collect(),
-    }
+    Mesh::joined(objects.into_iter().map(|(_, m)| m))
 }
 
 /// The objects a 3MF file places on the plate, each with its name (empty when it has none)
@@ -330,7 +328,7 @@ fn parse_3mf_objects(
             }
         }
         let name = main.names.get(id).cloned().unwrap_or_default();
-        objects.push((name, Mesh { triangles }));
+        objects.push((name, Mesh::new(triangles)));
     }
     if objects.is_empty() {
         return Err("The 3MF file has no triangles in it.".into());
@@ -373,11 +371,7 @@ pub struct Part {
 
 /// A binary STL file. The format has no names, colours or separate objects.
 pub fn write_stl(parts: &[Part]) -> Vec<u8> {
-    let triangles = parts.iter().flat_map(|p| &p.mesh.triangles);
-    Mesh {
-        triangles: triangles.copied().collect(),
-    }
-    .to_binary_stl()
+    Mesh::joined(parts.iter().map(|p| p.mesh.clone())).to_binary_stl()
 }
 
 /// An OBJ file with an object for each part. Every point carries its colour, which most
@@ -393,22 +387,17 @@ pub fn write_obj(parts: &[Part]) -> Vec<u8> {
             .map(|c| if c.is_whitespace() { '_' } else { c })
             .collect();
         out += &format!("o {name}\n");
-        let mut pieces: Vec<([u8; 3], Mesh)> = Vec::new();
-        for (i, triangle) in part.mesh.triangles.iter().enumerate() {
+        let mut pieces: Vec<([u8; 3], Vec<Triangle>)> = Vec::new();
+        for (i, triangle) in part.mesh.triangles().iter().enumerate() {
             let colour = part.faces.get(i).copied().unwrap_or(part.colour);
             match pieces.iter_mut().find(|(c, _)| *c == colour) {
-                Some((_, piece)) => piece.triangles.push(*triangle),
-                None => pieces.push((
-                    colour,
-                    Mesh {
-                        triangles: vec![*triangle],
-                    },
-                )),
+                Some((_, piece)) => piece.push(*triangle),
+                None => pieces.push((colour, vec![*triangle])),
             }
         }
         for (colour, piece) in pieces {
             let [r, g, b] = colour.map(|c| f32::from(c) / 255.0);
-            let (points, corners) = indexed(&piece);
+            let (points, corners) = indexed(&Mesh::new(piece));
             for p in points.as_chunks::<3>().0 {
                 let [x, y, z] = p.map(|c| c as f32);
                 out += &format!("v {x} {y} {z} {r:.3} {g:.3} {b:.3}\n");
@@ -500,7 +489,7 @@ pub fn write_3mf(parts: &[Part], filaments: &[([u8; 3], u8)]) -> Result<Vec<u8>,
              </part>\n</object>\n"
         );
         // Without its volume PrusaSlicer finds the object empty.
-        let last = part.mesh.triangles.len().saturating_sub(1);
+        let last = part.mesh.triangles().len().saturating_sub(1);
         prusa += &format!(
             "<object id=\"{id}\">\n\
              <metadata type=\"object\" key=\"name\" value=\"{name}\"/>\n\
@@ -578,8 +567,8 @@ mod tests {
     fn obj_face_with_a_bad_corner_is_skipped_not_refanned() {
         let obj = "v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nf 1 2 999 3\nf 1 2 4\n";
         let m = parse_obj(obj).unwrap();
-        assert_eq!(m.triangles.len(), 1, "only the valid face survives");
-        assert_eq!(m.triangles[0][2], Vec3::new(0.0, 1.0, 0.0));
+        assert_eq!(m.triangles().len(), 1, "only the valid face survives");
+        assert_eq!(m.triangles()[0][2], Vec3::new(0.0, 1.0, 0.0));
     }
 
     #[test]
@@ -594,7 +583,7 @@ mod tests {
     fn reads_obj_with_quads_and_slashes() {
         let obj = "v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nf 1/1/1 2/2/2 3/3/3 4/4/4\nf -4 -3 -2\n";
         let m = parse_obj(obj).unwrap();
-        assert_eq!(m.triangles.len(), 3);
+        assert_eq!(m.triangles().len(), 3);
     }
 
     #[test]
@@ -611,8 +600,8 @@ mod tests {
  <build><item objectid="2" transform="1 0 0 0 1 0 0 0 1 100 0 0"/></build>
 </model>"#;
         let m = parse_3mf_model(xml).unwrap();
-        assert_eq!(m.triangles.len(), 1);
-        let v = m.triangles[0][1];
+        assert_eq!(m.triangles().len(), 1);
+        let v = m.triangles()[0][1];
         assert_eq!((v.x, v.y, v.z), (110.0, 0.0, 5.0));
     }
 
@@ -642,8 +631,8 @@ mod tests {
         parts.insert(part_key("3D/3dmodel.model"), main.to_string());
         parts.insert(part_key("3D/Objects/object_1.model"), object.to_string());
         let m = parse_3mf_package("3D/3dmodel.model", &parts).unwrap();
-        assert_eq!(m.triangles.len(), 1, "only the printable item");
-        let v = m.triangles[0][1];
+        assert_eq!(m.triangles().len(), 1, "only the printable item");
+        let v = m.triangles()[0][1];
         assert_eq!((v.x, v.y, v.z), (129.0, 128.0, 11.5));
         // Without the linked part there is nothing to load, and the message says so.
         parts.remove(&part_key("3D/Objects/object_1.model"));
@@ -658,7 +647,11 @@ mod tests {
             return;
         }
         let m = load_3mf(&path).unwrap();
-        assert!(m.triangles.len() > 1000, "{} triangles", m.triangles.len());
+        assert!(
+            m.triangles().len() > 1000,
+            "{} triangles",
+            m.triangles().len()
+        );
         // The same cube as the person's XYZ.stl beside it: the same size.
         let size = m.bounds().size();
         let stl = path.with_file_name("XYZ.stl");
@@ -683,7 +676,7 @@ mod tests {
         w.write_all(br#"<model><resources><object id="1"><mesh><vertices><vertex x="0" y="0" z="0"/><vertex x="1" y="0" z="0"/><vertex x="0" y="1" z="1"/></vertices><triangles><triangle v1="0" v2="1" v3="2"/></triangles></mesh></object></resources><build><item objectid="1"/></build></model>"#).unwrap();
         w.finish().unwrap();
         let m = load_3mf(&path).unwrap();
-        assert_eq!(m.triangles.len(), 1);
+        assert_eq!(m.triangles().len(), 1);
         let _ = std::fs::remove_file(&path);
         let _ = std::fs::remove_dir(&dir);
     }

@@ -61,7 +61,7 @@ impl Edges {
         // The faces met so far whose neighbour over that edge is still to come.
         let mut open: HashMap<[u32; 2], Vec<Face>> = HashMap::new();
         let mut edges = Vec::new();
-        for (t, c) in mesh.triangles.iter().zip(corners.as_chunks::<3>().0) {
+        for (t, c) in mesh.triangles().iter().zip(corners.as_chunks::<3>().0) {
             let face = Face {
                 point: t[0],
                 normal: (t[1] - t[0]).cross(t[2] - t[0]).normalized(),

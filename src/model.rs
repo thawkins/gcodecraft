@@ -2,18 +2,130 @@
 
 use crate::geometry::{Bounds, Vec3};
 use std::path::Path;
+use std::sync::{Mutex, PoisonError};
 
 pub type Triangle = [Vec3; 3];
 
-/// A triangle mesh in millimetres.
-#[derive(Clone, Debug, Default)]
+/// A triangle mesh in millimetres, with the box around it. Its triangles can only change
+/// through what is offered here, so that the box always fits them.
+#[derive(Debug)]
 pub struct Mesh {
-    pub triangles: Vec<Triangle>,
+    triangles: Vec<Triangle>,
+    bounds: Bounds,
+    /// The factors and angles that `bounds_when` was last asked for, and its answer.
+    turned: Mutex<Option<([Vec3; 2], Bounds)>>,
+}
+
+impl Clone for Mesh {
+    fn clone(&self) -> Self {
+        Self::kept(self.triangles.clone(), self.bounds)
+    }
+}
+
+impl Default for Mesh {
+    fn default() -> Self {
+        Self::kept(Vec::new(), Bounds::empty())
+    }
 }
 
 impl Mesh {
+    /// A mesh of these triangles. This is the one time that all of them are gone through
+    /// for the box around them.
+    pub fn new(triangles: Vec<Triangle>) -> Self {
+        let bounds = Bounds::of(triangles.iter().flatten().copied());
+        Self::kept(triangles, bounds)
+    }
+
+    /// A mesh whose maker already knows the exact box around it.
+    pub fn with_bounds(triangles: Vec<Triangle>, bounds: Bounds) -> Self {
+        debug_assert_eq!(bounds, Bounds::of(triangles.iter().flatten().copied()));
+        Self::kept(triangles, bounds)
+    }
+
+    fn kept(triangles: Vec<Triangle>, bounds: Bounds) -> Self {
+        Self {
+            triangles,
+            bounds,
+            turned: Mutex::new(None),
+        }
+    }
+
+    /// All of these as one mesh.
+    pub fn joined(meshes: impl IntoIterator<Item = Self>) -> Self {
+        let mut all = Self::default();
+        for mesh in meshes {
+            all.triangles.extend(mesh.triangles);
+            // The box of an empty mesh is inside out, and would spoil this one.
+            if mesh.bounds.is_valid() {
+                all.bounds.include(mesh.bounds.min);
+                all.bounds.include(mesh.bounds.max);
+            }
+        }
+        all
+    }
+
+    pub fn triangles(&self) -> &[Triangle] {
+        &self.triangles
+    }
+
+    pub fn into_triangles(self) -> Vec<Triangle> {
+        self.triangles
+    }
+
+    /// The box around it.
     pub fn bounds(&self) -> Bounds {
-        Bounds::of(self.triangles.iter().flatten().copied())
+        self.bounds
+    }
+
+    /// The box around it once it is stretched by these factors and then turned by these
+    /// degrees. Turning takes a look at every point; the last answer is remembered.
+    pub fn bounds_when(&self, by: Vec3, turned: Vec3) -> Bounds {
+        if turned == Vec3::default() {
+            return self.bounds.stretched(by);
+        }
+        // What a thread that broke down left behind is an answer or none, both of use.
+        let mut last = self.turned.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((_, bounds)) = last.filter(|(asked, _)| *asked == [by, turned]) {
+            return bounds;
+        }
+        let points = self.triangles.iter().flatten();
+        let bounds = Bounds::of(points.map(|p| p.stretched(by).turned(turned)));
+        *last = Some(([by, turned], bounds));
+        bounds
+    }
+
+    /// The mesh moved by this much.
+    pub fn moved(mut self, by: Vec3) -> Self {
+        self.each(|p| p + by);
+        // Rounding never changes which of two numbers is larger, so this is exact.
+        let bounds = self.bounds.moved(by);
+        Self::kept(self.triangles, bounds)
+    }
+
+    /// The mesh stretched by these factors from the origin. Negative ones mirror it, and
+    /// its faces still look outwards.
+    pub fn stretched(mut self, by: Vec3) -> Self {
+        self.each(|p| p.stretched(by));
+        if (by.x < 0.0) ^ (by.y < 0.0) ^ (by.z < 0.0) {
+            self.triangles.iter_mut().for_each(|t| t.swap(1, 2));
+        }
+        let bounds = self.bounds.stretched(by);
+        Self::kept(self.triangles, bounds)
+    }
+
+    /// The mesh turned by these degrees about the origin: about X, then Y, then Z.
+    pub fn turned(mut self, degrees: Vec3) -> Self {
+        if degrees == Vec3::default() {
+            return self;
+        }
+        self.each(|p| p.turned(degrees));
+        Self::new(self.triangles)
+    }
+
+    fn each(&mut self, change: impl Fn(Vec3) -> Vec3) {
+        for p in self.triangles.iter_mut().flatten() {
+            *p = change(*p);
+        }
     }
 
     /// The surface of all triangles together, in square millimetres.
@@ -23,19 +135,13 @@ impl Mesh {
     }
 
     /// Moves the mesh so its footprint is centred on the origin and it rests on z = 0.
-    pub fn recentred(mut self) -> Self {
+    pub fn recentred(self) -> Self {
         let b = self.bounds();
         if !b.is_valid() {
             return self;
         }
         let c = b.center();
-        let offset = Vec3::new(c.x, c.y, b.min.z);
-        for t in &mut self.triangles {
-            for v in t.iter_mut() {
-                *v = *v - offset;
-            }
-        }
-        self
+        self.moved(Vec3::new(-c.x, -c.y, -b.min.z))
     }
 
     /// Opens an STL, OBJ or 3MF file, judged by its extension.
@@ -110,7 +216,7 @@ impl Mesh {
                 [v(0), v(1), v(2)]
             })
             .collect();
-        Ok(Mesh { triangles })
+        Ok(Mesh::new(triangles))
     }
 
     fn parse_ascii_stl(data: &[u8]) -> Result<Mesh, String> {
@@ -136,7 +242,7 @@ impl Mesh {
                 _ => {}
             }
         }
-        Ok(Mesh { triangles })
+        Ok(Mesh::new(triangles))
     }
 
     /// The mesh as a binary STL file.
@@ -180,7 +286,8 @@ impl Mesh {
             triangles.push([p[q[0]], p[q[1]], p[q[2]]]);
             triangles.push([p[q[0]], p[q[2]], p[q[3]]]);
         }
-        Mesh { triangles }
+        let bounds = Bounds::of([p[0], p[6]]);
+        Mesh::with_bounds(triangles, bounds)
     }
 
     /// A cylinder (or cone when the radii differ) standing on z = 0.
@@ -205,7 +312,7 @@ impl Mesh {
             triangles.push([bottom[i], bottom[j], top[j]]);
             triangles.push([bottom[i], top[j], top[i]]);
         }
-        Mesh { triangles }
+        Mesh::new(triangles)
     }
 }
 
@@ -266,7 +373,7 @@ fn tube(outer: f32, inner: f32, height: f32, sides: usize) -> Mesh {
         triangles.extend([[ot0, ot1, it1], [ot0, it1, it0]]);
         triangles.extend([[ob1, ob0, ib0], [ob1, ib0, ib1]]);
     }
-    Mesh { triangles }
+    Mesh::new(triangles)
 }
 
 /// One model placed on the build plate.
@@ -315,10 +422,6 @@ impl PlacedObject {
         }
     }
 
-    fn rotate(&self, v: Vec3) -> Vec3 {
-        v.turned(self.rotation)
-    }
-
     /// Triangles in plate coordinates; the object always rests on the plate (z = 0).
     pub fn world_triangles(&self) -> Vec<Triangle> {
         let s = self.scale * 0.01;
@@ -326,19 +429,22 @@ impl PlacedObject {
             .mesh
             .triangles
             .iter()
-            .map(|t| t.map(|v| self.rotate(Vec3::new(v.x * s.x, v.y * s.y, v.z * s.z))))
+            .map(|t| t.map(|v| v.stretched(s).turned(self.rotation)))
             .collect();
-        let b = Bounds::of(tris.iter().flatten().copied());
-        if b.is_valid() {
-            let c = b.center();
-            let shift = Vec3::new(self.x - c.x, self.y - c.y, -b.min.z);
-            for t in &mut tris {
-                for v in t.iter_mut() {
-                    *v = *v + shift;
-                }
-            }
+        let shift = self.shift(self.mesh.bounds_when(s, self.rotation));
+        for v in tris.iter_mut().flatten() {
+            *v = *v + shift;
         }
         tris
+    }
+
+    /// How far it goes from where turning left it, with these bounds, to its place.
+    fn shift(&self, turned: Bounds) -> Vec3 {
+        if !turned.is_valid() {
+            return Vec3::default();
+        }
+        let c = turned.center();
+        Vec3::new(self.x - c.x, self.y - c.y, -turned.min.z)
     }
 
     /// Turns the model so its largest flat face rests on the plate. Faces in the same
@@ -480,7 +586,8 @@ impl PlacedObject {
         coplanar_triangles(&self.world_triangles(), i)
     }
     pub fn world_bounds(&self) -> Bounds {
-        Bounds::of(self.world_triangles().iter().flatten().copied())
+        let turned = self.mesh.bounds_when(self.scale * 0.01, self.rotation);
+        turned.moved(self.shift(turned))
     }
 
     /// The outline of the part's footprint on the plate (the convex hull of its points
@@ -537,13 +644,7 @@ impl PlacedObject {
         use crate::cut::CutKeep;
         let (lower, upper) = crate::cut::cut(&self.world_triangles(), z);
         // Upside down: half a turn about X.
-        let upper = Mesh {
-            triangles: upper
-                .triangles
-                .iter()
-                .map(|t| t.map(|v| Vec3::new(v.x, -v.y, -v.z)))
-                .collect(),
-        };
+        let upper = upper.stretched(Vec3::new(1.0, -1.0, -1.0));
         let wanted = [
             (lower, "lower", keep != CutKeep::Upper),
             (upper, "upper", keep != CutKeep::Lower),
@@ -768,7 +869,7 @@ mod tests {
         let mut o = PlacedObject::new("c", Mesh::cube(Vec3::new(1.0, 1.0, 1.0)));
         o.rotation = Vec3::new(0.0, 0.0, 90.0);
         let probe = Vec3::new(1.0, 2.0, 3.0);
-        let before = o.rotate(probe);
+        let before = probe.turned(o.rotation);
         for (axis, expect) in [
             // 90° about world X: (x, y, z) -> (x, -z, y).
             (0, Vec3::new(before.x, -before.z, before.y)),
@@ -779,7 +880,7 @@ mod tests {
         ] {
             let mut turned = o.clone();
             turned.rotation = rotation_turned_about(o.rotation, axis, 90.0);
-            let got = turned.rotate(probe);
+            let got = probe.turned(turned.rotation);
             assert!(
                 (got - expect).length() < 1e-4,
                 "axis {axis}: {got:?} vs {expect:?}"
@@ -832,7 +933,7 @@ mod tests {
                 .iter()
                 .map(|t| t.map(|v| v + Vec3::new(20.0, 0.0, 0.0))),
         );
-        let mut o = PlacedObject::new("pair", Mesh { triangles: tris });
+        let mut o = PlacedObject::new("pair", Mesh::new(tris));
         o.rotation.z = 90.0;
         (o.x, o.y) = (50.0, 0.0);
         let before: Vec<Bounds> = {
@@ -979,12 +1080,7 @@ mod tests {
                 .sum()
         };
         for _ in 0..8 {
-            let mut o = PlacedObject::new(
-                "step",
-                Mesh {
-                    triangles: tris.clone(),
-                },
-            );
+            let mut o = PlacedObject::new("step", Mesh::new(tris.clone()));
             o.lay_flat();
             let on_plate = area_on_plate(&o);
             assert!(
@@ -1004,7 +1100,7 @@ mod tests {
         let (left, right) = (Vec3::new(-5.0, 0.0, 0.0), Vec3::new(5.0, 0.0, 2.0));
         tris.extend(tall.triangles.iter().map(|t| t.map(|v| v + left)));
         tris.extend(short.triangles.iter().map(|t| t.map(|v| v + right)));
-        let mut o = PlacedObject::new("stepped", Mesh { triangles: tris });
+        let mut o = PlacedObject::new("stepped", Mesh::new(tris));
         o.lay_flat();
         let on_plate: f32 = o
             .world_triangles()
@@ -1058,6 +1154,93 @@ mod tests {
         for k in 0..hull.len() {
             let d = hull[k].distance(hull[(k + 1) % hull.len()]);
             assert!(d >= 0.5 - 1e-4, "{d}");
+        }
+    }
+
+    /// A lopsided cloud of triangles, away from the origin.
+    fn cloud() -> Mesh {
+        let p = |i: u32| {
+            let at = |k: u32| ((i * k) % 101) as f32 * 0.317 - 7.3;
+            Vec3::new(at(37), at(53) * 1.7 + 11.0, at(71) * 0.3)
+        };
+        Mesh::new((0..60).map(|i| [p(i), p(i + 7), p(i + 19)]).collect())
+    }
+
+    fn scanned(triangles: &[Triangle]) -> Bounds {
+        Bounds::of(triangles.iter().flatten().copied())
+    }
+
+    #[test]
+    fn test_the_kept_bounds_are_those_of_the_triangles() {
+        let same = |mesh: &Mesh| assert_eq!(mesh.bounds(), scanned(mesh.triangles()));
+        let mesh = cloud();
+        same(&mesh);
+        let mut going = mesh.clone();
+        // Exactly the same, however often it is changed.
+        for i in 0..200 {
+            let i = i as f32;
+            going = going.moved(Vec3::new(0.1 * i, -0.37, 1e-3 * i));
+            same(&going);
+            let by = Vec3::new(1.01, if i % 3.0 == 0.0 { -0.99 } else { 1.003 }, 0.998);
+            going = going.stretched(by);
+            same(&going);
+        }
+        same(&mesh.clone().turned(Vec3::new(10.0, 20.0, 30.0)));
+        same(&mesh.clone().turned(Vec3::default()));
+        same(&Mesh::joined([mesh.clone(), going, Mesh::default()]));
+        same(&mesh.clone().recentred());
+        for shape in SampleShape::ALL {
+            same(&shape.mesh());
+        }
+        // Nothing stays nothing.
+        let nothing = Mesh::default().moved(Vec3::new(1.0, 2.0, 3.0));
+        assert!(!nothing
+            .stretched(Vec3::new(-2.0, 0.0, 1.0))
+            .bounds()
+            .is_valid());
+        assert!(!Mesh::default().bounds().is_valid());
+    }
+
+    #[test]
+    fn test_a_mirrored_mesh_still_faces_outwards() {
+        let volume = |mesh: &Mesh| -> f32 {
+            let part = |[a, b, c]: &Triangle| a.dot(b.cross(*c)) / 6.0;
+            mesh.triangles().iter().map(part).sum()
+        };
+        let cube = || Mesh::cube(Vec3::new(2.0, 3.0, 4.0));
+        for by in [
+            (-1.0, 1.0, 1.0),
+            (-1.0, -1.0, 1.0),
+            (-1.0, -1.0, -1.0),
+            (1.0, 1.0, 1.0),
+        ] {
+            let made = cube().stretched(Vec3::new(by.0, by.1, by.2));
+            assert!((volume(&made) - 24.0).abs() < 1e-3, "{by:?}");
+        }
+    }
+
+    #[test]
+    fn test_an_objects_bounds_are_those_of_its_triangles() {
+        let mut o = PlacedObject::new("cloud", cloud());
+        (o.x, o.y) = (12.3, -4.5);
+        let turns = [(0.0, 0.0, 0.0), (0.0, 0.0, 30.0), (25.0, -70.0, 200.0)];
+        for (x, y, z) in turns {
+            for scale in [
+                Vec3::new(100.0, 100.0, 100.0),
+                Vec3::new(50.0, 130.0, 210.0),
+            ] {
+                (o.rotation, o.scale) = (Vec3::new(x, y, z), scale);
+                // Asked twice: worked out, then remembered.
+                for _ in 0..2 {
+                    assert_eq!(o.world_bounds(), scanned(&o.world_triangles()));
+                }
+                let turned = o.mesh.clone().as_ref().clone();
+                let turned = turned.stretched(scale * 0.01).turned(o.rotation);
+                assert_eq!(
+                    o.mesh.bounds_when(scale * 0.01, o.rotation),
+                    turned.bounds()
+                );
+            }
         }
     }
 }

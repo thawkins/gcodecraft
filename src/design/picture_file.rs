@@ -105,7 +105,7 @@ fn lines(shapes: &[Shape], seen: &Seen) -> Vec<Line> {
             let normal = (t[1] - t[0]).cross(t[2] - t[0]);
             normal.dot(view.eye - t[0]) > 0.0
         };
-        let facing = mesh.triangles.iter().filter(faces_eye);
+        let facing = mesh.triangles().iter().filter(faces_eye);
         triangles.extend(facing.filter_map(|[a, b, c]| Some([place(*a)?, place(*b)?, place(*c)?])));
     }
     let near = triangles.iter().flatten().map(|p| p[2]).fold(0.0, f64::max);

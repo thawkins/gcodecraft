@@ -179,9 +179,7 @@ fn seen_from(plane: &Workplane, mesh: &Mesh) -> Mesh {
         let [x, y, z] = axes.map(|axis| from.dot(axis));
         Vec3::new(x, y, z)
     };
-    Mesh {
-        triangles: mesh.triangles.iter().map(|t| t.map(put)).collect(),
-    }
+    Mesh::new(mesh.triangles().iter().map(|t| t.map(put)).collect())
 }
 
 /// Adds a drawn shape, standing on the workplane.

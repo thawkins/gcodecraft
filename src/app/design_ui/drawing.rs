@@ -788,7 +788,7 @@ mod tests {
             for at in [-4.7, -1.3, 0.2, 2.9, 4.6] {
                 let from = plane.point(Vec3::new(at, at * 0.7, 50.0));
                 let hit =
-                    PlacedObject::face_hit_triangles(&mesh.triangles, from, plane.normal() * -1.0);
+                    PlacedObject::face_hit_triangles(mesh.triangles(), from, plane.normal() * -1.0);
                 assert!(hit.is_none(), "{lean} {heading} {at}: {hit:?}");
             }
         }

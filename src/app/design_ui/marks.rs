@@ -102,7 +102,7 @@ impl DesignTab {
     /// Notes what is under a right click, for the menu.
     pub(super) fn note_clicked(&mut self, cam: &Camera, rect: egui::Rect, at: egui::Pos2) {
         let face = view::pick(cam, rect, &self.doc, &self.scene, at).and_then(|hit| {
-            let shape = &self.scene.body(hit.body)?.mesh.triangles;
+            let shape = &self.scene.body(hit.body)?.mesh.triangles();
             Some((hit, Face::of(shape, hit.triangle)?))
         });
         let place = match &face {

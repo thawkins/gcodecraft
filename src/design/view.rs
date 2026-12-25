@@ -66,7 +66,7 @@ pub fn pick(cam: &Camera, rect: Rect, doc: &DesignDoc, scene: &Scene, at: Pos2) 
             .shown(doc.design())
             .filter(|(_, shape)| meets(&shape.bounds, eye, dir))
             .filter_map(|(body, shape)| {
-                let hit = PlacedObject::face_hit_triangles(&shape.mesh.triangles, eye, dir);
+                let hit = PlacedObject::face_hit_triangles(shape.mesh.triangles(), eye, dir);
                 hit.map(|(triangle, along)| {
                     let point = eye + dir * along;
                     let body = body.id;
@@ -279,7 +279,7 @@ pub fn draw(
             solids.push(Solid {
                 triangles: match view.opened.and_then(|o| o.solids.get(&body.id)) {
                     Some(left) => left,
-                    None => &shape.mesh.triangles,
+                    None => shape.mesh.triangles(),
                 },
                 color: colour(body),
             });

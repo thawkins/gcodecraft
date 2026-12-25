@@ -50,7 +50,7 @@ impl DesignTab {
                 return Some(hit.point);
             }
             let shape = self.scene.body(hit.body)?;
-            let face = Face::of(&shape.mesh.triangles, hit.triangle)?;
+            let face = Face::of(shape.mesh.triangles(), hit.triangle)?;
             let reach = REACH_POINTS * cam.world_per_pixel(hit.point, rect);
             Some(landmark(&shape.edges.straight(), &face, hit.point, reach))
         };

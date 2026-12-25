@@ -397,7 +397,7 @@ pub fn clearances(subjects: &[Subject], stop: &AtomicBool) -> Result<Vec<Clearan
                 },
                 overlap: if collide { overlap } else { 0.0 },
                 marked: match collide {
-                    true => both.to_mesh().triangles,
+                    true => both.to_mesh().into_triangles(),
                     false => Vec::new(),
                 },
             });

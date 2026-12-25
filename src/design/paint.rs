@@ -115,7 +115,7 @@ impl<'a> Skin<'a> {
     fn of(mesh: &'a Mesh) -> Self {
         let (_, corners) = indexed(mesh);
         let mut open: HashMap<[u32; 2], Vec<(usize, usize)>> = HashMap::new();
-        let mut beside = vec![[None; 3]; mesh.triangles.len()];
+        let mut beside = vec![[None; 3]; mesh.triangles().len()];
         for (t, c) in corners.as_chunks::<3>().0.iter().enumerate() {
             for side in 0..3 {
                 let ends = [c[side], c[(side + 1) % 3]];
@@ -130,8 +130,8 @@ impl<'a> Skin<'a> {
         }
         let normal = |t: &Triangle| (t[1] - t[0]).cross(t[2] - t[0]).normalized();
         Self {
-            triangles: &mesh.triangles,
-            normals: mesh.triangles.iter().map(normal).collect(),
+            triangles: mesh.triangles(),
+            normals: mesh.triangles().iter().map(normal).collect(),
             beside,
             reach: 0.05 * mesh.bounds().size().length() + 0.05,
         }
@@ -197,7 +197,7 @@ impl<'a> Skin<'a> {
 /// painted there. The places are given as they are on the plate.
 pub fn colours(mesh: &Mesh, plain: Colour, paint: &[Paint]) -> Vec<Colour> {
     if paint.is_empty() {
-        return vec![plain; mesh.triangles.len()];
+        return vec![plain; mesh.triangles().len()];
     }
     Skin::of(mesh).colours(plain, paint)
 }
@@ -205,7 +205,7 @@ pub fn colours(mesh: &Mesh, plain: Colour, paint: &[Paint]) -> Vec<Colour> {
 /// The triangles of a finished shape sorted by colour, painted as in `colours`.
 pub fn pieces(mesh: &Mesh, plain: Colour, paint: &[Paint]) -> Vec<(Colour, Vec<Triangle>)> {
     let mut pieces: Vec<(Colour, Vec<Triangle>)> = Vec::new();
-    for (triangle, colour) in mesh.triangles.iter().zip(colours(mesh, plain, paint)) {
+    for (triangle, colour) in mesh.triangles().iter().zip(colours(mesh, plain, paint)) {
         match pieces.iter_mut().find(|(c, _)| *c == colour) {
             Some((_, piece)) => piece.push(*triangle),
             None => pieces.push((colour, vec![*triangle])),
@@ -217,7 +217,7 @@ pub fn pieces(mesh: &Mesh, plain: Colour, paint: &[Paint]) -> Vec<(Colour, Vec<T
 /// The triangles that painting at this one would colour.
 pub fn region(mesh: &Mesh, triangle: usize, flat: bool) -> Vec<Triangle> {
     let region = Skin::of(mesh).region(triangle, flat).into_iter();
-    region.map(|t| mesh.triangles[t]).collect()
+    region.map(|t| mesh.triangles()[t]).collect()
 }
 
 /// The point of a triangle that is nearest to `p`.
@@ -290,12 +290,9 @@ mod tests {
         let mesh = body.placed_mesh();
         let colours = colours(&mesh, body.colour, &body.place_paint(&body.paint));
         [RED, GREEN].map(|colour| {
-            let painted = mesh.triangles.iter().zip(&colours);
+            let painted = mesh.triangles().iter().zip(&colours);
             let triangles = painted.filter(|(_, c)| **c == colour).map(|(t, _)| *t);
-            let mesh = Mesh {
-                triangles: triangles.collect(),
-            };
-            mesh.area()
+            Mesh::new(triangles.collect()).area()
         })
     }
 
@@ -359,7 +356,7 @@ mod tests {
         };
         let mesh = body(round).placed_mesh();
         let side = mesh
-            .triangles
+            .triangles()
             .iter()
             .find(|t| t.iter().any(|p| p.z != t[0].z));
         let [a, b, c] = *side.expect("a side");

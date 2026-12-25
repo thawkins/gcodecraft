@@ -45,8 +45,8 @@ pub trait Kernel: Sized {
 pub fn indexed(mesh: &Mesh) -> (Vec<f64>, Vec<u32>) {
     let mut seen: HashMap<[u32; 3], u32> = HashMap::new();
     let mut points = Vec::new();
-    let mut corners = Vec::with_capacity(mesh.triangles.len() * 3);
-    for v in mesh.triangles.iter().flatten() {
+    let mut corners = Vec::with_capacity(mesh.triangles().len() * 3);
+    for v in mesh.triangles().iter().flatten() {
         // Adding zero makes -0.0 and 0.0 the same key.
         let key = [v.x, v.y, v.z].map(|c| (c + 0.0).to_bits());
         let next = seen.len() as u32;
@@ -75,9 +75,7 @@ fn soup(points: &[f64], stride: usize, corners: impl Iterator<Item = usize>) -> 
     // Points very near each other can fall together, which leaves triangles without a
     // surface. The others still close without them.
     let triangles = corners.as_chunks::<3>().0.iter().copied();
-    Mesh {
-        triangles: triangles.filter(|t| !has_no_surface(t)).collect(),
-    }
+    Mesh::new(triangles.filter(|t| !has_no_surface(t)).collect())
 }
 
 /// Whether a mesh closes off a space: it is not empty, and every edge is walked as often
@@ -197,11 +195,8 @@ mod tests {
     use std::time::Instant;
 
     /// A mesh moved by (x, y, z).
-    fn at(mut mesh: Mesh, x: f32, y: f32, z: f32) -> Mesh {
-        for v in mesh.triangles.iter_mut().flatten() {
-            *v = *v + Vec3::new(x, y, z);
-        }
-        mesh
+    fn at(mesh: Mesh, x: f32, y: f32, z: f32) -> Mesh {
+        mesh.moved(Vec3::new(x, y, z))
     }
 
     /// A box with its lowest corner at (x, y, z).
@@ -247,7 +242,7 @@ mod tests {
                 }
             }
         }
-        Mesh { triangles }
+        Mesh::new(triangles)
     }
 
     /// Checks the f32 triangles the slicer would get.
@@ -329,12 +324,13 @@ mod tests {
     }
 
     fn rejects_open_mesh<K: Kernel>() {
-        let mut open = block(0.0, 0.0, 0.0, [20.0; 3]);
-        open.triangles.pop();
-        assert!(K::from_mesh(&open).is_err());
-        let mut doubled = block(0.0, 0.0, 0.0, [20.0; 3]);
-        doubled.triangles.push(doubled.triangles[0]);
-        assert!(K::from_mesh(&doubled).is_err());
+        let block = || block(0.0, 0.0, 0.0, [20.0; 3]).into_triangles();
+        let mut open = block();
+        open.pop();
+        assert!(K::from_mesh(&Mesh::new(open)).is_err());
+        let mut doubled = block();
+        doubled.push(doubled[0]);
+        assert!(K::from_mesh(&Mesh::new(doubled)).is_err());
     }
 
     fn same_result_every_time<K: Kernel>() {
@@ -342,7 +338,7 @@ mod tests {
             let a: K = solid(ball(20.0, 48));
             let b = solid(at(ball(20.0, 48), 7.0, 3.0, 1.0));
             let c = solid(at(Mesh::cylinder(4.0, 4.0, 60.0, 64), 0.0, 0.0, -30.0));
-            a.difference(&b).union(&c).to_mesh().triangles
+            a.difference(&b).union(&c).to_mesh().into_triangles()
         };
         assert!(run() == run());
     }
@@ -350,7 +346,7 @@ mod tests {
     /// Spec NFR-2: two bodies of up to 100k triangles within 2 s.
     fn large_operands<K: Kernel>() {
         let (a, b) = (ball(20.0, 150), at(ball(20.0, 150), 7.0, 3.0, 1.0));
-        let count = a.triangles.len();
+        let count = a.triangles().len();
         let start = Instant::now();
         let result = solid::<K>(a).difference(&solid(b)).to_mesh();
         let took = start.elapsed();
@@ -361,14 +357,14 @@ mod tests {
 
     /// Two shapes at odd angles: |A - B| + |A and B| = |A|, and |A or B| follows.
     fn volumes_add_up<K: Kernel>() {
-        let mut turned = Mesh::cube(Vec3::new(15.0, 15.0, 15.0));
-        for v in turned.triangles.iter_mut().flatten() {
+        let mut turned = Mesh::cube(Vec3::new(15.0, 15.0, 15.0)).into_triangles();
+        for v in turned.iter_mut().flatten() {
             let (s, c) = 0.7_f32.sin_cos();
             *v = Vec3::new(v.x * c - v.y * s, v.x * s + v.y * c, v.z);
             *v = Vec3::new(v.x, v.y * c - v.z * s + 3.0, v.y * s + v.z * c + 2.0);
         }
         let a: K = solid(ball(12.0, 32));
-        let b = solid(turned);
+        let b = solid(Mesh::new(turned));
         let (cut, both) = (a.difference(&b), a.intersection(&b));
         assert_solid(&cut, a.volume() - both.volume());
         assert_solid(&a.union(&b), a.volume() + b.volume() - both.volume());

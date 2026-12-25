@@ -384,7 +384,7 @@ mod tests {
             let sizes = [("teeth", teeth), ("module", module), ("bore", 2.0)];
             let gear = solid(&SPUR, &sizes);
             let mesh = gear.to_mesh();
-            let radii = mesh.triangles.iter().flatten().map(|p| p.x.hypot(p.y));
+            let radii = mesh.triangles().iter().flatten().map(|p| p.x.hypot(p.y));
             let outer = f64::from(radii.fold(0.0, f32::max));
             assert!((2.0 * outer - module * (teeth + 2.0)).abs() < 1e-3);
             // A ring at the pitch line is cut into as many pieces as there are teeth.
@@ -413,7 +413,7 @@ mod tests {
 
     fn largest_radius(solid: &Solid) -> f64 {
         let mesh = solid.to_mesh();
-        let radii = mesh.triangles.iter().flatten().map(|p| p.x.hypot(p.y));
+        let radii = mesh.triangles().iter().flatten().map(|p| p.x.hypot(p.y));
         f64::from(radii.fold(0.0, f32::max))
     }
 

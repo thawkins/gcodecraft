@@ -483,9 +483,9 @@ impl GcodeCraftApp {
         self.object_draw_cache.clear();
     }
 
-    /// Object `i`'s box on the plate (from its placed triangles).
+    /// Object `i`'s box on the plate.
     fn object_bounds(&self, i: usize) -> crate::geometry::Bounds {
-        crate::geometry::Bounds::of(self.plate[i].iter().flatten().copied())
+        self.objects[i].world_bounds()
     }
 
     fn refresh_object(&mut self, i: usize) {
@@ -2787,7 +2787,7 @@ fn object_fingerprint(o: &PlacedObject) -> String {
         o.y,
         o.rotation,
         o.scale,
-        o.mesh.triangles.len(),
+        o.mesh.triangles().len(),
         o.extruder,
         o.overrides,
         o.ranges,
@@ -3130,14 +3130,14 @@ mod tests {
     #[test]
     fn test_split_selected_object_into_its_pieces() {
         let mut app = GcodeCraftApp::for_tests();
-        let mut tris = Mesh::cube(Vec3::new(10.0, 10.0, 10.0)).triangles;
+        let mut tris = Mesh::cube(Vec3::new(10.0, 10.0, 10.0)).into_triangles();
         tris.extend(
             Mesh::cube(Vec3::new(4.0, 4.0, 4.0))
-                .triangles
+                .triangles()
                 .iter()
                 .map(|t| t.map(|v| v + Vec3::new(20.0, 0.0, 0.0))),
         );
-        app.add_object(PlacedObject::new("pair", Mesh { triangles: tris }));
+        app.add_object(PlacedObject::new("pair", Mesh::new(tris)));
         app.note_changes(true);
         app.apply_to_selected(ObjectAction::Split);
         assert_eq!(app.status, "Split pair into 2 objects.");
@@ -3201,11 +3201,12 @@ mod tests {
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/temp/repair-import");
         std::fs::create_dir_all(&dir).unwrap();
         // A cube with one side missing and another side turned inside out.
-        let mut broken = Mesh::cube(Vec3::new(20.0, 20.0, 20.0));
-        broken.triangles.drain(6..8);
-        for t in &mut broken.triangles[4..6] {
+        let mut broken = Mesh::cube(Vec3::new(20.0, 20.0, 20.0)).into_triangles();
+        broken.drain(6..8);
+        for t in &mut broken[4..6] {
             t.swap(1, 2);
         }
+        let broken = Mesh::new(broken);
         let path = dir.join("broken.stl");
         std::fs::write(&path, broken.to_binary_stl()).unwrap();
         let clean = dir.join("clean.stl");
@@ -3221,7 +3222,7 @@ mod tests {
             app.status,
             "Added 1 model. Repaired broken: flipped 2 faces, closed 1 hole."
         );
-        assert_eq!(app.objects[0].mesh.triangles.len(), 12);
+        assert_eq!(app.objects[0].mesh.triangles().len(), 12);
         // A clean model says nothing about repairs.
         app.load_paths(&[clean]);
         assert_eq!(app.status, "Added 1 model.");

@@ -2568,7 +2568,7 @@ mod tests {
     /// A box `size` with its bottom face centred on `at`.
     fn box_at(size: Vec3, at: Vec3) -> Vec<Triangle> {
         Mesh::cube(size)
-            .triangles
+            .triangles()
             .iter()
             .map(|t| t.map(|v| v + at))
             .collect()
@@ -3631,7 +3631,7 @@ mod tests {
             PlacedObject::new("post", Mesh::cylinder(4.0, 4.0, 5.0, 48)).world_triangles();
         tris.extend(
             Mesh::cylinder(4.0, 9.8, 10.0, 48)
-                .triangles
+                .triangles()
                 .iter()
                 .map(|t| t.map(|v| v + Vec3::new(0.0, 0.0, 5.0))),
         );
