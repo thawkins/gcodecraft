@@ -110,7 +110,7 @@ fn carried(body: &Body, from: &Body, to: &Body) -> Body {
         if let BodyKind::Relief(_) = body.kind {
             // It gets lighter or darker with its size, and has a least height.
             let taller = body.kind.size().z - wanted.z;
-            lift = Vec3::new(0.0, 0.0, taller / 2.0).turned(body.rotation);
+            lift = Vec3::new(0.0, 0.0, taller / 2.0 * standing(&body)).turned(body.rotation);
         }
     }
     let from_middle = (body.position - from.position) * by + lift;
@@ -341,6 +341,16 @@ fn keep_larger(a: &mut f32, b: &mut f32) {
     }
 }
 
+/// Which of its own sides a body stands on: 1 for its bottom, -1 when it is upside down.
+fn standing(body: &Body) -> f32 {
+    let up = Vec3::new(0.0, 0.0, 1.0).turned(body.rotation);
+    if up.z < 0.0 {
+        -1.0
+    } else {
+        1.0
+    }
+}
+
 /// Gives the body this size, growing towards `side` (-1, 0 or 1 in each of its own
 /// directions) so that its other side stays where it is.
 pub(super) fn resize(body: &mut Body, size: Vec3, side: Vec3) {
@@ -348,8 +358,8 @@ pub(super) fn resize(body: &mut Body, size: Vec3, side: Vec3) {
     body.kind = body.kind.with_size(size);
     let grown = body.kind.size() - before;
     let up = match body.kind {
-        // It gets lighter or darker with its width, and its foot stays where it is.
-        BodyKind::Relief(_) if side.z == 0.0 => 1.0,
+        // It gets lighter or darker with its width, and stays on what it stands on.
+        BodyKind::Relief(_) if size.z == before.z => standing(body),
         BodyKind::Relief(_)
         | BodyKind::Primitive(_)
         | BodyKind::Mesh(_)

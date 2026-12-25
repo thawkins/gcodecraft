@@ -855,14 +855,10 @@ impl BodyKind {
                     Self::Relief(_) => by.x == by.y,
                     Self::Part(_) => false,
                 };
-        let made = fits.then(|| self.with_size(scaled(self.size(), by)))?;
-        if let Self::Relief(_) = self {
-            // Its heights have limits, and other samples can make it lighter or darker.
-            const WITHIN_MM: f32 = 1e-3;
-            let off = made.size() - scaled(self.size(), by);
-            return (off.length() < WITHIN_MM).then_some(made);
+        if let Self::Relief(relief) = self {
+            return relief.stretched(by).filter(|_| fits).map(Self::Relief);
         }
-        Some(made)
+        fits.then(|| self.with_size(scaled(self.size(), by)))
     }
 }
 

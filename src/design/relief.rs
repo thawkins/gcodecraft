@@ -343,6 +343,22 @@ impl Relief {
         })
     }
 
+    /// The same samples stretched by these factors, of which X and Y are the same; `None`
+    /// when its settings would leave their range.
+    pub(super) fn stretched(&self, by: Vec3) -> Option<Self> {
+        let (across, up) = (f64::from(by.x), f64::from(by.z));
+        let now = self.settings;
+        let wanted = Settings {
+            x: now.x * across,
+            low: now.low * up,
+            high: now.high * up,
+            ppi: now.ppi / across,
+            ..now
+        };
+        let made = self.with(wanted);
+        (*made.settings() == wanted && made.grid.across == self.grid.across).then_some(made)
+    }
+
     /// The points of the top, in rows from the back, with the relief's middle at the origin.
     fn top(&self) -> impl Iterator<Item = Vec3> + '_ {
         let half = self.size() * 0.5;
@@ -722,11 +738,18 @@ pub mod tests {
 
     #[test]
     fn test_the_foot_stays_when_a_side_is_dragged() {
-        for side in [Vec3::new(1.0, 0.0, 0.0), Vec3::new(-1.0, -1.0, 0.0)] {
+        let sides = [
+            // A side, and an upper and a lower corner.
+            Vec3::new(1.0, 0.0, 0.0),
+            Vec3::new(-1.0, -1.0, 1.0),
+            Vec3::new(1.0, -1.0, -1.0),
+        ];
+        for (side, tilt) in sides.into_iter().flat_map(|s| [(s, 0.0), (s, 180.0)]) {
             for wide in [30.0, 170.0] {
                 let mut design = Design::default();
                 let id = design.add_relief("Lines".into(), line_art());
                 let body = design.body_mut(id).expect("the relief");
+                body.rotation.x = tilt;
                 let was = body.kind.size();
                 let by = wide / was.x;
                 let size = Vec3::new(was.x * by, was.y * by, was.z);
@@ -736,7 +759,7 @@ pub mod tests {
                     "lighter or darker"
                 );
                 let low = body.bounds().min.z;
-                assert!(low.abs() < 1e-4, "{side:?} {wide}: {low}");
+                assert!(low.abs() < 1e-4, "{side:?} {tilt} {wide}: {low}");
             }
         }
     }
@@ -758,7 +781,14 @@ pub mod tests {
 
     #[test]
     fn test_ungrouping_leaves_a_relief_as_it_was_seen() {
-        for by in [0.1, 1.0, 30.0] {
+        // A tenth is too low, and 30 times too wide.
+        for (by, kept) in [
+            (0.1, false),
+            (0.5, true),
+            (1.0, true),
+            (1.2, true),
+            (30.0, false),
+        ] {
             let mut design = Design::default();
             let id = design.add_relief("Lines".into(), line_art());
             let block = design.add_primitive(Primitive::DEFAULTS[0]);
@@ -775,8 +805,8 @@ pub mod tests {
                 (size - wanted).length() < 1e-3 * by.max(1.0),
                 "{by}: {size:?} {wanted:?}"
             );
-            let kept = matches!(body.expect("it").kind, BodyKind::Relief(_));
-            assert_eq!(kept, by == 1.0);
+            let relief = matches!(body.expect("it").kind, BodyKind::Relief(_));
+            assert_eq!(relief, kept, "{by}");
         }
     }
 }
