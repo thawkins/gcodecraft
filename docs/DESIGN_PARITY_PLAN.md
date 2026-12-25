@@ -33,7 +33,7 @@ P3 to P16 were compared with the code at `c18a11d` (main `0c2ebef` merged). What
 | P13 Hatches | Done, as a way to make a solid from a sketch |
 | P14 Print settings in Design | Done |
 | P15 SVG and DXF | Done, for the kinds of content main left out |
-| P16 Acceptance and documents | Smaller |
+| P16 Acceptance and documents | Done |
 | P17 Tree supports in Prepare | Done; added 2026-12-25 at the user's request |
 | P18 Shorter Properties card | Done; added 2026-12-25 at the user's request |
 
@@ -605,11 +605,13 @@ A symbol is not cut off at its edge, and its `refX` and `refY` are not used.
 **Files:**
 - Modify: `docs/DESIGN_TAB_SPEC.md`, `docs/DESIGN_PARITY_SPEC.md`, `SPEC.md`, `README.md`, `QUICKSTART.md`, `CHANGELOG.md`
 
-- [ ] **Step 1:** Add tests `test_pa1_...` to `test_pa7_...` that build each scenario of spec section 10 through the public operations. PA1, PA3 and PA6 also slice.
-- [ ] **Step 2:** Run `timeout 1500 cargo nextest run`. Expected: PASS, with no existing test changed.
-- [ ] **Step 3:** Go through spec sections 3, 5 and 6 row by row in the running program. Fix a row that is wrong, or correct the spec.
-- [ ] **Step 4:** Apply spec section 9 to the parent specification, and update the user documents.
-- [ ] **Step 5:** Commit: `docs: describe the Design tab's gcodekit6 tools`.
+- [x] **Step 1:** Add tests `test_pa1_...` to `test_pa7_...` that build each scenario of spec section 10 through the public operations. PA1, PA3 and PA6 also slice.
+- [x] **Step 2:** Run `timeout 1500 cargo nextest run`. Expected: PASS, with no existing test changed.
+- [x] **Step 3:** Go through spec sections 3, 5 and 6 row by row in the running program. Fix a row that is wrong, or correct the spec.
+- [x] **Step 4:** Apply spec section 9 to the parent specification, and update the user documents.
+- [x] **Step 5:** Commit: `docs: describe the Design tab's gcodekit6 tools`.
+
+**What it showed:** PA1 found a fault that was in main's slicer already: `order_open_paths` lost every line of a small solid area far from the nozzle, so the pocket had no floor. Fixed on its own, with `test_no_line_is_lost_when_the_nozzle_is_far_from_all_of_them`.
 
 ---
 

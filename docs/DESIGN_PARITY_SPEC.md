@@ -1,6 +1,6 @@
 # Design tab: gcodekit6 Designer parity specification
 
-Status: approved 2026-12-24, and fitted to `main` the same day (main `0c2ebef`, gcodekit6
+Status: built, 2026-12-25. Approved 2026-12-24, and fitted to `main` the same day (main `0c2ebef`, gcodekit6
 `2.0.0-alpha.11` at `03307142`). Main's own Design tab does much of what this document asked
 for; where it does, main's way applies. "Main" in the tables means that it is there already, and
 P2 to P15 name the task of the plan that adds or added it.
@@ -317,6 +317,8 @@ letters. No font file is added.
 
 ## 9. Changes to the existing specification
 
+These are in the parent specification now.
+
 | Item | Change |
 |---|---|
 | FR-2.3 | Body kinds gain relief (P12, done) |
@@ -326,6 +328,8 @@ letters. No font file is added.
 | Section 3.5 | The tool strip gains Draw |
 
 ## 10. Acceptance
+
+The tests `test_pa1_...` to `test_pa7_...` in `src/app/design_ui/parity.rs` do these.
 
 | ID | Scenario | Pass condition |
 |---|---|---|

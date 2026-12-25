@@ -20,7 +20,8 @@ finished designs are saved in the project and sent to Prepare as plate objects. 
 specification is [docs/DESIGN_TAB_SPEC.md](docs/DESIGN_TAB_SPEC.md) and its plan is
 [docs/DESIGN_TAB_PLAN.md](docs/DESIGN_TAB_PLAN.md). All of the
 plan's milestones (M0 to M7) are built; the specification's appendix says what the tab
-does not have.
+does not have. It also has the shapes, properties and tools of the gcodekit6 Designer, as
+printable solids: see [docs/DESIGN_PARITY_SPEC.md](docs/DESIGN_PARITY_SPEC.md).
 
 Pushing a `v<version>` tag matching `Cargo.toml` builds Linux x86_64 packages and
 archive, a macOS arm64 archive, and Windows x86_64 packages and archive, then

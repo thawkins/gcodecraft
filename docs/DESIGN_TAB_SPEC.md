@@ -8,7 +8,7 @@ package (https://github.com/henmedia/layerling), implemented natively in Rust
 and styled to match GcodeCraft. The implementation plan is in
 [DESIGN_TAB_PLAN.md](DESIGN_TAB_PLAN.md).
 The gcodekit6 object types, properties and tools are added by
-[DESIGN_PARITY_SPEC.md](DESIGN_PARITY_SPEC.md); its section 9 lists what it changes here.
+[DESIGN_PARITY_SPEC.md](DESIGN_PARITY_SPEC.md); its section 9 lists what it changed here.
 
 Related documents: [SPEC.md](../SPEC.md), [FEATURES.md](../FEATURES.md),
 [README.md](../README.md), [MECHANICS.md](../MECHANICS.md),
@@ -193,6 +193,7 @@ Left floating tool strip, styled like Prepare's `tool_bar`
 | Select | F1/Esc | pick, box-less selection, multi-select with Ctrl/Shift |
 | Move | M | drag on the workplane; Z arrow moves vertically |
 | Scale | S | corner handles scale uniformly, face handles scale one axis; Ctrl toggles uniform / per-axis |
+| Draw | D | drag a flat shape out on the plate or the workplane, as a solid or as a pocket |
 | Rotate | R | rings around X/Y/Z, 15 degree steps; hold Ctrl for free rotation |
 | Face | F | pick a face to lay the selection down on, or to place a new shape / workplane |
 | Workplane | W | place the workplane on a face or base plane, offset it |
@@ -285,7 +286,7 @@ Priority is the milestone in the plan (M0-M7). "M7+" means polish or deferred.
 |---|---|---|
 | FR-2.1 | A design holds plates, bodies, groups, features, sketches, workplanes, guides, reference points and notes, each with stable ids. | M0 |
 | FR-2.2 | Every body has: id, name, kind, parameters, transform (position, rotation, scale as required by kind), colour, hole flag, visible flag, locked flag. | M0 |
-| FR-2.3 | Body kinds: primitive, imported mesh, sketch-derived solid and generated part. | M0/M4/M5 |
+| FR-2.3 | Body kinds: primitive, imported mesh, sketch-derived solid, generated part and relief (a height map of a picture). | M0/M4/M5, relief in parity P12 |
 | FR-2.4 | Loading or editing rejects duplicate ids, dangling references and feature cycles without panicking; the offending item is reported. | M0 |
 | FR-2.5 | Limits: at most 2000 bodies per design, group nesting depth 32, 2 million triangles per evaluated body; exceeding a limit gives an error, not a hang. | M1 |
 | FR-2.6 | Several design plates exist; the active plate's bed outline is the current printer's bed; bodies belong to the plate they stand on. | M0/M6 |
@@ -298,7 +299,7 @@ Priority is the milestone in the plan (M0-M7). "M7+" means polish or deferred.
 | FR-3.1 | Primitives with exact parameters: Box (X, Y, Z), Cylinder (radius/diameter, height, sides), Cone (bottom and top radius, height), Sphere (radius/diameter), Tube (outer and inner radius, height), Torus (outer radius, tube radius), Wedge (X, Y, Z), Prism/Pyramid (base, sides, height). | M1 |
 | FR-3.2 | A Shapes card lists available shapes as buttons with icons; clicking adds the shape at the plate centre or the active workplane, selected, with default size. | M1 |
 | FR-3.3 | An imported STL, OBJ or 3MF becomes a mesh body; mesh repair (`repair::repair`) runs on import and reports what changed. | M1 |
-| FR-3.4 | A helper library of parametric parts and tools: Gridfinity bins and baseplates, hole patterns, springs, vases, name tags, text and text along a curve, cookie cutters, molds, fan parts, patterns/stencils. | M5 |
+| FR-3.4 | A helper library of parametric parts and tools: Gridfinity bins and baseplates, hole patterns, springs, vases, name tags, text and text along a curve, cookie cutters, molds, fan parts, patterns/stencils. The flat shapes (rectangle or slot, circle, ellipse, line, triangle, polygon), sprockets, timing pulleys and L- and U-brackets are among them. | M5, parity P2 and P3 |
 | FR-3.5 | A shape can be saved to the library as a reusable custom shape and inserted again. | M7 |
 
 ### 4.4 Viewport and picking
@@ -364,7 +365,7 @@ Priority is the milestone in the plan (M0-M7). "M7+" means polish or deferred.
 | FR-8.4 | Revolve turns a profile about a chosen axis by an angle; sweep follows a path; loft connects profiles. | M4 |
 | FR-8.5 | Sketch dimensions and constraints (length, angle, coincidence, equal) can be edited and the sketch re-solves. | M4 |
 | FR-8.6 | A photo or image can be placed as an underlay on the workplane and traced into sketch lines. | M4 |
-| FR-8.7 | SVG and DXF files import as sketch profiles (curves approximated within a tolerance, arcs kept where possible). | M4 |
+| FR-8.7 | SVG and DXF files import as sketch profiles (curves approximated within a tolerance, arcs kept where possible). DXF ellipses, splines and blocks and SVG `use` are read too. | M4, parity P15 |
 
 ### 4.9 Fitting-part generators
 
@@ -419,7 +420,7 @@ Priority is the milestone in the plan (M0-M7). "M7+" means polish or deferred.
 |---|---|---|
 | FR-13.1 | A "Send to Prepare" button at the bottom right of the Design view, below "Slice plate", performs the handoff; pressing Slice on the Design tab sends first and then slices. | M1 |
 | FR-13.2 | Handoff evaluates the active design plate (or all plates when chosen), turns each solid into a `Mesh` and a `PlacedObject`, and maps design plate n to Prepare plate n, creating missing Prepare plates at the current printer bed. | M1 |
-| FR-13.3 | Objects previously sent from the same design plate are replaced, carrying over their Prepare-side overrides, height ranges and modifiers; other Prepare objects are untouched. The whole handoff is recorded as one step in the Prepare undo history, so Ctrl+Z in Prepare restores the previous objects. | M1 |
+| FR-13.3 | Objects previously sent from the same design plate are replaced, carrying over their Prepare-side overrides, height ranges and modifiers; other Prepare objects are untouched. A print setting made on the shape in Design wins over the Prepare value of the same setting. The whole handoff is recorded as one step in the Prepare undo history, so Ctrl+Z in Prepare restores the previous objects. | M1 |
 | FR-13.4 | Handoff is refused, with a reason shown in Design and nothing changed in Prepare, when evaluation is incomplete, a body is invalid, or a result mesh is not watertight. | M1 |
 | FR-13.5 | Sent objects record their source (design plate and body ids) in `PlacedObject` and in the project, so a re-send updates them in place. | M1 |
 | FR-13.6 | Sent objects behave as ordinary Prepare objects: arrange, move, scale, rotate, lay flat, cut, split, per-object overrides and modifiers all work unchanged. | M1 |
