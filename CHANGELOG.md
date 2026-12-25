@@ -115,6 +115,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- DXF outlines that were smoothed in the drawing program are read without the frame of
+  points they were made from, and shapes in SVG files can be sized in percent. Drawings
+  whose blocks or `use` copies would take minutes to go through are refused with a reason.
+- Nothing can be added beside a design that could not be read until a new one is started;
+  it was left out of the saved project.
+- Keys no longer change the project behind the "Save changes?" question.
 - Small solid areas are printed wherever they are on a layer, such as the floor of a pocket
   in the middle of a plate. When the nozzle was farther from such an area than the area is
   wide, its lines were left out, and the pocket had no floor.

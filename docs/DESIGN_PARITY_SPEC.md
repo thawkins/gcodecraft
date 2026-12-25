@@ -236,7 +236,7 @@ Rules at handoff:
 | Zoom | + and - | Same, P11, done |
 | Fit | F | No key at first: F picks the Face tool |
 
-Every command's keys can be changed in the command search.
+The keys of every command but Undo and Redo can be changed in the command search.
 
 ### 6.4 Files
 
@@ -308,7 +308,8 @@ More than 2000 lines is refused with a message.
 | Reliefs | A new `BodyKind::Relief` with main's `Picture`, which the project file already stores |
 | Print settings | `Overrides` from `src/overrides.rs`, in `Body` |
 
-The project file gains fields inside the `design` block and changes nothing outside it. Older
+The project file gains fields inside the `design` block. Outside it, an object sent to Prepare
+also says which of its print settings came from Design (`source_design.print`). Older
 files load unchanged. A file with a kind or part that is not known keeps main's behaviour: the
 whole design is set aside unchanged, and a warning says why.
 
