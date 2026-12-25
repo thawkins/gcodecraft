@@ -531,7 +531,7 @@ Main can give an object its own print settings in Prepare and keeps them when th
 - Consumes: `Overrides`, `per_object_settings()`.
 - Produces: `Body.print: Overrides`; `PlacedObject.design_print: Overrides` (what Design last sent); `pub fn sent_again(prepare: &Overrides, before: &Overrides, design: &Overrides) -> Overrides` in `handoff.rs`. The card gets a "Use plate settings" box; unticked, it has the same list as "Settings for this object" in Prepare, to which any of the ten settings can be added.
 
-A setting made in Design wins over Prepare. One removed in Design is removed. One made only in Prepare stays. A group uses its own settings, not its members'. It starts with those that all its solids share, so cutting, stretching or repeating a shape keeps them.
+A setting made in Design wins over Prepare. One removed in Design is removed. One made only in Prepare stays. A group uses its own settings, not its members'. It starts with those that all its solids share, so cutting, stretching or repeating a shape keeps them. **Decided 2026-12-25:** ungrouping hands what was changed on the group to its solids.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -544,6 +544,7 @@ A setting made in Design wins over Prepare. One removed in Design is removed. On
 | `test_a_group_uses_its_own_settings` | member 40, group 20: 20 |
 | `test_older_projects_have_no_design_settings` | loads as empty; the same JSON is written |
 | `test_a_group_takes_the_print_settings_its_solids_share` | cut, repeated, and mixed ones |
+| `test_ungrouping_hands_over_the_print_settings_of_the_group` | set, removed, mixed, a hole, an array |
 | `test_a_piece_left_of_a_cut_knows_what_design_set` | one piece left in Prepare, setting removed in Design |
 | `test_a_shape_gets_print_settings_of_its_own` | the box and the list, one undo step each |
 | `test_what_design_last_set_is_undone_and_saved_with_the_plate` | undo in Prepare, unsaved changes |

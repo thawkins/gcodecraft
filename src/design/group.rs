@@ -10,6 +10,7 @@ use super::body::{Body, BodyKind};
 use super::cut::Stretch;
 use super::exact;
 use super::exact::Kept;
+use super::handoff::sent_again;
 use super::kernel::{has_no_surface, is_watertight, Kernel, RustManifold};
 use super::notes::Anchor;
 use super::primitive::{within, MAX_SIZE_MM, MIN_SIZE_MM};
@@ -574,8 +575,15 @@ impl Design {
                 copy.each_mut(&mut |b| b.id = BodyId(self.take_id()));
             }
         }
-        let bundle = self.bodies[at].bundle;
-        members.iter_mut().for_each(|m| m.bundle = bundle);
+        let (bundle, print) = (self.bodies[at].bundle, &self.bodies[at].print);
+        // What was changed on the group since it was made goes on for its solids.
+        let at_first = shared_print(members.iter());
+        for m in &mut members {
+            m.bundle = bundle;
+            if !m.hole {
+                m.print = sent_again(&m.print, &at_first, print);
+            }
+        }
         let ids = members.iter().map(|m| m.id).collect();
         self.bodies.splice(at..=at, members);
         Some(ids)
@@ -1174,5 +1182,62 @@ mod tests {
         };
         let array = design.repeat(ids[0], array).expect("an array");
         assert_eq!(design.body(array).expect("it").print, own);
+    }
+
+    #[test]
+    fn test_ungrouping_hands_over_the_print_settings_of_the_group() {
+        use crate::settings_registry::Value;
+        let own = |settings: &[(&str, u32)]| {
+            let mut own = Overrides::default();
+            for (key, v) in settings {
+                assert!(own.set(key, Value::Count(*v)));
+            }
+            own
+        };
+        let walls = |v| own(&[("walls", v)]);
+        let (none, top) = (own(&[]), own(&[("top_layers", 9)]));
+        // What the two solids have, what the group is given, and what they have then.
+        for (had, given, want) in [
+            ([&none, &none], walls(6), [walls(6), walls(6)]),
+            ([&walls(5), &walls(5)], walls(6), [walls(6), walls(6)]),
+            // One removed on the group is gone.
+            (
+                [&walls(5), &walls(5)],
+                none.clone(),
+                [none.clone(), none.clone()],
+            ),
+            // Those that differ stay when nothing was set on the group.
+            ([&walls(5), &top], none.clone(), [walls(5), top.clone()]),
+            (
+                [&walls(5), &top],
+                walls(6),
+                [walls(6), own(&[("walls", 6), ("top_layers", 9)])],
+            ),
+        ] {
+            let mut design = Design::default();
+            let ids = [0, 3, 1].map(|n| design.add_primitive(Primitive::DEFAULTS[n]));
+            design.bodies[2].hole = true;
+            for (body, had) in design.bodies.iter_mut().zip(had) {
+                body.print = had.clone();
+            }
+            let made = combine(GroupOp::Join, &design.bodies).expect("a shape");
+            let group = design.group(&ids, made).expect("a group");
+            design.body_mut(group).expect("it").print = given;
+            design.ungroup(group);
+            let now = |i: usize| design.body(ids[i]).expect("back").print.clone();
+            assert_eq!([now(0), now(1)], want);
+            assert_eq!(now(2), none, "a hole is not printed");
+        }
+        let mut design = Design::default();
+        let id = design.add_primitive(Primitive::DEFAULTS[0]);
+        let line = Pattern::Line {
+            count: 3,
+            step: Vec3::new(30.0, 0.0, 0.0),
+        };
+        let array = design.repeat(id, line).expect("an array");
+        design.body_mut(array).expect("it").print = walls(6);
+        design.ungroup(array);
+        assert_eq!(design.bodies.len(), 3);
+        assert!(design.bodies.iter().all(|b| b.print == walls(6)));
     }
 }

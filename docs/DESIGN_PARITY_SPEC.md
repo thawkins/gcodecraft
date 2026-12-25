@@ -189,7 +189,8 @@ Rules at handoff:
 - On a later send, a setting made in Design replaces the Prepare value for the same key.
   Settings made only in Prepare are kept, as FR-13.3 requires.
 - A boolean group prints as one part, so it has its own Print settings; those of its members
-  are not used, and the card says so. It starts with those all its solids share.
+  are not used, and the card says so. It starts with those all its solids share,
+  and ungrouping hands what was changed on it to its solids.
 
 ## 6. Tool and command map
 

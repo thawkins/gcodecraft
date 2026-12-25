@@ -92,6 +92,7 @@ fn shape_number(mesh: &Mesh) -> u64 {
 
 /// The settings of an object that is sent again: those it has in Prepare, with the ones made
 /// in the design over them. A setting the design gave it `before` and has no more is gone.
+/// Ungrouping hands the settings of a group to its shapes in the same way.
 pub fn sent_again(prepare: &Overrides, before: &Overrides, design: &Overrides) -> Overrides {
     let mut settings = prepare.clone();
     before.iter().for_each(|(key, _)| settings.remove(key));
