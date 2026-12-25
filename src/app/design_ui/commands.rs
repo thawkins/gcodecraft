@@ -52,6 +52,8 @@ pub(super) enum Command {
     Delete,
     Hole,
     SaveShape,
+    /// Asks for a picture to make a relief of.
+    Relief,
     Export(io::Format),
     ExportFlat(FlatFormat),
     /// As a PDF, or else as an SVG file.
@@ -86,6 +88,7 @@ impl Command {
     fn all(own: &[String]) -> Vec<Self> {
         let mut all = vec![Self::Search];
         all.extend(Primitive::DEFAULTS.map(Self::Shape));
+        all.push(Self::Relief);
         all.extend(SORTS.iter().copied().map(Self::Part));
         all.extend(own.iter().cloned().map(Self::Own));
         all.extend(tools::TOOLS.map(Self::Tool));
@@ -202,6 +205,7 @@ impl Command {
             Self::Delete => "Delete",
             Self::Hole => "Hole or solid",
             Self::SaveShape => "Save as my shape",
+            Self::Relief => "Relief from a picture",
             Self::Export(format) => return format!("Export {}", format.label()),
             Self::ExportFlat(format) => {
                 return format!("Export {}", format.label().to_lowercase());
@@ -249,6 +253,7 @@ impl Command {
             Self::Delete => "remove",
             Self::Hole => "cut",
             Self::SaveShape => "library custom",
+            Self::Relief => "image photo height map lithophane",
             Self::LookBack => "history earlier states",
             Self::LessDetail | Self::MoreDetail => "hide aids grid notes",
             Self::Fit => "zoom all selection view",
@@ -538,6 +543,7 @@ impl GcodeCraftApp {
             Command::Delete => tab.delete_selected(),
             Command::Hole => tab.toggle_hole(),
             Command::SaveShape => self.save_own_shape(),
+            Command::Relief => self.ask_relief(),
             Command::Export(format) => self.export_design(*format),
             Command::ExportFlat(format) => self.export_flat(*format),
             Command::ExportDrawing(pdf) => self.export_drawing(*pdf),

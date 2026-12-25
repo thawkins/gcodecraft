@@ -15,7 +15,9 @@ use super::notes::{Anchor, Note};
 use super::paint::Paint;
 use super::parts::{Field, Part, Values, What, SORTS};
 use super::primitive::Primitive;
+use super::relief::{self, Dither, Relief};
 use super::sketch_file;
+use super::underlay::Picture;
 use super::workplane::Workplane;
 use super::{Design, Plate};
 use crate::codec::{base64, base64_decode};
@@ -23,17 +25,40 @@ use crate::geometry::Vec3;
 use crate::model::Mesh;
 use crate::project::{mesh_bytes, mesh_from_bytes};
 use serde_json::{json, Value};
+use std::sync::Arc;
 
 /// The version of the block, apart from the project file's own.
 const VERSION: u64 = 1;
 
+/// What bodies share, each stored once.
+#[derive(Default)]
+struct Shared<'a> {
+    meshes: Vec<&'a Surface>,
+    pictures: Vec<&'a Arc<Picture>>,
+}
+
+/// The place of a thing among those shared, where it is put if it is new.
+fn place_in<'a, T: PartialEq>(all: &mut Vec<&'a T>, one: &'a T) -> usize {
+    let known = all.iter().position(|s| *s == one);
+    known.unwrap_or_else(|| {
+        all.push(one);
+        all.len() - 1
+    })
+}
+
+/// The same, as read, by the names they have in the file.
+struct Read<'a> {
+    meshes: Vec<(&'a str, Surface)>,
+    pictures: Vec<(&'a str, Arc<Picture>)>,
+}
+
 /// The design block.
 pub fn to_json(design: &Design) -> Value {
-    let mut meshes = Vec::new();
+    let mut shared = Shared::default();
     let bodies: Vec<Value> = design
         .bodies
         .iter()
-        .map(|b| body_json(b, &mut meshes))
+        .map(|b| body_json(b, &mut shared))
         .collect();
     let plates = design.plates.iter();
     let mut v = json!({
@@ -45,12 +70,18 @@ pub fn to_json(design: &Design) -> Value {
             .map(|p| json!({ "id": p.id.to_string(), "name": p.name }))
             .collect::<Vec<Value>>(),
         "bodies": bodies,
-        "meshes": meshes
+        "meshes": shared.meshes
             .iter()
             .enumerate()
             .map(|(i, s)| surface_json(i, s))
             .collect::<Vec<Value>>(),
     });
+    if !shared.pictures.is_empty() {
+        let pictures = shared.pictures.iter().enumerate();
+        v["pictures"] = pictures
+            .map(|(i, p)| json!({ "id": picture_id(i), "png": base64(p.png()) }))
+            .collect();
+    }
     if !design.filaments.is_empty() {
         let filaments = design.filaments.iter();
         v["filaments"] = filaments
@@ -165,6 +196,10 @@ fn mesh_id(index: usize) -> String {
     format!("m{}", index + 1)
 }
 
+fn picture_id(index: usize) -> String {
+    format!("p{}", index + 1)
+}
+
 fn vec3_json(v: Vec3) -> Value {
     json!([v.x, v.y, v.z])
 }
@@ -189,8 +224,8 @@ fn surface_json(index: usize, surface: &Surface) -> Value {
     v
 }
 
-/// One body; the meshes it needs are added to `meshes`.
-fn body_json<'a>(body: &'a Body, meshes: &mut Vec<&'a Surface>) -> Value {
+/// One body; the meshes and pictures it needs are added to `shared`.
+fn body_json<'a>(body: &'a Body, shared: &mut Shared<'a>) -> Value {
     let mut v = json!({
         "id": body.id.to_string(),
         "name": body.name,
@@ -229,13 +264,25 @@ fn body_json<'a>(body: &'a Body, meshes: &mut Vec<&'a Surface>) -> Value {
             v["params"] = params_json(*shape);
         }
         BodyKind::Mesh(surface) => {
-            let known = meshes.iter().position(|s| *s == surface);
-            let index = known.unwrap_or_else(|| {
-                meshes.push(surface);
-                meshes.len() - 1
-            });
             v["kind"] = json!("mesh");
-            v["mesh"] = json!(mesh_id(index));
+            v["mesh"] = json!(mesh_id(place_in(&mut shared.meshes, surface)));
+        }
+        BodyKind::Relief(relief) => {
+            let s = relief.settings();
+            v["kind"] = json!("relief");
+            v["picture"] = json!(picture_id(place_in(&mut shared.pictures, relief.picture())));
+            v["params"] = json!({
+                "width": s.x,
+                "low": s.low,
+                "high": s.high,
+                "resolution": s.ppi,
+                "invert": s.invert,
+                "dither": s.dither.key(),
+                "threshold": s.threshold,
+            });
+            if relief.is_mirrored() {
+                v["mirrored"] = json!(true);
+            }
         }
         BodyKind::Sketch(solid) => {
             v["kind"] = json!("sketch");
@@ -283,7 +330,7 @@ fn body_json<'a>(body: &'a Body, meshes: &mut Vec<&'a Surface>) -> Value {
                 GroupOp::Join | GroupOp::Intersect | GroupOp::Hull | GroupOp::Adapter => {}
             }
             v["scale"] = vec3_json(group.scale());
-            v["members"] = members.map(|m| body_json(m, meshes)).collect();
+            v["members"] = members.map(|m| body_json(m, shared)).collect();
         }
     }
     v
@@ -407,6 +454,12 @@ pub fn from_json(v: &Value) -> Result<Design, String> {
     for m in list(v, "meshes") {
         meshes.push((text(m, "id")?, surface_from(m)?));
     }
+    let mut pictures = Vec::new();
+    for p in list(v, "pictures") {
+        let png = base64_decode(text(p, "png")?).ok_or("A picture in it is damaged.")?;
+        pictures.push((text(p, "id")?, Arc::new(Picture::from_png(png)?)));
+    }
+    let read = Read { meshes, pictures };
     let mut design = Design::default();
     if let Some(name) = v.get("name").and_then(Value::as_str) {
         design.name = name.into();
@@ -421,7 +474,7 @@ pub fn from_json(v: &Value) -> Result<Design, String> {
         .collect::<Result<_, String>>()?;
     design.active_plate = text(v, "active_plate")?.parse()?;
     design.bodies = list(v, "bodies")
-        .map(|b| body_from(b, &meshes))
+        .map(|b| body_from(b, &read))
         .collect::<Result<_, String>>()?;
     design.bundles = list(v, "bundles")
         .map(|b| {
@@ -557,17 +610,43 @@ fn part_from(v: &Value) -> Result<Part, String> {
     Part::of(values, mirrored.unwrap_or(false))
 }
 
-fn body_from(v: &Value, meshes: &[(&str, Surface)]) -> Result<Body, String> {
+fn relief_from(v: &Value, read: &Read) -> Result<Relief, String> {
+    let id = text(v, "picture")?;
+    let found = read.pictures.iter().find(|(name, _)| *name == id);
+    let (_, picture) = found.ok_or_else(|| format!("The picture {id} is missing."))?;
+    let new = relief::Settings::default();
+    let params = &v["params"];
+    let number = |key: &str, new: f64| params[key].as_f64().unwrap_or(new);
+    let dither = |d: &Dither| params["dither"] == d.key();
+    let threshold = params["threshold"].as_u64();
+    let settings = relief::Settings {
+        x: number("width", new.x),
+        low: number("low", new.low),
+        high: number("high", new.high),
+        ppi: number("resolution", new.ppi),
+        invert: params["invert"] == true,
+        dither: Dither::ALL.into_iter().find(dither).unwrap_or(new.dither),
+        threshold: threshold.map_or(new.threshold, |t| t.min(255) as u8),
+    };
+    let relief = Relief::of(picture.clone(), settings);
+    Ok(match v["mirrored"] == true {
+        true => relief.mirrored(),
+        false => relief,
+    })
+}
+
+fn body_from(v: &Value, read: &Read) -> Result<Body, String> {
     let id = text(v, "id")?.parse()?;
     let kind = match text(v, "kind")? {
         "primitive" => BodyKind::Primitive(shape_from(v)?),
         "mesh" => {
             let id = text(v, "mesh")?;
-            let found = meshes.iter().find(|(name, _)| *name == id);
+            let found = read.meshes.iter().find(|(name, _)| *name == id);
             let (_, surface) = found.ok_or_else(|| format!("The mesh {id} is missing."))?;
             BodyKind::Mesh(surface.clone())
         }
         "part" => BodyKind::Part(part_from(v)?),
+        "relief" => BodyKind::Relief(relief_from(v, read)?),
         "sketch" => BodyKind::Sketch(sketch_file::solid_from(&v["solid"])?),
         "group" => {
             let op = match text(v, "op")? {
@@ -589,7 +668,7 @@ fn body_from(v: &Value, meshes: &[(&str, Surface)]) -> Result<Body, String> {
                 other => return Err(format!("\"{other}\" is not a known kind of group.")),
             };
             let members = list(v, "members")
-                .map(|m| body_from(m, meshes))
+                .map(|m| body_from(m, read))
                 .collect::<Result<_, String>>()?;
             BodyKind::Group(Group::of(op, members, vec3_from(v, "scale", 1.0))?)
         }
@@ -890,5 +969,37 @@ mod tests {
             assert!(from_json(&v).is_err(), "{at}");
         }
         assert!(from_json(&json!([])).is_err());
+    }
+
+    #[test]
+    fn test_a_relief_comes_back_from_the_file() {
+        use super::super::relief::{tests::picture, Dither, Relief, Settings};
+        let slope = std::sync::Arc::new(picture(60, 40, |x, y| (x * 4 + y) as u8));
+        let settings = Settings {
+            x: 55.5,
+            low: 0.6,
+            high: 4.2,
+            ppi: 40.0,
+            invert: true,
+            dither: Dither::Atkinson,
+            threshold: 99,
+        };
+        let mut d = Design::default();
+        let first = d.add_relief("Slope".into(), Relief::of(slope, settings).mirrored());
+        d.duplicate(&[first]);
+        let saved = to_json(&d);
+        assert_eq!(saved["pictures"].as_array().map(Vec::len), Some(1));
+        let back = from_json(&saved).expect("a design");
+        assert_eq!(back.bodies, d.bodies);
+        assert_eq!(to_json(&back), saved);
+        // Without its picture, or with a damaged one, the design is refused.
+        let mut without = saved.clone();
+        without["pictures"] = json!([]);
+        assert!(from_json(&without).is_err_and(|e| e.contains("picture")));
+        let mut damaged = saved;
+        damaged["pictures"][0]["png"] = json!("iVBORw0KGgo=");
+        assert!(from_json(&damaged).is_err_and(|e| e.contains("picture")));
+        // Older files have none.
+        assert!(to_json(&Design::default()).get("pictures").is_none());
     }
 }

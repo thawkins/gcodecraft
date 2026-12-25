@@ -23,6 +23,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Outline to sketch in the Design tab, which makes a sketch of what the selected shapes cover
   seen from above, with round parts as circles and arcs, and To rectangle, which puts one
   flat rectangle in their place. Both are in the right-click menu and the command search.
+- Reliefs in the Design tab: "Relief from a picture" on the Shapes card makes a height map
+  of a PNG or JPEG file, thick where it is dark, with a lowest and highest place, a
+  resolution, and four ways to dither it into two heights. Intersect clips one to a shape.
 - Numbers in the window have at most three decimals. Files keep their full precision.
 - The Design view zooms with + and -, "Fit to shapes" in the command search (Ctrl+K) shows
   all of the selection or of all shapes, and the pointer's place is written at the lower left.

@@ -38,6 +38,7 @@ pub mod pieces;
 pub mod place;
 pub mod plates;
 pub mod primitive;
+pub mod relief;
 pub mod rib;
 pub mod scene;
 pub mod section;

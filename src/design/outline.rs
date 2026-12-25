@@ -206,16 +206,22 @@ impl Edges {
     }
 
     /// The outline seen from `eye`, as lines of joined points. A line that closes ends
-    /// with the point it began with.
-    pub fn around(&self, eye: Vec3) -> Vec<Vec<Vec3>> {
+    /// with the point it began with. `None` when it has so many edges that they would
+    /// cover the shape.
+    pub fn around(&self, eye: Vec3) -> Option<Vec<Vec<Vec3>>> {
+        const MOST_EDGES: usize = 10_000;
         let outline: Vec<[u32; 2]> = self
             .edges
             .iter()
             .filter(|e| e.faces[0].faces(eye) != e.faces[1].faces(eye))
             .map(|e| e.ends)
+            .take(MOST_EDGES + 1)
             .collect();
+        if outline.len() > MOST_EDGES {
+            return None;
+        }
         let line = |line: Vec<u32>| line.iter().map(|i| self.points[*i as usize]).collect();
-        chained(&outline).into_iter().map(line).collect()
+        Some(chained(&outline).into_iter().map(line).collect())
     }
 }
 
@@ -256,7 +262,7 @@ mod tests {
     fn test_a_box_seen_from_a_corner_has_a_six_sided_outline() {
         let edges = Edges::of(&Mesh::cube(Vec3::new(10.0, 10.0, 10.0)));
         assert_eq!(edges.edges.len(), 12, "the faces' diagonals are left out");
-        let lines = edges.around(Vec3::new(100.0, 100.0, 100.0));
+        let lines = edges.around(Vec3::new(100.0, 100.0, 100.0)).expect("lines");
         assert_eq!(lines.len(), 1);
         assert_eq!(lines[0].len(), 7);
         assert_eq!(lines[0].first(), lines[0].last());
@@ -282,7 +288,7 @@ mod tests {
     #[test]
     fn test_a_box_seen_from_above_is_outlined_by_its_top() {
         let edges = Edges::of(&Mesh::cube(Vec3::new(10.0, 10.0, 10.0)));
-        let lines = edges.around(Vec3::new(0.0, 0.0, 100.0));
+        let lines = edges.around(Vec3::new(0.0, 0.0, 100.0)).expect("lines");
         assert_eq!(lines.len(), 1);
         assert!(lines[0].iter().all(|p| p.z == 10.0));
     }

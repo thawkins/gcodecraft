@@ -322,7 +322,7 @@ fn plain(kind: &BodyKind) -> Result<Vec<Solid>, String> {
             Some(kept) => kept.solids(),
             None => Err(NOT_EXACT.into()),
         },
-        BodyKind::Part(_) => Err(NOT_EXACT.into()),
+        BodyKind::Part(_) | BodyKind::Relief(_) => Err(NOT_EXACT.into()),
         BodyKind::Group(group) => combined(group),
         BodyKind::Sketch(solid) => from_sketch(solid),
     }

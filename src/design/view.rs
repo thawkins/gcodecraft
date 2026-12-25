@@ -1,8 +1,9 @@
 //! Draws a design's finished bodies in the 3D view and finds the one under the mouse.
 
-use super::body::Body;
+use super::body::{Body, BodyKind};
 use super::marks::MarkKind;
 use super::measure::Measurement;
+use super::outline::Edges;
 use super::paint::{self, Colour, Paint};
 use super::scene::{Evaluated, Scene};
 use super::sketch::Sketch;
@@ -305,7 +306,7 @@ pub fn draw(
         let selected = view.selection.contains(body.id);
         let hovered = view.hovered == Some(body.id);
         if let Some(stroke) = outline_stroke(body.hole, selected, hovered) {
-            draw_outline(painter, cam, rect, shape, body.hole, stroke);
+            draw_outline(painter, cam, rect, (body, shape), stroke);
         }
     }
 }
@@ -647,13 +648,22 @@ fn draw_outline(
     painter: &egui::Painter,
     cam: &Camera,
     rect: Rect,
-    shape: &Evaluated,
-    dashed: bool,
+    (body, shape): (&Body, &Evaluated),
     stroke: Stroke,
 ) {
     let view = View::new(cam, rect);
-    for line in shape.edges.around(view.eye) {
-        draw_line(painter, &view, &line, dashed, stroke);
+    // Every dot of a relief would have its own outline.
+    let own = match body.kind {
+        BodyKind::Relief(_) => None,
+        BodyKind::Primitive(_)
+        | BodyKind::Mesh(_)
+        | BodyKind::Group(_)
+        | BodyKind::Sketch(_)
+        | BodyKind::Part(_) => shape.edges.around(view.eye),
+    };
+    let lines = own.or_else(|| Edges::of(&body.frame(shape.bounds)).around(view.eye));
+    for line in lines.unwrap_or_default() {
+        draw_line(painter, &view, &line, body.hole, stroke);
     }
 }
 

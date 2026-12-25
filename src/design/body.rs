@@ -5,6 +5,7 @@ use super::group::{Group, GroupOp, Surface};
 use super::paint::Paint;
 use super::parts::Part;
 use super::primitive::{within, Primitive, MAX_SIZE_MM};
+use super::relief::Relief;
 use super::solid::SketchSolid;
 use super::{BodyId, BundleId, PlateId};
 use crate::geometry::Vec3;
@@ -25,6 +26,8 @@ pub enum BodyKind {
     Sketch(SketchSolid),
     /// Ready-made, such as a screw.
     Part(Part),
+    /// A picture as a height map.
+    Relief(Relief),
 }
 
 impl BodyKind {
@@ -34,6 +37,7 @@ impl BodyKind {
             Self::Primitive(shape) => shape.label(),
             Self::Mesh(_) => "Solid",
             Self::Part(part) => part.values().sort().label,
+            Self::Relief(_) => "Relief",
             Self::Sketch(solid) => solid.making().label(),
             Self::Group(group) => match group.op {
                 GroupOp::Join => "Group",
@@ -53,6 +57,8 @@ impl BodyKind {
         match self {
             Self::Mesh(surface) => surface.exact().is_none(),
             Self::Part(_) => true,
+            // It has far too many faces.
+            Self::Relief(_) => false,
             Self::Primitive(_) | Self::Group(_) | Self::Sketch(_) => false,
         }
     }
@@ -65,6 +71,7 @@ impl BodyKind {
             Self::Group(group) => group.size(),
             Self::Sketch(solid) => solid.size(),
             Self::Part(part) => part.size(),
+            Self::Relief(relief) => relief.size(),
         }
     }
 
@@ -76,6 +83,7 @@ impl BodyKind {
             Self::Group(group) => Self::Group(group.with_size(size)),
             Self::Sketch(solid) => Self::Sketch(solid.with_size(size)),
             Self::Part(part) => Self::Part(part.with_size(size)),
+            Self::Relief(relief) => Self::Relief(relief.with_size(size)),
         }
     }
 
@@ -87,6 +95,7 @@ impl BodyKind {
             Self::Group(group) => group.mesh(),
             Self::Sketch(solid) => solid.mesh(),
             Self::Part(part) => part.mesh(),
+            Self::Relief(relief) => relief.mesh(),
         }
     }
 }
@@ -199,7 +208,11 @@ impl Body {
         match &mut self.kind {
             BodyKind::Primitive(shape) => *shape = shape.clamped(),
             // Kept in range whenever their size is set.
-            BodyKind::Mesh(_) | BodyKind::Group(_) | BodyKind::Sketch(_) | BodyKind::Part(_) => {}
+            BodyKind::Mesh(_)
+            | BodyKind::Group(_)
+            | BodyKind::Sketch(_)
+            | BodyKind::Part(_)
+            | BodyKind::Relief(_) => {}
         }
         self.features.iter_mut().for_each(Feature::clamp);
         self.clamp_paint();

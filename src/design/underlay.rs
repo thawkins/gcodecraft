@@ -9,6 +9,9 @@ use std::io::Cursor;
 use std::path::Path;
 use std::sync::Arc;
 
+/// The largest file that is read, and the most pixels it can hold.
+const MAX_FILE: u64 = 64 << 20;
+const MAX_FILE_PIXELS: u64 = 100_000_000;
 /// Pictures are kept with at most this many pixels each way.
 const MAX_PIXELS: u32 = 1024;
 /// How far a traced line may be from the edge in the picture, in pixels.
@@ -31,10 +34,18 @@ impl Picture {
     /// Reads a PNG or JPEG file and makes it smaller when it is large.
     pub fn read(path: &Path) -> Result<Self, String> {
         let not_read = |e: &dyn std::fmt::Display| format!("It can't be read as a picture: {e}");
+        let size = std::fs::metadata(path).map_err(|e| not_read(&e))?.len();
+        if size > MAX_FILE {
+            return Err("It is larger than 64 MB.".into());
+        }
         let bytes = std::fs::read(path).map_err(|e| not_read(&e))?;
         let reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format();
         let decoder = reader.map_err(|e| not_read(&e))?.into_decoder();
         let mut decoder = decoder.map_err(|e| not_read(&e))?;
+        let (wide, high) = decoder.dimensions();
+        if u64::from(wide) * u64::from(high) > MAX_FILE_PIXELS {
+            return Err("It has more than 100 million pixels.".into());
+        }
         // Phones say in the file which way up a photo is.
         let turned = decoder.orientation().map_err(|e| not_read(&e))?;
         let mut image = DynamicImage::from_decoder(decoder).map_err(|e| not_read(&e))?;
@@ -53,7 +64,7 @@ impl Picture {
         Ok(Self { pixels, png })
     }
 
-    fn of(pixels: RgbaImage) -> Result<Self, String> {
+    pub(super) fn of(pixels: RgbaImage) -> Result<Self, String> {
         let mut png = Vec::new();
         let written = pixels.write_to(&mut Cursor::new(&mut png), ImageFormat::Png);
         written.map_err(|e| format!("The picture can't be kept: {e}"))?;
@@ -69,7 +80,7 @@ impl Picture {
     }
 
     /// How dark a pixel is, from 0 for white (or nothing) to 1 for black.
-    fn darkness(&self, x: u32, y: u32) -> f32 {
+    pub(super) fn darkness(&self, x: u32, y: u32) -> f32 {
         let [r, g, b, a] = self.pixels.get_pixel(x, y).0.map(|v| f32::from(v) / 255.0);
         a * (1.0 - (0.299 * r + 0.587 * g + 0.114 * b))
     }
@@ -319,6 +330,19 @@ pub mod tests {
         assert_eq!(picture.pixels.dimensions(), (1024, 512));
         let again = Picture::from_png(picture.png.clone()).expect("a picture");
         assert_eq!(again, picture);
+        // Cut off, too many pixels, or too large a file.
+        let whole = std::fs::read(&path).expect("read");
+        std::fs::write(&path, &again.png[..again.png.len() / 2]).expect("written");
+        assert!(Picture::read(&path).is_err_and(|e| e.contains("picture")));
+        let mut huge = whole;
+        let size = huge.windows(4).position(|w| w == [0x0b, 0xb8, 0x03, 0x01]);
+        let size = size.expect("its width") - 2;
+        huge[size..size + 4].copy_from_slice(&[0xff, 0xff, 0xff, 0xff]);
+        std::fs::write(&path, huge).expect("written");
+        assert!(Picture::read(&path).is_err_and(|e| e.contains("million")));
+        let file = std::fs::File::create(&path).expect("made");
+        file.set_len(65 << 20).expect("room");
+        assert!(Picture::read(&path).is_err_and(|e| e.contains("64 MB")));
         std::fs::write(&path, b"no picture").expect("written");
         assert!(Picture::read(&path).is_err_and(|e| e.contains("picture")));
         // INTENTIONAL: leftovers in target/temp do no harm.

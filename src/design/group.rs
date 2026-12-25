@@ -630,7 +630,8 @@ impl Body {
             BodyKind::Primitive(_)
             | BodyKind::Mesh(_)
             | BodyKind::Sketch(_)
-            | BodyKind::Part(_) => None,
+            | BodyKind::Part(_)
+            | BodyKind::Relief(_) => None,
         }
     }
 
@@ -662,7 +663,8 @@ impl Body {
             BodyKind::Primitive(_)
             | BodyKind::Mesh(_)
             | BodyKind::Sketch(_)
-            | BodyKind::Part(_) => None,
+            | BodyKind::Part(_)
+            | BodyKind::Relief(_) => None,
         }
     }
 
@@ -727,6 +729,23 @@ impl Body {
         self.place(self.kind.mesh())
     }
 
+    /// The box that stands in for the outline of a shape with these bounds when that has too
+    /// many lines. A relief's is turned with it.
+    pub(super) fn frame(&self, bounds: Bounds) -> Mesh {
+        let block = |size: Vec3| {
+            let (x, y, z) = (size.x, size.y, size.z);
+            super::primitive::Primitive::Box { x, y, z }.mesh()
+        };
+        if let BodyKind::Relief(relief) = &self.kind {
+            return self.place(block(relief.size()));
+        }
+        let mut mesh = block(bounds.size());
+        for v in mesh.triangles.iter_mut().flatten() {
+            *v = *v + bounds.center();
+        }
+        mesh
+    }
+
     fn place(&self, mut mesh: Mesh) -> Mesh {
         for v in mesh.triangles.iter_mut().flatten() {
             *v = v.turned(self.rotation) + self.position;
@@ -773,12 +792,20 @@ impl Body {
             | BodyKind::Mesh(_)
             | BodyKind::Sketch(_)
             | BodyKind::Part(_)
+            | BodyKind::Relief(_)
             | BodyKind::Group(_) => 1,
         }
     }
 
     /// The box around the body where it stands.
     pub fn bounds(&self) -> Bounds {
+        if let BodyKind::Relief(relief) = &self.kind {
+            let own = relief.bounds(self.rotation);
+            return Bounds {
+                min: own.min + self.position,
+                max: own.max + self.position,
+            };
+        }
         self.placed_mesh().bounds()
     }
 }
@@ -794,6 +821,7 @@ impl BodyKind {
             Self::Group(group) => *group = group.mirrored(0),
             Self::Sketch(solid) => *solid = solid.mirrored(),
             Self::Part(part) => *part = part.mirrored(),
+            Self::Relief(relief) => *relief = relief.mirrored(),
         }
         0
     }
@@ -812,6 +840,7 @@ impl BodyKind {
                 && match self {
                     Self::Primitive(shape) => shape.can_stretch(by),
                     Self::Mesh(_) | Self::Group(_) | Self::Sketch(_) => true,
+                    Self::Relief(_) => by.x == by.y,
                     Self::Part(_) => false,
                 };
         fits.then(|| self.with_size(scaled(self.size(), by)))

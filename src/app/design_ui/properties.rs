@@ -100,15 +100,23 @@ fn body_fields(
             size = in_step(was, size);
         }
         ui.label("");
-        ui.checkbox(lock, "Lock X to Y")
-            .on_hover_text("Typing one of them changes the other in proportion");
+        let hint = "Typing one of them changes the other in proportion";
+        if let BodyKind::Relief(_) = body.kind {
+            // The picture sets the proportion.
+            ui.add_enabled(false, egui::Checkbox::new(&mut true, "Lock X to Y"))
+                .on_disabled_hover_text(hint);
+        } else {
+            ui.checkbox(lock, "Lock X to Y").on_hover_text(hint);
+        }
         ui.end_row();
         resized |= mm_field(ui, "Size Z", &mut size.z, MIN_SIZE_MM);
         let others = match &mut body.kind {
             BodyKind::Primitive(shape) => shape.other_measures(),
-            BodyKind::Mesh(_) | BodyKind::Group(_) | BodyKind::Sketch(_) | BodyKind::Part(_) => {
-                Vec::new()
-            }
+            BodyKind::Mesh(_)
+            | BodyKind::Group(_)
+            | BodyKind::Sketch(_)
+            | BodyKind::Part(_)
+            | BodyKind::Relief(_) => Vec::new(),
         };
         for (label, measure) in others {
             match measure {
@@ -271,6 +279,7 @@ impl DesignTab {
                     super::cutting::amount_field(ui, &mut new);
                     super::solids::making_fields(ui, &mut new);
                     refused = super::parts::part_fields(ui, &mut new);
+                    super::reliefs::relief_fields(ui, &mut new, self.nozzle);
                     super::edges::feature_fields(ui, &mut new);
                 });
                 if let Some(why) = refused {

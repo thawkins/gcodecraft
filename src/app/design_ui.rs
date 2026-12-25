@@ -20,6 +20,7 @@ mod parts;
 mod pivot;
 mod plates;
 mod properties;
+mod reliefs;
 mod several;
 mod sketching;
 mod solids;
@@ -105,6 +106,8 @@ pub(super) struct DesignTab {
     export_joined: bool,
     /// What shapes snap to, with the units of lengths.
     grid: snap::Grid,
+    /// How wide the printer's nozzle is, in mm.
+    nozzle: f32,
     /// Whether shapes move and turn along their own axes.
     own_axes: bool,
     /// How much the view shows besides the shapes.
@@ -167,6 +170,7 @@ impl Default for DesignTab {
             export_selected: false,
             export_joined: true,
             grid: Default::default(),
+            nozzle: 0.4,
             own_axes: false,
             detail: Detail::default(),
             screen: Screen::default(),
@@ -728,6 +732,11 @@ impl GcodeCraftApp {
             card(ui, "Shapes", |ui| {
                 if let Some(shape) = self.design.shape_buttons(ui) {
                     self.add_shape(shape);
+                }
+                let button = ui.button("Relief from a picture...");
+                let hint = "A PNG or JPEG file as a height map, dark places high";
+                if button.on_hover_text(hint).clicked() {
+                    self.ask_relief();
                 }
             });
             card(ui, "Parts", |ui| {

@@ -69,9 +69,11 @@ pub(super) fn shared<T: PartialEq + Copy>(mut values: impl Iterator<Item = T>) -
 fn values(body: &Body) -> Option<&Values> {
     match &body.kind {
         BodyKind::Part(part) => Some(part.values()),
-        BodyKind::Primitive(_) | BodyKind::Mesh(_) | BodyKind::Group(_) | BodyKind::Sketch(_) => {
-            None
-        }
+        BodyKind::Primitive(_)
+        | BodyKind::Mesh(_)
+        | BodyKind::Group(_)
+        | BodyKind::Sketch(_)
+        | BodyKind::Relief(_) => None,
     }
 }
 
@@ -795,6 +797,11 @@ pub(super) mod tests {
         pub fn row(&self, text: &str) -> egui::Pos2 {
             let row = self.texts.iter().rfind(|(t, _)| t == text);
             row.unwrap_or_else(|| panic!("no {text}")).1
+        }
+
+        /// Whether a text is in the window.
+        pub fn has(&self, text: &str) -> bool {
+            self.texts.iter().any(|(t, _)| t == text)
         }
 
         pub fn write(&mut self, label: &str, text: &str) {
