@@ -2,7 +2,8 @@
 //! finished before the nozzle goes to the next. Every crossing from one part to another
 //! can leave a string, so there should be no more of them than there are parts.
 //!
-//! Approach: each closed outer wall round material is an island. A path belongs to the
+//! Approach: each closed outer wall round material is an island; which ones are holes
+//! follows from how they lie in each other, not from their direction. A path belongs to the
 //! smallest island it starts in. The islands are visited nearest first from where the
 //! nozzle is; within one island the slicer's order is kept.
 
@@ -18,12 +19,11 @@ struct Island<'a> {
 }
 
 impl<'a> Island<'a> {
-    /// The island inside this path, if it is an outer wall round material.
+    /// What is inside this path, if it is a closed outer wall.
     fn inside(path: &'a ToolPath) -> Option<Self> {
         let first = *path.points.first()?;
-        let area = area(&path.points);
-        let around = path.closed && path.kind == PathKind::OuterWall && area > 0.0;
-        around.then(|| {
+        let wall = path.closed && path.kind == PathKind::OuterWall;
+        wall.then(|| {
             let (mut least, mut most) = (first, first);
             for p in &path.points {
                 least = Point2::new(least.x.min(p.x), least.y.min(p.y));
@@ -31,7 +31,7 @@ impl<'a> Island<'a> {
             }
             Self {
                 outline: &path.points,
-                area,
+                area: area(&path.points).abs(),
                 least,
                 most,
             }
@@ -65,10 +65,21 @@ impl<'a> Island<'a> {
 /// one island share a turn. The skirt and the like come before all islands, supports
 /// after them. `None` when there are no two islands to choose between.
 pub fn turns(paths: &[ToolPath], from: Point2) -> Option<Vec<usize>> {
-    let (walls, islands): (Vec<usize>, Vec<Island>) = paths
+    let loops: Vec<(usize, Island)> = paths
         .iter()
         .enumerate()
         .filter_map(|(i, p)| Some((i, Island::inside(p)?)))
+        .collect();
+    // A loop inside an odd number of others is a hole.
+    let hole = |i: usize, l: &Island| {
+        let others = loops.iter().filter(|(j, _)| *j != i);
+        others.filter(|(_, o)| o.holds(l.outline[0])).count() % 2 == 1
+    };
+    let holes: Vec<bool> = loops.iter().map(|(i, l)| hole(*i, l)).collect();
+    let (walls, islands): (Vec<usize>, Vec<Island>) = loops
+        .into_iter()
+        .zip(holes)
+        .filter_map(|(l, hole)| (!hole).then_some(l))
         .unzip();
     if islands.len() < 2 {
         return None;
@@ -159,6 +170,19 @@ mod tests {
         let from = |x: f32| turns(&paths, Point2::new(x, 0.0)).expect("two islands");
         assert_eq!(from(-20.0), [0, 1, 2, 1, 2, 3, 2]);
         assert_eq!(from(70.0), [0, 2, 1, 2, 1, 3, 1]);
+    }
+
+    #[test]
+    fn test_walls_may_go_round_either_way() {
+        // Variable-width walls all go the other way round, holes too.
+        let mut paths = [
+            square(PathKind::OuterWall, 0.0, 5.0),
+            square(PathKind::OuterWall, 0.0, 2.0),
+            square(PathKind::OuterWall, 50.0, 5.0),
+        ];
+        paths.iter_mut().for_each(|p| p.points.reverse());
+        let turns = turns(&paths, Point2::new(-20.0, 0.0)).expect("two islands");
+        assert_eq!(turns, [1, 1, 2]);
     }
 
     #[test]

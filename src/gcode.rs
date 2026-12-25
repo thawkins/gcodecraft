@@ -1603,19 +1603,22 @@ impl<'a> Writer<'a> {
         } else {
             (0..layer.paths.len()).map(|i| (i, self.tool)).collect()
         };
-        // Objects named: each nozzle's paths object by object (the skirt and the like
-        // first), so each object is one block per nozzle and layer.
         let mut order = order;
-        if self.labelling {
+        // Each part is finished before the next, as each crossing between them can leave a
+        // string. Objects named: object by object first (the skirt and the like before
+        // them), so each object is one block per nozzle and layer.
+        let turns = match spiral {
+            true => None,
+            false => crate::islands::turns(&layer.paths, self.pos),
+        };
+        if self.labelling || turns.is_some() {
             let first = self.tool;
-            order.sort_by_key(|&(i, t)| (t != first, self.tools.object_for(&layer.paths[i])));
-        } else if !spiral {
-            // Unnamed parts are finished one by one too: each crossing between them can
-            // leave a string.
-            if let Some(turns) = crate::islands::turns(&layer.paths, self.pos) {
-                let first = self.tool;
-                order.sort_by_key(|&(i, t)| (t != first, turns[i]));
-            }
+            order.sort_by_key(|&(i, t)| {
+                let object = self
+                    .labelling
+                    .then(|| self.tools.object_for(&layer.paths[i]));
+                (t != first, object, turns.as_ref().map(|turns| turns[i]))
+            });
         }
         let mut look = LayerLook {
             li,
@@ -3671,7 +3674,6 @@ mod tests {
 
     #[test]
     fn test_each_layer_finishes_one_part_before_the_next() {
-        let s = PrintSettings::default();
         let cubes = [(-30.0, -30.0), (30.0, -30.0), (-30.0, 30.0), (30.0, 30.0)];
         let tris: Vec<Triangle> = cubes
             .iter()
@@ -3681,29 +3683,46 @@ mod tests {
                 o.world_triangles()
             })
             .collect();
-        let r = crate::slicer::slice(&tris, &s, 0.42, &|_| {});
         let printer = &Printer::presets()[9];
-        let made = generate(&r, printer, &Filament::presets()[0], &s);
         let number = |l: &str, c: char| {
             l.split(' ')
                 .find_map(|w| w.strip_prefix(c)?.parse::<f32>().ok())
         };
-        let mut last = None;
-        let mut crossings = 0;
-        let from = made.text.find(";LAYER:1").expect("a second layer");
-        for l in made.text[from..].lines() {
-            if let (true, Some(x), Some(y)) = (
-                l.starts_with("G1 ") && l.contains(" E"),
-                number(l, 'X'),
-                number(l, 'Y'),
-            ) {
-                let part = Some((x > 110.0, y > 110.0));
-                crossings += usize::from(last.is_some() && last != part);
-                last = part;
+        // All four as one named object.
+        let corner = |x: f32, y: f32| Point2::new(x * 36.0, y * 36.0);
+        let tools = Tools {
+            labels: vec![ObjectLabel {
+                name: "four".into(),
+                outline: vec![
+                    corner(-1.0, -1.0),
+                    corner(1.0, -1.0),
+                    corner(1.0, 1.0),
+                    corner(-1.0, 1.0),
+                ],
+            }],
+            ..Default::default()
+        };
+        let variable = PrintSettings {
+            variable_walls: true,
+            ..Default::default()
+        };
+        for s in [PrintSettings::default(), labelled(), variable] {
+            let r = crate::slicer::slice(&tris, &s, 0.42, &|_| {});
+            let made = generate_with_tools(&r, printer, &Filament::presets()[0], &s, &tools);
+            let mut last = None;
+            let mut crossings = 0;
+            let from = made.text.find(";LAYER:1").expect("a second layer");
+            for l in made.text[from..].lines() {
+                let printed = l.starts_with("G1 ") && l.contains(" E");
+                if let (true, Some(x), Some(y)) = (printed, number(l, 'X'), number(l, 'Y')) {
+                    let part = Some((x > 110.0, y > 110.0));
+                    crossings += usize::from(last.is_some() && last != part);
+                    last = part;
+                }
             }
+            // Three to reach the other parts; the next layer starts where this one ended.
+            assert_eq!(crossings, 3 * (r.layers.len() - 1));
         }
-        // Three to reach the other parts; the next layer starts where this one ended.
-        assert_eq!(crossings, 3 * (r.layers.len() - 1));
     }
 
     #[test]
