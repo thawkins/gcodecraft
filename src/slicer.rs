@@ -4084,10 +4084,9 @@ mod tests {
         }
     }
 
-    #[test]
-    fn test_enforcers_put_trees_under_steep_faces() {
-        // A block that widens upwards from a post, 25 degrees from upright.
-        let wide = 5.0 + 16.0 * 25.0_f32.to_radians().tan();
+    /// A block 20 mm high that widens from 4 mm up, this many degrees from upright.
+    fn flaring_block(degrees: f32) -> Vec<Triangle> {
+        let wide = 5.0 + 16.0 * degrees.to_radians().tan();
         let ring = |r: f32, z: f32| {
             [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)]
                 .map(|(x, y)| Vec3::new(x * r, y * r, z))
@@ -4106,19 +4105,95 @@ mod tests {
                 tris.push([low[a], high[b], high[a]]);
             }
         }
-        let over_all = box_at(Vec3::new(60.0, 60.0, 30.0), Vec3::default());
+        tris
+    }
+
+    #[test]
+    fn test_enforcers_put_trees_under_steep_faces() {
         let volumes = SupportVolumes {
-            enforcers: vec![over_all],
+            enforcers: vec![box_at(Vec3::new(60.0, 60.0, 30.0), Vec3::default())],
             ..Default::default()
         };
-        let layers = |volumes: &SupportVolumes| {
-            let r = slice_modified(&tris, &[], volumes, None, &tree(), 0.42, &|_| {});
-            (held_up(&tris, &r, 10.0), r)
+        let layers = |tris: &[Triangle], volumes: &SupportVolumes| {
+            let mut s = tree();
+            // It would hide the lowest branches.
+            s.support_raft = false;
+            let r = slice_modified(tris, &[], volumes, None, &s, 0.42, &|_| {});
+            (held_up(tris, &r, 10.0), r)
         };
-        assert_eq!(layers(&SupportVolumes::default()).0, 0.0);
-        let (held, r) = layers(&volumes);
-        assert!(held > 0.9, "{held}");
-        assert_branches_stand("a steep face", &tris, &r);
+        for degrees in [5.0, 12.0, 25.0, 40.0] {
+            let tris = flaring_block(degrees);
+            assert_eq!(layers(&tris, &SupportVolumes::default()).0, 0.0);
+            let (held, r) = layers(&tris, &volumes);
+            assert!(degrees < 25.0 || held > 0.9, "{degrees} degrees: {held}");
+            let name = format!("{degrees} degrees");
+            assert_branches_stand(&name, &tris, &r);
+            // Each reaches the face, and none is in the block.
+            for l in &r.layers {
+                let outline = layer_outline(&tris, l.z - l.height / 2.0);
+                for (at, radius) in support_circles(l) {
+                    let near = outline.iter().map(|o| distance_to_loop(at, o));
+                    let near = near.fold(f32::MAX, f32::min);
+                    assert!(near > radius - 0.01, "{name}: {near} mm at z {}", l.z);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn test_tree_supports_keep_the_bottom_gap() {
+        let mut plate = box_at(Vec3::new(40.0, 40.0, 3.0), Vec3::default());
+        plate.extend(box_at(
+            Vec3::new(30.0, 30.0, 3.0),
+            Vec3::new(0.0, 0.0, 15.0),
+        ));
+        for (name, tris) in [
+            ("a plate", plate),
+            ("5 degrees", slab_over_a_ramp(5.0)),
+            ("30 degrees", slab_over_a_ramp(30.0)),
+        ] {
+            for gap in [0.6, 2.0] {
+                let mut s = tree();
+                s.support_bottom_gap = gap;
+                let r = slice(&tris, &s, 0.42, &|_| {});
+                assert!(held_up(&tris, &r, 50.0) > 0.9, "{name}, gap {gap}");
+                for l in &r.layers {
+                    // The model from the branch's underside down to the gap below it.
+                    let floor = l.z - l.height;
+                    let near = r.layers.iter().map(|m| m.z - m.height / 2.0);
+                    let near = near.filter(|z| *z < floor && *z > floor - gap + l.height);
+                    let near: Vec<Vec<Polygon>> = near.map(|z| layer_outline(&tris, z)).collect();
+                    for (at, _) in support_circles(l) {
+                        let on = near.iter().any(|m| m.iter().any(|o| contains(o, at)));
+                        assert!(!on, "{name}, gap {gap}: too low at z {}", l.z);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn test_trees_stand_on_a_slope_with_a_foot_as_wide_as_a_tip() {
+        for degrees in [20.0, 45.0, 60.0] {
+            let tris = slab_over_a_ramp(degrees);
+            let r = slice(&tris, &tree(), 0.42, &|_| {});
+            let mut feet = 0;
+            for i in 1..r.layers.len() {
+                let below = support_circles(&r.layers[i - 1]);
+                // Only the outermost ring of each branch.
+                let here = support_circles(&r.layers[i]);
+                let outer = |c: &&(Point2, f32)| {
+                    !here.iter().any(|o| o.0.distance(c.0) < 0.01 && o.1 > c.1)
+                };
+                for (at, radius) in here.iter().filter(outer) {
+                    if !below.iter().any(|b| b.0.distance(*at) < b.1 + radius) {
+                        feet += 1;
+                        assert!(*radius >= 0.49, "{degrees} degrees: {radius} mm");
+                    }
+                }
+            }
+            assert!(feet > 0, "{degrees} degrees: nothing stands on the slope");
+        }
     }
 
     #[test]

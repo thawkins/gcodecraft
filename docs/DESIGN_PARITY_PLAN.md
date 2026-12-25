@@ -607,7 +607,9 @@ Not in gcodekit6. **Decided 2026-12-25:** tree supports are to work in Prepare, 
 | `test_trees_stand_on_a_gentle_slope_rather_than_slide_down_it` | no branch goes past the foot of a slope of 20, 35 or 45 degrees |
 | `test_overhangs_above_each_other_all_have_trees` | a slab over a ball, and the bridge test model, with thin and thick branches |
 | `test_tree_supports_keep_any_top_gap` | top gaps up to 2 mm, overhang angles up to 80 degrees |
-| `test_enforcers_put_trees_under_steep_faces` | a face 25 degrees from upright in an enforcer |
+| `test_enforcers_put_trees_under_steep_faces` | faces 5 to 40 degrees from upright in an enforcer, with no branch in the model |
+| `test_tree_supports_keep_the_bottom_gap` | 0.6 and 2 mm above a plate and slopes |
+| `test_trees_stand_on_a_slope_with_a_foot_as_wide_as_a_tip` | at least 1 mm wide |
 | `test_a_tall_table_takes_less_plastic_with_trees` | at least a fifth less than the grid |
 | `test_tree_supports_keep_clear_of_the_model_sides` | changed: a tip right under its overhang may be nearer than the XY gap |
 

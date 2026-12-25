@@ -34,6 +34,8 @@ const GROW_MM: f32 = 10.0;
 const REACH_MM: f32 = 10.0;
 /// How far a tip keeps from the sloping overhang it holds up (mm).
 const TIP_ROOM_MM: f32 = 0.1;
+/// A branch let down onto a slope gets no thinner than this radius (mm).
+const FOOT_MM: f32 = 0.5;
 /// Joined branches are at most this many times as wide as one branch.
 const TRUNK: f32 = 1.5;
 /// A branch is let down onto slopes of the model up to this steep (the tangent: 76 degrees).
@@ -90,13 +92,19 @@ impl<'a> Around<'a> {
 
     /// A point moved `step` mm away from the nearest place on the model.
     fn away(&self, at: Point2, step: f32) -> Point2 {
-        let edges = self.0.iter().flat_map(|(o, _)| {
-            let next = o.iter().cycle().skip(1);
-            o.iter().zip(next)
-        });
-        let nearest = edges
-            .map(|(a, b)| nearest_on(at, *a, *b))
-            .min_by(|p, q| at.distance(*p).total_cmp(&at.distance(*q)));
+        let mut nearest: Option<Point2> = None;
+        for (o, b) in &self.0 {
+            // Not the outlines that are farther than what was found.
+            if nearest.is_some_and(|p| distance_to_box(at, *b) >= at.distance(p)) {
+                continue;
+            }
+            let ends = o.iter().zip(o.iter().cycle().skip(1));
+            let places = ends.map(|(a, b)| nearest_on(at, *a, *b));
+            nearest = nearest
+                .into_iter()
+                .chain(places)
+                .min_by(|p, q| at.distance(*p).total_cmp(&at.distance(*q)));
+        }
         match nearest.map(|p| (p, at.distance(p))) {
             Some((p, far)) if far > 1e-6 => {
                 let by = step / far;
@@ -197,7 +205,9 @@ pub(super) fn tree_supports(
         let mut near = (0..k)
             .rev()
             .take_while(|&i| heights[i].0 >= lowest || (enforced && recedes(i)));
-        let whole = near.find(|&i| clears(i, gap) || (enforced && i == 0 && recedes(0)));
+        let whole = near.find(|&i| {
+            clears(i, gap) || (enforced && i == 0 && recedes(0) && clears(0, TIP_ROOM_MM))
+        });
         let Some(whole) = whole else {
             // Close above a slope of the model there is no such layer either.
             let top = (0..k)
@@ -262,7 +272,7 @@ pub(super) fn tree_supports(
         let (top, height) = heights[i];
         let floor = top - height - settings.support_bottom_gap;
         let mut under = (0..i).rev().take_while(|&j| heights[j].0 > floor);
-        let on = |j: usize| !around[j].clears(at, radius, 0.0);
+        let on = |j: usize| around[j].covers(at) || !around[j].clears(at, radius, 0.0);
         on(i) || under.any(on)
     };
     for i in (0..n).rev() {
@@ -270,9 +280,8 @@ pub(super) fn tree_supports(
         let clear = |b: &Branch| around[i].clears(b.at, b.radius, gap);
         // Straight down onto the slope under it, as wide as there is room for.
         let let_down = |b: &Branch| {
-            let room = around[i].room(b.at, b.radius + TIP_ROOM_MM);
-            let radius = room - TIP_ROOM_MM;
-            (radius >= lw / 2.0).then_some(Branch {
+            let radius = around[i].room(b.at, b.radius);
+            (radius >= FOOT_MM.min(b.radius)).then_some(Branch {
                 radius,
                 landing: true,
                 ..*b
@@ -282,6 +291,10 @@ pub(super) fn tree_supports(
         let lean = height * LEAN_DEG.to_radians().tan();
         let grow = (branch_r - tip_r) * height / GROW_MM;
         let above = std::mem::take(&mut branches);
+        let mut near = Near::new(REACH_MM);
+        for (k, b) in above.iter().enumerate() {
+            near.put(b.at, k);
+        }
         for (k, b) in above.iter().enumerate() {
             if b.landing {
                 branches.extend(let_down(b));
@@ -295,11 +308,9 @@ pub(super) fn tree_supports(
                 radius: (b.radius + grow).min(branch_r.max(b.radius)),
                 ..*b
             };
-            let nearest = above
-                .iter()
-                .enumerate()
-                .filter(|(j, _)| *j != k)
-                .map(|(_, o)| o.at)
+            let others = near.around(b.at).into_iter().filter(|j| *j != k);
+            let nearest = others
+                .map(|j| above[j].at)
                 .min_by(|p, q| b.at.distance(*p).total_cmp(&b.at.distance(*q)))
                 .filter(|o| b.at.distance(*o) < REACH_MM);
             if let Some(o) = nearest {
@@ -314,15 +325,15 @@ pub(super) fn tree_supports(
                 }
             }
             // Rather stay where it was, or as thin as it was, than end.
-            let aside = around[i].away(next.at, lean * 2.0);
-            let back = around[i].away(b.at, lean * 2.0);
-            let ways = [
-                next,
-                Branch { at: aside, ..next },
-                *b,
-                Branch { at: back, ..*b },
-            ];
-            let way = ways.into_iter().find(clear);
+            let aside = |b: Branch| Branch {
+                at: around[i].away(b.at, lean * 2.0),
+                ..b
+            };
+            let way = Some(next)
+                .filter(clear)
+                .or_else(|| Some(aside(next)).filter(clear))
+                .or_else(|| Some(*b).filter(clear))
+                .or_else(|| Some(aside(*b)).filter(clear));
             branches.extend(way.or_else(|| {
                 let room = around[i].room(b.at, need);
                 // Near its foot a slope may end before the branch: then it is let down onto
@@ -352,7 +363,7 @@ pub(super) fn tree_supports(
         let below = &below[i - 1];
         // One layer lower it would be too near to the model: it stands on that.
         let stands = |b: &Branch| {
-            let landed = b.landing && !around[i - 1].clears(b.at, lw / 2.0, TIP_ROOM_MM);
+            let landed = b.landing && !around[i - 1].clears(b.at, FOOT_MM.min(b.radius), 0.0);
             !settings.supports_on_plate_only && (landed || on_model(b.at, b.radius / 2.0, i - 1))
         };
         here[0].retain(|b| {
@@ -390,6 +401,49 @@ fn toward(from: Point2, to: Point2, step: f32) -> Point2 {
     Point2::new(from.x + (to.x - from.x) * t, from.y + (to.y - from.y) * t)
 }
 
+/// Numbered points, to find those near a place without going through all.
+struct Near {
+    /// How far away it finds all of them, in mm.
+    reach: f32,
+    squares: std::collections::HashMap<(i32, i32), Vec<usize>>,
+}
+
+impl Near {
+    fn new(reach: f32) -> Self {
+        Self {
+            reach: reach.max(CELL_MM),
+            squares: std::collections::HashMap::new(),
+        }
+    }
+
+    fn square(&self, at: Point2) -> (i32, i32) {
+        let of = |v: f32| (v / self.reach).floor() as i32;
+        (of(at.x), of(at.y))
+    }
+
+    /// Adds a point. One that has moved is added again, and is found at both places.
+    fn put(&mut self, at: Point2, number: usize) {
+        self.squares
+            .entry(self.square(at))
+            .or_default()
+            .push(number);
+    }
+
+    /// The points within reach of a place, and some farther away, in order.
+    fn around(&self, at: Point2) -> Vec<usize> {
+        let (x, y) = self.square(at);
+        let squares = (y - 1..=y + 1).flat_map(|y| (x - 1..=x + 1).map(move |x| (x, y)));
+        let mut found: Vec<usize> = squares
+            .filter_map(|square| self.squares.get(&square))
+            .flatten()
+            .copied()
+            .collect();
+        found.sort_unstable();
+        found.dedup();
+        found
+    }
+}
+
 /// Joins branches that touch, until none do, into branches as wide as both together, up
 /// to a radius of `most`. Tips still going straight down on layer `i` are left alone, as
 /// are those being let down, and two that would not be `clear` of the model as one.
@@ -399,13 +453,19 @@ fn join(
     i: usize,
     clear: &impl Fn(&Branch) -> bool,
 ) -> Vec<Branch> {
+    // Two touch when they are nearer than half their radii together.
+    let widest = branches.iter().fold(most, |r, b| r.max(b.radius));
+    let mut near = Near::new(widest);
+    for (k, b) in branches.iter().enumerate() {
+        near.put(b.at, k);
+    }
     let mut slots: Vec<Option<Branch>> = branches.into_iter().map(Some).collect();
     let busy = |b: &Branch| b.landing || i >= b.straight_to;
     for a in 0..slots.len() {
         // As one it may touch others, also those before it, so it looks at all again.
         while let Some(p) = slots[a].filter(|p| !busy(p)) {
-            let joined = slots.iter().enumerate().find_map(|(b, q)| {
-                let q = q.filter(|q| b != a && !busy(q))?;
+            let joined = near.around(p.at).into_iter().find_map(|b| {
+                let q = slots[b].filter(|q| b != a && !busy(q))?;
                 if p.at.distance(q.at) >= (p.radius + q.radius) * 0.5 {
                     return None;
                 }
@@ -418,6 +478,7 @@ fn join(
             });
             let Some((b, one)) = joined else { break };
             (slots[a], slots[b]) = (Some(one), None);
+            near.put(one.at, a);
         }
     }
     slots.into_iter().flatten().collect()

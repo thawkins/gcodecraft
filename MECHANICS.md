@@ -347,8 +347,8 @@ All are estimated. Choosing a quality preset changes only the values in the tabl
     onto it as below. Elsewhere it steps up to twice that away from the nearest point of the outlines, or
     stays where and as wide as it was. If that is still too close, and the model comes
     under it within 4 times its distance from it (a slope of up to 76 degrees) or the
-    plate is that near, it goes straight down, 0.1 mm clear and thinner as needed, until
-    it stands. Otherwise it gets thinner, down to the tip, and ends if even that has no
+    plate is that near, it goes straight down, as thin as it needs to be not to go into
+    the model, until it stands there or would be thinner than 1 mm. Otherwise it gets thinner, down to the tip, and ends if even that has no
     room. Branches nearer than half their radii's sum join at their area-weighted middle,
     radius sqrt(r1^2 + r2^2) (at most 1.5 x the branch radius). A branch over the model
     (or within the bottom Z gap above it) stops. From the bottom up, whatever stands on
