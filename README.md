@@ -154,9 +154,19 @@ cargo fmt --check
 cargo clippy --all-targets
 ```
 
+```bash
+cargo-machete
+```
+
+```bash
+cargo deny check
+```
+
 GitHub Actions (`.github/workflows/ci.yml` at the repository root) runs formatting,
-clippy with warnings as errors, the tests and a release build on every push to `main`
-and every pull request, with checks and tests running on Linux, Windows and macOS.
+clippy with warnings as errors, `cargo-machete`, the tests and a release build on every
+push to `main` and every pull request, with checks and tests running on Linux, Windows
+and macOS. `.github/workflows/security-audit.yml` runs `cargo audit` and `cargo deny
+check`; the policy for the latter is in `deny.toml`.
 
 Releases are built automatically when a tag matching the Cargo version is pushed, for
 example `git tag v0.0.1-alpha.6 && git push origin v0.0.1-alpha.6`. The release workflow

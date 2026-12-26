@@ -57,6 +57,8 @@ Use `gcodecraft --help` for printer, quality, filament, support, and preview opt
 cargo fmt --check
 cargo nextest run
 cargo clippy --all-targets
+cargo-machete
+cargo deny check
 ```
 
 The supported test runner is `cargo nextest`; it isolates tests in separate processes.

@@ -106,9 +106,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   demo in it, also for `--screenshot`; adding `--preview` slices the demo. The program still starts on Prepare.
 - A manual for designing, slicing and printing parts, `docs/howtos/DESIGN_MANUAL.md`, with eight
   worked examples and screenshots, also as a PDF, `docs/howtos/pdf/DESIGN_MANUAL.pdf`.
+- Dependency policy checks in CI: `deny.toml` and a `cargo deny check` job covering
+  advisories, licences, bans and sources, and a `cargo-machete` step that fails on an
+  unused dependency.
 
 ### Changed
 
+- The design manual and its screenshots now live under `docs/howtos/`, its PDF in
+  `docs/howtos/pdf/`, and the PDF is rebuilt from the manual with pandoc.
 - The Design tab's Properties card is about a third shorter: X, Y and Z of the position,
   the size, the rotation, the pivot and an array's steps share a row, each with its letter
   in the colour of its axis. In a narrow panel they go on below each other.

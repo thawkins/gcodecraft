@@ -35,3 +35,7 @@ transformed geometry so large meshes remain interactive.
 Detailed slicing behavior is documented in [MECHANICS.md](MECHANICS.md), supported
 features in [FEATURES.md](FEATURES.md), and printer connections in
 [PRINTER_LINK.md](PRINTER_LINK.md).
+
+Dependency policy is enforced in CI: `cargo-machete` fails on an unused dependency, and
+`cargo deny check` with [deny.toml](deny.toml) checks advisories, licences, bans and
+sources alongside `cargo audit`.

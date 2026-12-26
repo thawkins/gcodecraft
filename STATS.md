@@ -10,9 +10,22 @@ After the settings handoff fixes for grouping, ungrouping and merging, and the E
 picking fix, `cargo nextest list` finds 998 tests. `cargo check` is clean and `cargo audit`
 reports no vulnerabilities; its nine warnings are unmaintained crates with no fixed upgrade
 and the yanked `serde`, `serde_core` and `serde_derive` 1.0.229 and `pin-project-lite` 0.2.17.
+On 2026-12-26, with the design manual moved to `docs/howtos`, the source is 87,755 lines in
+166 files and `cargo nextest list` still finds 998 tests.
 
 The user's manual, [docs/howtos/DESIGN_MANUAL.md](docs/howtos/DESIGN_MANUAL.md), has eight worked
-examples and 55 screenshots in `docs/howtos/images/`.
+examples and 55 screenshots in `docs/howtos/images/`. Its PDF,
+[docs/howtos/pdf/DESIGN_MANUAL.pdf](docs/howtos/pdf/DESIGN_MANUAL.pdf), is built from it with
+pandoc.
+
+Two more dependency gates run in CI, both passing locally:
+
+- `cargo deny check`, in the `deny` job of `.github/workflows/security-audit.yml`, using
+  `deny.toml`. It reports `advisories ok, bans ok, licenses ok, sources ok`; the only
+  output is warnings for 4 yanked crates and 29 duplicate transitive versions.
+- `cargo-machete`, in the `format-and-lint` job of `.github/workflows/ci.yml`, which reports
+  no unused dependencies. `md-5` is listed as ignored in `Cargo.toml` because the crate is
+  imported as `md5`.
 
 The latest recorded coverage baseline is documented in [BUILDSTATS.md](BUILDSTATS.md):
 

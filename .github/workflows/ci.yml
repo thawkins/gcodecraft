@@ -47,6 +47,12 @@ jobs:
         run: cargo fmt --all -- --check
       - name: Run Clippy
         run: cargo clippy --all-targets -- -D warnings
+      - name: Install cargo-machete
+        uses: taiki-e/install-action@cargo-machete
+      # Run the binary directly: this cargo-machete passes the `machete` subcommand name
+      # through as a directory argument when invoked as `cargo machete`.
+      - name: Check for unused dependencies
+        run: cargo-machete
 
   release-build:
     name: Release build
