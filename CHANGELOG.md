@@ -105,7 +105,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `--design` opens the program on it, and `--design-fixture box` or `bracket` with a
   demo in it, also for `--screenshot`; adding `--preview` slices the demo. The program still starts on Prepare.
 - A manual for designing, slicing and printing parts, `docs/DESIGN_MANUAL.md`, with eight
-  worked examples and screenshots.
+  worked examples and screenshots, also as a PDF, `docs/DESIGN_MANUAL.pdf`.
 
 ### Changed
 

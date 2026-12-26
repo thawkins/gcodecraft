@@ -165,7 +165,7 @@ Windows x86_64 (`.zip` and `.msi`) assets to GitHub Releases.
 
 Further documentation:
 - [docs/DESIGN_MANUAL.md](docs/DESIGN_MANUAL.md): how to design, slice and print parts, with
-  eight worked examples and screenshots.
+  eight worked examples and screenshots. Also as a [PDF](docs/DESIGN_MANUAL.pdf).
 - [MECHANICS.md](MECHANICS.md): how slicing
   works and every number it uses.
 - [PRINTER_LINK.md](PRINTER_LINK.md): how
