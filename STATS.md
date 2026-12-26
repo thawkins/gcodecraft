@@ -1,6 +1,6 @@
 # Project statistics
 
-Current release: `0.0.1-alpha.6`.
+Current release: `0.0.1-alpha.7`.
 
 On 2026-12-25, with the Design tab's gcodekit6 tools, the full suite ran 997 tests: all
 passed, with 0 skips, and Clippy gave no warnings. The source is about 88,000 lines of Rust
