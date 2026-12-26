@@ -40,7 +40,7 @@ cargo run --release -- --design
 
 Or start it normally and click **Design** at the top.
 
-![The empty Design tab](images/manual/01-design-tab.png)
+![The empty Design tab](images/01-design-tab.png)
 
 The four tabs at the top are the four stages of a print:
 
@@ -94,7 +94,7 @@ Some tools add a card of their own, such as **Edges and faces**, **Draw** or **S
 Press `Ctrl+K`, type a few letters, press `Enter`. This works for shapes, parts, tools and
 commands.
 
-![The command search showing results for "lid"](images/manual/02-command-search.png)
+![The command search showing results for "lid"](images/02-command-search.png)
 
 The star keeps a command beside the menus. Click a command's keys to change them.
 
@@ -144,7 +144,7 @@ M4 screws pass through.
 2. On the Properties card set **Name** to `Plate`, **Size X** `80`, **Size Y** `50`,
    **Size Z** `5`.
 
-![An 80 x 50 x 5 mm box with its properties](images/manual/03-plate-box.png)
+![An 80 x 50 x 5 mm box with its properties](images/03-plate-box.png)
 
 ### Round the four corners
 
@@ -152,14 +152,14 @@ M4 screws pass through.
 2. Turn the view until one corner points towards you. Move the mouse over its short upright
    edge. The edge turns white when it is about to be picked.
 
-   ![The upright corner edge, lit white under the mouse](images/manual/04-pick-corner.png)
+   ![The upright corner edge, lit white under the mouse](images/04-pick-corner.png)
 
 3. Click it. Then turn the view to the next corner and click that edge too, until the card
    says **4 edges picked**.
 4. On the Edges and faces card set the number beside **Fillet** to `8`, then click
    **Fillet**.
 
-![The plate with 8 mm rounded corners](images/manual/05-plate-rounded.png)
+![The plate with 8 mm rounded corners](images/05-plate-rounded.png)
 
 > **The edge will not light up?** Turn the view so that you see the faces on both sides of
 > it, and try again. An edge behind the shape cannot be picked.
@@ -175,7 +175,7 @@ it, at any time.
    **Position Y** `93`, **Position Z** `2.5`. Size Y follows Size X.
 4. Press `H`. The cylinder becomes a hole.
 
-![A cylinder marked as a hole near one corner](images/manual/06-screw-hole.png)
+![A cylinder marked as a hole near one corner](images/06-screw-hole.png)
 
 The hole is 10 mm tall in a 5 mm plate on purpose. A hole should stick out on both sides, so
 it cuts cleanly through.
@@ -185,7 +185,7 @@ it cuts cleanly through.
 1. With the hole selected, click **grid** beside **Repeat in a**.
 2. Set **Copies across** `2`, **Copies back** `2`, **Step X** `64`, **Step Y** `34`.
 
-![Four holes in a 2 by 2 grid](images/manual/07-hole-grid.png)
+![Four holes in a 2 by 2 grid](images/07-hole-grid.png)
 
 The first hole stays where you put it, and the others follow. Changing a step later moves
 them all.
@@ -196,7 +196,7 @@ them all.
 2. Press `G`.
 3. Name the group `Mounting plate`.
 
-![The finished mounting plate](images/manual/08-mounting-plate.png)
+![The finished mounting plate](images/08-mounting-plate.png)
 
 The parts inside a group stay listed under it. To change one of them, press `Ctrl+Shift+G` to
 ungroup, change it, then select them all and press `G` again.
@@ -206,7 +206,7 @@ ungroup, change it, then select them all and press `G` again.
 Press `T` and click two points. The distance shows in the view and on the Measure card. Here
 the tape goes from the edge of one hole to the edge of the next.
 
-![Measuring between two holes](images/manual/09-measure.png)
+![Measuring between two holes](images/09-measure.png)
 
 The card also has a **Square** and a **Protractor**. Hold `Alt` to measure from any place
 instead of a corner or edge.
@@ -233,12 +233,12 @@ instead of a corner or edge.
 3. Set **Fillet** to `10` and click **Fillet**.
 4. Click the top face. The card says **1 face picked**.
 
-   ![The top face picked, ready to be left open](images/manual/11-tray-open-face.png)
+   ![The top face picked, ready to be left open](images/11-tray-open-face.png)
 
 5. Leave **Hollow** at `2.0 mm` and click **Hollow**. The inside is emptied, and the face you
    picked is left open.
 
-   ![The hollow tray](images/manual/12-tray-hollow.png)
+   ![The hollow tray](images/12-tray-hollow.png)
 
    > Round the corners **before** you hollow. The inside then follows the rounding and the
    > wall is equally thick all the way round.
@@ -246,17 +246,17 @@ instead of a corner or edge.
 6. Press `M`, add another **Box** and name it `Divider`. Set size `2` x `58` x `26` and
    position X `130`, Y `110`, Z `14`.
 
-   ![The divider in place](images/manual/13-tray-divider.png)
+   ![The divider in place](images/13-tray-divider.png)
 
 7. `Ctrl`-click **Tray** on the Objects card, press `G`, and name the group `Pen tray`.
 
-   ![The finished pen tray](images/manual/14-pen-tray.png)
+   ![The finished pen tray](images/14-pen-tray.png)
 
 **Why those divider numbers?** The space inside is 56 mm deep. The divider is 58 mm, so it
 goes 1 mm into the wall at each end, and it also goes 1 mm into the floor. A small overlap is
 the safe way to make sure that two shapes become one.
 
-![The pen tray in Preview, cut at layer 85](images/manual/33-preview-tray.png)
+![The pen tray in Preview, cut at layer 85](images/33-preview-tray.png)
 
 **Slices to:** 150 layers, about 3 h 7 min, 38 g.
 
@@ -297,12 +297,12 @@ Use a sketch when the part is really one outline with a thickness.
    | `68.18,290` | The rear of the back, down to the base |
    | `49.68,180` | The top of the base, back to the left |
 
-   ![Typing a length and an angle while drawing](images/manual/15-sketch-typing.png)
+   ![Typing a length and an angle while drawing](images/15-sketch-typing.png)
 
 4. Click the starting point to close the outline. The card now says **It has 1 closed area
    with 0 holes**.
 
-   ![The closed outline](images/manual/16-sketch-closed.png)
+   ![The closed outline](images/16-sketch-closed.png)
 
 Angles go anticlockwise: 0 is right, 90 is up, 180 is left, 270 is down.
 
@@ -312,14 +312,14 @@ Angles go anticlockwise: 0 is right, 90 is up, 180 is left, 270 is down.
 2. Click **Extrude**.
 3. Name it `Phone stand` and set Position X `110` and Y `110` to centre it on the plate.
 
-![The phone stand](images/manual/17-phone-stand.png)
+![The phone stand](images/17-phone-stand.png)
 
 **Leave it lying on its side.** Every layer is then the same outline, so it needs no support,
 and the layers run along the back instead of across it. That makes it much harder to snap.
 
 To change the shape later, click **Edit sketch** on the Properties card.
 
-![The phone stand in Preview](images/manual/31-preview-stand.png)
+![The phone stand in Preview](images/31-preview-stand.png)
 
 **Slices to:** 350 layers, about 2 h 57 min, 36 g.
 
@@ -347,17 +347,17 @@ knobs, feet, vases, wheels.
 3. Click the starting point to close the outline. This is half of the knob, seen from the
    side.
 
-   ![Half of the knob's outline](images/manual/18-knob-sketch.png)
+   ![Half of the knob's outline](images/18-knob-sketch.png)
 
 4. On the **Revolve** row leave `360°` about **Y**, then click **Revolve**.
 5. The knob is lying down. Set **Rotate X** to `90` to stand it up.
 6. Set **Position Z** to `10`, half its height, so that it stands on the plate.
 
-![The finished knob](images/manual/19-knob.png)
+![The finished knob](images/19-knob.png)
 
 Keep the whole outline on one side of the axis it turns about.
 
-![The knob in Preview](images/manual/54-preview-knob.png)
+![The knob in Preview](images/54-preview-knob.png)
 
 **Slices to:** 100 layers, about 27 min, 4 g.
 
@@ -377,7 +377,7 @@ on the front.
 3. They start in the same place. Select the lid and set **Position Y** `75`. Select the box
    and set **Position Y** `130`. Name them `Lid` and `Box`.
 
-![The box and its lid, side by side](images/manual/20-box-and-lid.png)
+![The box and its lid, side by side](images/20-box-and-lid.png)
 
 Further down the Properties card are the part's own sizes: inner length, width and height,
 corners, wall, floor and the kind of lid (**Plain**, **Snap**, **Latch** or **Gasket**).
@@ -393,20 +393,20 @@ time. If it is loose, lower it.
 1. Press `W` and click the front of the box. An orange grid appears on it. New shapes now
    go on that face.
 
-   ![A workplane on the front of the box](images/manual/21-workplane.png)
+   ![A workplane on the front of the box](images/21-workplane.png)
 
 2. Press `Ctrl+K`, type `text`, press `Enter`.
 3. On the Properties card set **Text** to `SCREWS` and **Thickness** to `1`.
 
-   ![The text on the box](images/manual/22-text.png)
+   ![The text on the box](images/22-text.png)
 
 4. `Ctrl`-click **Box** on the Objects card and press `G`. Name the group `Screw box`.
 
-![The labelled box and its lid](images/manual/23-screw-box.png)
+![The labelled box and its lid](images/23-screw-box.png)
 
 To go back to working on the plate, click **Plate** on the Workplane card.
 
-![The box and lid in Preview](images/manual/32-preview-box.png)
+![The box and lid in Preview](images/32-preview-box.png)
 
 **Slices to:** 158 layers, about 2 h 10 min, 27 g for both.
 
@@ -434,21 +434,21 @@ keys.
 3. On the Properties card set **Name** `Desk tray`, **Position X** `110`, **Position Y**
    `110`, **Size X** `100`, **Size Y** `60` and **Corner radius** `10`.
 
-![The base, with the Draw card above its properties](images/manual/39-draw-base.png)
+![The base, with the Draw card above its properties](images/39-draw-base.png)
 
 ### Draw the pockets
 
 1. On the Draw card choose **Circle** and **Pocket**, and set **Height** to `5`.
 2. Drag across the left half of the base until the label says `40.00 mm across`.
 
-   ![Dragging out a round pocket](images/manual/40-draw-pocket.png)
+   ![Dragging out a round pocket](images/40-draw-pocket.png)
 
 3. Let go. The pocket is cut at once, and the line at the bottom says *Circle cut out of Desk
    tray*.
 4. Choose **Rectangle** and drag a pocket about 40 x 48 mm on the right half.
 5. Press `M` to go back to the Move tool.
 
-![The finished desk tray](images/manual/41-desk-tray.png)
+![The finished desk tray](images/41-desk-tray.png)
 
 The pockets are 5 mm deep in an 8 mm base, so a 3 mm floor is left. If a pocket lands in the
 wrong place, press `Ctrl+Z` and draw it again.
@@ -456,7 +456,7 @@ wrong place, press `Ctrl+Z` and draw it again.
 > A pocket is cut at once only when it is drawn over exactly one solid. Otherwise it stays a
 > hole that cuts nothing until you select it and a solid and press `G`.
 
-![The desk tray in Preview, cut at layer 29](images/manual/42-preview-desk-tray.png)
+![The desk tray in Preview, cut at layer 29](images/42-preview-desk-tray.png)
 
 **Slices to:** 40 layers, about 1 h 16 min, 20 g.
 
@@ -482,12 +482,12 @@ wrong place, press `Ctrl+Z` and draw it again.
 You need a PNG or JPEG file. Simple pictures with strong light and dark work best. This one
 was used here:
 
-![The picture: dark hills under a light sky](images/manual/55-picture.png)
+![The picture: dark hills under a light sky](images/55-picture.png)
 
 1. Click **Relief from a picture...** on the Shapes card and choose your file.
 2. It arrives 100 mm wide, thick where the picture is dark and thin where it is light.
 
-![The relief and its settings](images/manual/43-relief.png)
+![The relief and its settings](images/43-relief.png)
 
 | Setting | What it does |
 | --- | --- |
@@ -506,9 +506,9 @@ If the program warns that the dots are smaller than the nozzle, lower the resolu
 3. Click **Intersect** on the Properties card. Only what is inside both shapes is left.
 4. Name it `Round picture`.
 
-![The relief, clipped to a circle](images/manual/44-relief-round.png)
+![The relief, clipped to a circle](images/44-relief-round.png)
 
-![The round picture in Preview](images/manual/45-preview-relief.png)
+![The round picture in Preview](images/45-preview-relief.png)
 
 **Slices to:** 13 layers, about 20 min, 5 g. The full picture takes 14 layers, 47 min and 13 g.
 
@@ -522,15 +522,15 @@ Start on an empty plate.
 3. Press `K` and choose **Circle**. Type `0,0` and `Enter` for the middle, then `40` and
    `Enter` for the radius.
 
-   ![The circle to be hatched, and the Hatch row on the Sketch card](images/manual/46-hatch-sketch.png)
+   ![The circle to be hatched, and the Hatch row on the Sketch card](images/46-hatch-sketch.png)
 
 4. Click **Hatch**. The circle is filled with raised lines, 0.6 mm high, 0.8 mm wide and
    1.6 mm apart.
 5. `Ctrl`-click **Coaster** on the Objects card and press `G`.
 
-![The finished coaster](images/manual/47-coaster.png)
+![The finished coaster](images/47-coaster.png)
 
-![The coaster in Preview](images/manual/48-preview-coaster.png)
+![The coaster in Preview](images/48-preview-coaster.png)
 
 **Slices to:** 18 layers, about 1 h 5 min, 15 g.
 
@@ -547,7 +547,7 @@ negative, such as `-0.6`, so that the lines go down into the coaster.
 1. Select the shape. On the Properties card untick **Use plate settings**, beside **Print**.
 2. Click **Add a setting...**, choose one such as **Walls**, and type its value.
 
-![A box with five walls of its own](images/manual/49-print-settings.png)
+![A box with five walls of its own](images/49-print-settings.png)
 
 The setting goes with the shape to Prepare, and wins over a value set there for the same
 thing. Use it to make only the part that carries the load stronger. A group uses the settings
@@ -559,7 +559,7 @@ Select them all. The Properties card then moves, turns and colours them together
 the measurements they share. `---` means that they differ; type a number there to make them
 the same.
 
-![Three rectangles given the same height](images/manual/50-several-shapes.png)
+![Three rectangles given the same height](images/50-several-shapes.png)
 
 The **Align** buttons on the same card line them up with the shape that you selected first.
 These keys do the same:
@@ -576,7 +576,7 @@ These keys do the same:
 
 Right-click a shape for this menu:
 
-![The right-click menu with its Turn list](images/manual/51-right-click.png)
+![The right-click menu with its Turn list](images/51-right-click.png)
 
 - **Cut**, **Copy** and **Paste** also work from one plate or project to another. From the menu,
   the copy lands where you clicked.
@@ -587,7 +587,7 @@ Right-click a shape for this menu:
 
 ### Text in your own fonts
 
-![Text on two lines](images/manual/52-text-lines.png)
+![Text on two lines](images/52-text-lines.png)
 
 - Press `Shift+Enter` in the **Text** box to start a new line.
 - **Installed font** lists the fonts on your computer. **Bold** and **Italic** are below it.
@@ -597,7 +597,7 @@ A font that is missing on another computer is replaced by a built-in one, with a
 
 ### Parts for machines
 
-![A sprocket, a timing pulley, an L-bracket and a U-bracket](images/manual/53-new-parts.png)
+![A sprocket, a timing pulley, an L-bracket and a U-bracket](images/53-new-parts.png)
 
 The **Parts** card also has sprockets for common roller chains, timing pulleys, L- and
 U-brackets, and gears with a list of standard sizes. Choose the chain or size first, then the
@@ -609,7 +609,7 @@ number of teeth. The timing pulleys have simplified teeth, so test one with your
 
 Scroll to the **Print check** card and click **Check**.
 
-![Print check with nothing found](images/manual/10-print-check-ok.png)
+![Print check with nothing found](images/10-print-check-ok.png)
 
 *Nothing found that would print badly* means you can go on. Otherwise you get a list, with
 the height of each problem:
@@ -625,11 +625,11 @@ the height of each problem:
 
 This bracket is upside down, so most of its flat plate hangs in the air:
 
-![Print check reporting two overhangs](images/manual/25-print-check-overhang.png)
+![Print check reporting two overhangs](images/25-print-check-overhang.png)
 
 Tick **Hatch overhangs** and look from below. The trouble spots are striped red:
 
-![The overhang striped in red, seen from below](images/manual/24-overhang-hatch.png)
+![The overhang striped in red, seen from below](images/24-overhang-hatch.png)
 
 The best fix is nearly always to **turn the part**. The right way up, this bracket goes from
 2111 mm² of overhang to 9 mm², which is just the roof of its small side hole. Overhangs that
@@ -660,7 +660,7 @@ gave the object are kept. Hidden shapes are not sent.
 
 ### Choose the settings
 
-![The Prepare tab](images/manual/28-prepare.png)
+![The Prepare tab](images/28-prepare.png)
 
 Go through these in order:
 
@@ -697,14 +697,14 @@ You can also set them on a shape in the Design tab, as in
 
 The **Preview** tab opens when slicing is done.
 
-![The sliced mounting plate](images/manual/29-preview.png)
+![The sliced mounting plate](images/29-preview.png)
 
 The right side shows the print time, filament, weight, cost and layer count. Each colour is
 a kind of line, and you can untick the ones you want out of the way.
 
 Drag the slider down to look inside, or step with the `Up` and `Down` keys:
 
-![Layer 4 of the mounting plate](images/manual/30-preview-layer.png)
+![Layer 4 of the mounting plate](images/30-preview-layer.png)
 
 Check three things before every print:
 
@@ -726,11 +726,11 @@ cargo run --release -- --design-fixture bracket
 2. Click **Send to Prepare**.
 3. Tick **Enable support**.
 
-   ![Support switched on in Prepare](images/manual/26-prepare-support.png)
+   ![Support switched on in Prepare](images/26-prepare-support.png)
 
 4. Click **Slice plate**.
 
-![The bracket with its support in light blue](images/manual/27-preview-support.png)
+![The bracket with its support in light blue](images/27-preview-support.png)
 
 The support is light blue. You pull it off after printing. Compare the cost:
 
@@ -761,7 +761,7 @@ enough of it?
 
 1. Open the **Device** tab.
 
-   ![The Device tab before connecting](images/manual/34-device-connect.png)
+   ![The Device tab before connecting](images/34-device-connect.png)
 
 2. Click **Find printers on Wi-Fi** and choose yours. If it is not found, type the address
    shown in the printer's own network menu and click **Connect**. PrusaLink and OctoPrint
@@ -769,12 +769,12 @@ enough of it?
 3. When it is connected you see its camera, if it has one, its temperatures and what it is
    doing.
 
-   ![A connected printer](images/manual/35-device-connected.png)
+   ![A connected printer](images/35-device-connected.png)
 
 4. Under **Send the sliced plate**, click **Print on this printer**.
 5. Read the question, check the plate, and click **Send and print**.
 
-   ![The question before a print starts](images/manual/36-start-printing.png)
+   ![The question before a print starts](images/36-start-printing.png)
 
 **Send print** in Prepare and Preview is a shortcut: it slices if needed and then asks the
 same question.
@@ -784,7 +784,7 @@ Creality printers on the network.
 
 ### While it prints
 
-![A print in progress](images/manual/37-printing.png)
+![A print in progress](images/37-printing.png)
 
 - **Pause** and **Stop** are under the progress bar. A stopped print cannot be continued.
 - Temperatures, fan and speed can be changed as it prints.
@@ -826,7 +826,7 @@ adjustable.
 To use the part in other programs, scroll to the **Export** card at the bottom of the Design
 panel.
 
-![The Export card](images/manual/38-export.png)
+![The Export card](images/38-export.png)
 
 | Format | Use it for |
 | --- | --- |

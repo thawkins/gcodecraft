@@ -32,7 +32,7 @@ To draw a plate with a pocket instead:
 4. To print one shape in another way, untick **Use plate settings** on its Properties card
    and add a setting, such as walls or infill.
 
-The [design, slice and print manual](docs/DESIGN_MANUAL.md) has eight worked examples with
+The [design, slice and print manual](docs/howtos/DESIGN_MANUAL.md) has eight worked examples with
 screenshots.
 
 To see a finished example, a bracket with three screw holes:

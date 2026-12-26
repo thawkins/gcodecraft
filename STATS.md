@@ -11,8 +11,8 @@ picking fix, `cargo nextest list` finds 998 tests. `cargo check` is clean and `c
 reports no vulnerabilities; its nine warnings are unmaintained crates with no fixed upgrade
 and the yanked `serde`, `serde_core` and `serde_derive` 1.0.229 and `pin-project-lite` 0.2.17.
 
-The user's manual, [docs/DESIGN_MANUAL.md](docs/DESIGN_MANUAL.md), has eight worked
-examples and 55 screenshots in `docs/images/manual/`.
+The user's manual, [docs/howtos/DESIGN_MANUAL.md](docs/howtos/DESIGN_MANUAL.md), has eight worked
+examples and 55 screenshots in `docs/howtos/images/`.
 
 The latest recorded coverage baseline is documented in [BUILDSTATS.md](BUILDSTATS.md):
 
