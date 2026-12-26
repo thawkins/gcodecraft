@@ -16,14 +16,17 @@ Yours will differ with another printer or filament.
 5. [Example 3: a phone stand from a sketch](#5-example-3-a-phone-stand-from-a-sketch)
 6. [Example 4: a knob, by turning a sketch](#6-example-4-a-knob-by-turning-a-sketch)
 7. [Example 5: a box with a snap lid and a label](#7-example-5-a-box-with-a-snap-lid-and-a-label)
-8. [Check the design before you print](#8-check-the-design-before-you-print)
-9. [Slice it](#9-slice-it)
-10. [Example 6: a part that needs support](#10-example-6-a-part-that-needs-support)
-11. [Print it](#11-print-it)
-12. [Save and export](#12-save-and-export)
-13. [Which settings to change, and when](#13-which-settings-to-change-and-when)
-14. [Troubleshooting](#14-troubleshooting)
-15. [Keys and mouse](#15-keys-and-mouse)
+8. [Example 6: a desk tray, drawn with the mouse](#8-example-6-a-desk-tray-drawn-with-the-mouse)
+9. [Example 7: a picture and a pattern](#9-example-7-a-picture-and-a-pattern)
+10. [More tools worth knowing](#10-more-tools-worth-knowing)
+11. [Check the design before you print](#11-check-the-design-before-you-print)
+12. [Slice it](#12-slice-it)
+13. [Example 8: a part that needs support](#13-example-8-a-part-that-needs-support)
+14. [Print it](#14-print-it)
+15. [Save and export](#15-save-and-export)
+16. [Which settings to change, and when](#16-which-settings-to-change-and-when)
+17. [Troubleshooting](#17-troubleshooting)
+18. [Keys and mouse](#18-keys-and-mouse)
 
 ---
 
@@ -56,6 +59,7 @@ In the Design tab:
 - **Top right of the view:** **Top**, **Front** and **Home** put the view back in a known
   place.
 - **Right:** the cards. Scroll the panel to reach them all.
+- **Bottom left of the view:** where the mouse is on the plate.
 - **Bottom right of the view:** **Slice plate** and **Send to Prepare**.
 
 The cards, from top to bottom:
@@ -64,14 +68,14 @@ The cards, from top to bottom:
 | --- | --- |
 | Objects | Everything on the plate. Click to select; the eye hides, the padlock locks |
 | Properties | Name, position, size, rotation, colour and actions for what is selected |
-| Shapes | Nine basic shapes |
-| Parts | Ready-made adjustable parts: screws, boxes, gears, text and more |
+| Shapes | Nine basic shapes, and **Relief from a picture...** |
+| Parts | Ready-made adjustable parts: flat shapes, screws, boxes, gears, text and more |
 | My shapes | Shapes you saved for later |
 | Print check | Finds problems before you slice, and shows volume and weight |
 | Workplane, Guides, Notes | Work on a face, line things up, leave reminders |
 | View, Export | Units and detail; save as STL, 3MF, STEP and others |
 
-Some tools add a card of their own, such as **Edges and faces** or **Sketch**.
+Some tools add a card of their own, such as **Edges and faces**, **Draw** or **Sketch**.
 
 ## 2. The basics you use every time
 
@@ -81,7 +85,8 @@ Some tools add a card of their own, such as **Edges and faces** or **Sketch**.
 | --- | --- |
 | Turn the view | Drag an empty part of the view |
 | Slide the view | Drag with the right mouse button |
-| Zoom | Scroll |
+| Zoom | Scroll, or press `+` and `-` |
+| See every shape | Press `Ctrl+K` and choose **Fit to shapes** |
 | Start again | Click **Home** |
 
 ### Find anything by name
@@ -101,8 +106,8 @@ new one and press `Enter`.
 - **Position** is measured from the front left corner of the plate. The middle of a
   220 x 220 plate is X 110, Y 110.
 - **Position**, **Size** and **Rotate** each have a box for X, Y and Z. This manual writes the
-  **X** box in the **Size** row as **Size X**. The screenshots are from a slightly earlier
-  version, in which each box had a row of its own.
+  **X** box in the **Size** row as **Size X**.
+- **Lock X to Y** keeps the proportions while you type a size.
 - **Position of** chooses which point those numbers describe: the **Middle** of the shape,
   or its **Left, front, bottom** corner.
 - **Size Z** grows upwards. The underside stays where it is.
@@ -193,8 +198,8 @@ them all.
 
 ![The finished mounting plate](images/manual/08-mounting-plate.png)
 
-The parts inside a group stay listed under it. Click one there to change it, and the group
-updates.
+The parts inside a group stay listed under it. To change one of them, press `Ctrl+Shift+G` to
+ungroup, change it, then select them all and press `G` again.
 
 ### Measure it
 
@@ -210,7 +215,7 @@ instead of a corner or edge.
 
 ### Try it yourself
 
-- For M3 screws, set the hole's Size X to `3.4`.
+- Ungroup the plate, then set the hole's Size X to `3.4` for M3 screws.
 - To sink the screw heads, add a second, wider hole at the top of each one, or look under
   **Parts > Holes for bought parts**.
 - Give the top edge a small **Chamfer** of 1 mm.
@@ -257,6 +262,7 @@ the safe way to make sure that two shapes become one.
 
 ### Try it yourself
 
+- Ungroup the tray first with `Ctrl+Shift+G`, and group it again afterwards.
 - Change the hollow's thickness on the Properties card of `Tray` to `1.2` for a lighter tray.
 - Repeat the divider in a **line** to make more compartments.
 
@@ -324,6 +330,9 @@ cuts a line back to where it crosses another. **Pick** selects and moves what yo
 drawn. The hint by the mouse says what to type next. **Add a file...** brings in an SVG or
 DXF drawing, or traces a PNG or JPEG picture.
 
+**Hatch** fills a closed outline with parallel lines. See
+[example 7](#9-example-7-a-picture-and-a-pattern).
+
 ---
 
 ## 6. Example 4: a knob, by turning a sketch
@@ -347,6 +356,10 @@ knobs, feet, vases, wheels.
 ![The finished knob](images/manual/19-knob.png)
 
 Keep the whole outline on one side of the axis it turns about.
+
+![The knob in Preview](images/manual/54-preview-knob.png)
+
+**Slices to:** 100 layers, about 27 min, 4 g.
 
 ---
 
@@ -406,7 +419,193 @@ To go back to working on the plate, click **Plate** on the Workplane card.
 
 ---
 
-## 8. Check the design before you print
+## 8. Example 6: a desk tray, drawn with the mouse
+
+**You will make:** a 100 x 60 x 8 mm tray with a round pocket for coins and a square one for
+keys.
+
+**You will learn:** the Draw tool, which is the quickest way to make flat shapes and pockets.
+
+### Draw the base
+
+1. Press `D` for the Draw tool. On the Draw card choose **Rectangle** and **Solid**, and set
+   **Height** to `8`.
+2. Drag a rectangle on the plate. Any size will do.
+3. On the Properties card set **Name** `Desk tray`, **Position X** `110`, **Position Y**
+   `110`, **Size X** `100`, **Size Y** `60` and **Corner radius** `10`.
+
+![The base, with the Draw card above its properties](images/manual/39-draw-base.png)
+
+### Draw the pockets
+
+1. On the Draw card choose **Circle** and **Pocket**, and set **Height** to `5`.
+2. Drag across the left half of the base until the label says `40.00 mm across`.
+
+   ![Dragging out a round pocket](images/manual/40-draw-pocket.png)
+
+3. Let go. The pocket is cut at once, and the line at the bottom says *Circle cut out of Desk
+   tray*.
+4. Choose **Rectangle** and drag a pocket about 40 x 48 mm on the right half.
+5. Press `M` to go back to the Move tool.
+
+![The finished desk tray](images/manual/41-desk-tray.png)
+
+The pockets are 5 mm deep in an 8 mm base, so a 3 mm floor is left. If a pocket lands in the
+wrong place, press `Ctrl+Z` and draw it again.
+
+> A pocket is cut at once only when it is drawn over exactly one solid. Otherwise it stays a
+> hole that cuts nothing until you select it and a solid and press `G`.
+
+![The desk tray in Preview, cut at layer 29](images/manual/42-preview-desk-tray.png)
+
+**Slices to:** 40 layers, about 1 h 16 min, 20 g.
+
+### More about drawing
+
+- The Draw tool also makes an **Ellipse**, **Line**, **Triangle** and **Polygon**.
+- Hold `Shift` for equal sides, or for a line in 45 degree steps. Hold `Alt` to leave the grid.
+- The same shapes are under **Parts > Flat shapes**, for typing instead of dragging.
+- **Offset** makes the outline larger or smaller. With **Keep original**, only the wall between
+  the two outlines is left.
+- With a workplane on a face, you draw on that face.
+
+---
+
+## 9. Example 7: a picture and a pattern
+
+**You will make:** a round plaque from a picture, and a coaster with a ribbed top.
+
+**You will learn:** reliefs, clipping one shape with another, and hatching.
+
+### Turn a picture into a relief
+
+You need a PNG or JPEG file. Simple pictures with strong light and dark work best. This one
+was used here:
+
+![The picture: dark hills under a light sky](images/manual/55-picture.png)
+
+1. Click **Relief from a picture...** on the Shapes card and choose your file.
+2. It arrives 100 mm wide, thick where the picture is dark and thin where it is light.
+
+![The relief and its settings](images/manual/43-relief.png)
+
+| Setting | What it does |
+| --- | --- |
+| Minimum height | The thickness of the lightest places. Starts at 0.8 mm |
+| Maximum height | The thickness of the darkest places. Starts at 3 mm |
+| Invert | Makes the light places high instead |
+| Resolution | How fine the detail is |
+| Dithering | **None** gives smooth heights. The others use only two heights, in dots |
+
+If the program warns that the dots are smaller than the nozzle, lower the resolution.
+
+### Make it round
+
+1. Press `Ctrl+K`, type `circle`, press `Enter`. Set its **Diameter** to `60`.
+2. `Ctrl`-click the relief on the Objects card, so both are selected.
+3. Click **Intersect** on the Properties card. Only what is inside both shapes is left.
+4. Name it `Round picture`.
+
+![The relief, clipped to a circle](images/manual/44-relief-round.png)
+
+![The round picture in Preview](images/manual/45-preview-relief.png)
+
+**Slices to:** 13 layers, about 20 min, 5 g. The full picture takes 14 layers, 47 min and 13 g.
+
+### Make a ribbed coaster
+
+Start on an empty plate.
+
+1. Press `Ctrl+K`, type `circle`, press `Enter`. Name it `Coaster`, and set **Diameter** `90`
+   and **Height** `3`.
+2. Press `W` and click the top of it. New sketches now go there.
+3. Press `K` and choose **Circle**. Type `0,0` and `Enter` for the middle, then `40` and
+   `Enter` for the radius.
+
+   ![The circle to be hatched, and the Hatch row on the Sketch card](images/manual/46-hatch-sketch.png)
+
+4. Click **Hatch**. The circle is filled with raised lines, 0.6 mm high, 0.8 mm wide and
+   1.6 mm apart.
+5. `Ctrl`-click **Coaster** on the Objects card and press `G`.
+
+![The finished coaster](images/manual/47-coaster.png)
+
+![The coaster in Preview](images/manual/48-preview-coaster.png)
+
+**Slices to:** 18 layers, about 1 h 5 min, 15 g.
+
+You can change the height, width, spacing and direction of the lines on the Properties card
+before you group. To cut grooves instead, press `H` on the hatch **and** make its height
+negative, such as `-0.6`, so that the lines go down into the coaster.
+
+---
+
+## 10. More tools worth knowing
+
+### Give one shape its own print settings
+
+1. Select the shape. On the Properties card untick **Use plate settings**, beside **Print**.
+2. Click **Add a setting...**, choose one such as **Walls**, and type its value.
+
+![A box with five walls of its own](images/manual/49-print-settings.png)
+
+The setting goes with the shape to Prepare, and wins over a value set there for the same
+thing. Use it to make only the part that carries the load stronger. A group uses the settings
+of the group, not those of the shapes in it.
+
+### Change several shapes at once
+
+Select them all. The Properties card then moves, turns and colours them together, and shows
+the measurements they share. `---` means that they differ; type a number there to make them
+the same.
+
+![Three rectangles given the same height](images/manual/50-several-shapes.png)
+
+The **Align** buttons on the same card line them up with the shape that you selected first.
+These keys do the same:
+
+| Line up | Key | | Line up | Key |
+| --- | --- | --- | --- | --- |
+| Left sides | `Alt+L` | | Backs | `Alt+T` |
+| Middles, left to right | `Alt+C` | | Middles, front to back | `Alt+V` |
+| Right sides | `Alt+R` | | Fronts | `Alt+O` |
+
+**Bundle** (`Ctrl+G`) keeps shapes together without joining them.
+
+### Copy, turn and convert with the right mouse button
+
+Right-click a shape for this menu:
+
+![The right-click menu with its Turn list](images/manual/51-right-click.png)
+
+- **Cut**, **Copy** and **Paste** also work from one plate or project to another. From the menu,
+  the copy lands where you clicked.
+- **Turn** turns by 45, 90 or 180 degrees.
+- **Outline to sketch** makes a sketch of the shape seen from above. Use it to change an
+  outline, or to pull it up again with another height.
+- **To rectangle** puts one flat rectangle in place of what is selected.
+
+### Text in your own fonts
+
+![Text on two lines](images/manual/52-text-lines.png)
+
+- Press `Shift+Enter` in the **Text** box to start a new line.
+- **Installed font** lists the fonts on your computer. **Bold** and **Italic** are below it.
+- **Thicker by** makes thin letters wider, so that they print better.
+
+A font that is missing on another computer is replaced by a built-in one, with a warning.
+
+### Parts for machines
+
+![A sprocket, a timing pulley, an L-bracket and a U-bracket](images/manual/53-new-parts.png)
+
+The **Parts** card also has sprockets for common roller chains, timing pulleys, L- and
+U-brackets, and gears with a list of standard sizes. Choose the chain or size first, then the
+number of teeth. The timing pulleys have simplified teeth, so test one with your belt first.
+
+---
+
+## 11. Check the design before you print
 
 Scroll to the **Print check** card and click **Check**.
 
@@ -435,7 +634,7 @@ Tick **Hatch overhangs** and look from below. The trouble spots are striped red:
 The best fix is nearly always to **turn the part**. The right way up, this bracket goes from
 2111 mm² of overhang to 9 mm², which is just the roof of its small side hole. Overhangs that
 small print fine. If you cannot turn a part, use support, as in
-[example 6](#10-example-6-a-part-that-needs-support).
+[example 8](#13-example-8-a-part-that-needs-support).
 
 To see whether two parts have room between them, select both and click **Clearance**. It
 says how far apart they are, or that they touch or collide.
@@ -445,7 +644,7 @@ partly hollow inside.
 
 ---
 
-## 9. Slice it
+## 12. Slice it
 
 Slicing turns the shape into layers the printer can follow.
 
@@ -491,6 +690,8 @@ the label.
 
 Settings under **Global** are for the whole plate. **Objects** gives one object its own.
 **Advanced** shows more settings.
+You can also set them on a shape in the Design tab, as in
+[section 10](#10-more-tools-worth-knowing).
 
 ### Look at the result
 
@@ -513,7 +714,7 @@ Check three things before every print:
 
 ---
 
-## 10. Example 6: a part that needs support
+## 13. Example 8: a part that needs support
 
 The program has a finished bracket you can practise with:
 
@@ -547,7 +748,7 @@ itself.
 
 ---
 
-## 11. Print it
+## 14. Print it
 
 > The screenshots here were made with a pretend printer that runs on the same computer. That
 > is why its address is `127.0.0.1` and its camera shows a drawing. On your printer, the file
@@ -617,7 +818,7 @@ Prepare, the button says **Export X3G**.
 
 ---
 
-## 12. Save and export
+## 15. Save and export
 
 `Ctrl+S` saves the project as a `.gcodecraft` file. Keep this one: the design in it stays
 adjustable.
@@ -643,7 +844,7 @@ My shapes card.
 
 ---
 
-## 13. Which settings to change, and when
+## 16. Which settings to change, and when
 
 | You want | Change this |
 | --- | --- |
@@ -672,7 +873,7 @@ wider.
 
 ---
 
-## 14. Troubleshooting
+## 17. Troubleshooting
 
 ### In the Design tab
 
@@ -681,6 +882,8 @@ wider.
 | An edge will not light up with the Edges tool | Turn the view so that you see the faces on both sides of it |
 | *These edges can't be rounded by 8 mm* | Use a smaller radius, and check that you picked only the edges you meant. A 5 mm thick plate cannot have an 8 mm rounding on its bottom edge |
 | The hole does not cut | Select the hole **and** the solid, then press `G` |
+| A shape inside a group cannot be selected | Press `Ctrl+Shift+G` to ungroup, change it, then group again |
+| A setting in Prepare does nothing for one shape | The shape has its own. Look at **Print** on its Properties card |
 | *Select two or more shapes first* | Hold `Ctrl` and click the other shape |
 | The sketch cannot be extruded | The outline is open. The card says where. Click the starting point to close it |
 | A new shape lands on a face, not on the plate | Click **Plate** on the Workplane card |
@@ -700,7 +903,7 @@ wider.
 
 ---
 
-## 15. Keys and mouse
+## 18. Keys and mouse
 
 | Tool | Key | | Action | Key |
 | --- | --- | --- | --- | --- |
@@ -712,8 +915,11 @@ wider.
 | Align faces | `A` | | Delete | `Delete` |
 | Measure | `T` | | Undo, redo | `Ctrl+Z`, `Ctrl+Y` |
 | Edges | `E` | | Look back | `Ctrl+H` |
+| Draw | `D` | | Cut, copy, paste | `Ctrl+X`, `Ctrl+C`, `Ctrl+V` |
 | Sketch | `K` | | Save | `Ctrl+S` |
 | Paint | `P` | | Leave what you are doing | `Esc` |
+| Bundle | `Ctrl+G` | | Zoom in, out | `+`, `-` |
+| Align | `Alt+L`, `R`, `T`, `O`, `C`, `V` | | Less, more detail | `[`, `]` |
 
 | With the mouse | Do this |
 | --- | --- |
