@@ -278,8 +278,12 @@ image.
 - Neighbouring samples are joined by slopes, never by separate blocks. The top is one
   surface, so dithered dots that touch at a corner still make a closed solid.
 - A warning shows when a sample is smaller than the nozzle and dithering is on.
-- "Relief from a picture" on the Shapes card and in the command search makes one. Import
-  still puts a picture under a sketch.
+- "Image" on the Shapes card, "Relief from a picture" in the command search, "Open model" and
+  a dropped file open a window with the picture, which asks whether to make a relief of it
+  (width, minimum and maximum height) or to put it under a sketch. While the Sketch tool is
+  in use, an opened or dropped picture goes under the sketch without asking.
+- A new relief follows the mouse until the view is clicked. Enter puts it in the middle of the
+  plate or the workplane, and Escape leaves it out.
 - The image file's bytes are stored once in the design. Transparent pixels count as white.
 
 ### 7.2 Mask

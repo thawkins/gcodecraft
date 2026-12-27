@@ -22,7 +22,9 @@ specification is [docs/DESIGN_TAB_SPEC.md](docs/DESIGN_TAB_SPEC.md) and its plan
 [docs/howtos/DESIGN_MANUAL.md](docs/howtos/DESIGN_MANUAL.md). All of the
 plan's milestones (M0 to M7) are built; the specification's appendix says what the tab
 does not have. It also has the shapes, properties and tools of the gcodekit6 Designer, as
-printable solids: see [docs/DESIGN_PARITY_SPEC.md](docs/DESIGN_PARITY_SPEC.md).
+printable solids: see [docs/DESIGN_PARITY_SPEC.md](docs/DESIGN_PARITY_SPEC.md). A PNG or
+JPEG picture, from the Image button, Open model or a drop, is made into a relief that is
+placed with a click, or put under a sketch to trace.
 
 Pushing a `v<version>` tag matching `Cargo.toml` builds Linux x86_64 packages and
 archive, a macOS arm64 archive, and Windows x86_64 packages and archive, then

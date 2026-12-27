@@ -68,7 +68,7 @@ The cards, from top to bottom:
 | --- | --- |
 | Objects | Everything on the plate. Click to select; the eye hides, the padlock locks |
 | Properties | Name, position, size, rotation, colour and actions for what is selected |
-| Shapes | Nine basic shapes, and **Relief from a picture...** |
+| Shapes | Nine basic shapes, and **Image**, which brings in a picture |
 | Parts | Ready-made adjustable parts: flat shapes, screws, boxes, gears, text and more |
 | My shapes | Shapes you saved for later |
 | Print check | Finds problems before you slice, and shows volume and weight |
@@ -484,8 +484,21 @@ was used here:
 
 ![The picture: dark hills under a light sky](images/55-picture.png)
 
-1. Click **Relief from a picture...** on the Shapes card and choose your file.
-2. It arrives 100 mm wide, thick where the picture is dark and thin where it is light.
+1. Click **Image** on the Shapes card and choose your file. The **Add a picture** window opens.
+
+   ![The window that asks what to make of a picture](images/56-add-picture.png)
+
+2. Leave **Make a relief** chosen. Set the **Width** and the two heights, or keep them as they
+   are. The depth follows from the picture.
+3. Click **Place it**. The picture now follows the mouse over the plate.
+
+   ![The picture following the mouse](images/57-place-picture.png)
+
+4. Click where it should go, or press `Enter` to put it in the middle. `Esc` leaves it out, and
+   holding `Alt` leaves out the grid.
+
+The relief is thick where the picture is dark and thin where it is light. It is selected, so
+its settings are on the Properties card:
 
 ![The relief and its settings](images/43-relief.png)
 
@@ -498,6 +511,15 @@ was used here:
 | Dithering | **None** gives smooth heights. The others use only two heights, in dots |
 
 If the program warns that the dots are smaller than the nozzle, lower the resolution.
+
+Other ways to bring in a picture:
+
+- **Open model** at the top right, or dropping the file on the window, opens the same **Add a
+  picture** window. Several files are asked about one after the other.
+- With a workplane on a face, the relief goes on that face.
+- **Trace in a sketch** in that window puts the picture under a sketch instead. Draw over it, or
+  click **Trace** on the Sketch card. While the Sketch tool is in use, a picture that you open
+  or drop goes straight under the sketch.
 
 ### Make it round
 
@@ -887,6 +909,7 @@ wider.
 | *Select two or more shapes first* | Hold `Ctrl` and click the other shape |
 | The sketch cannot be extruded | The outline is open. The card says where. Click the starting point to close it |
 | A new shape lands on a face, not on the plate | Click **Plate** on the Workplane card |
+| A picture that you drop goes under a sketch | The Sketch tool is in use. Press `M` first, or click **Image** on the Shapes card |
 | The shape will not go exactly where you drag it | Hold `Alt` to turn off snapping, or type the position |
 | You are lost in the view | Click **Home** |
 

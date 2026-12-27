@@ -1,40 +1,29 @@
-//! Reliefs made from pictures: asking for the picture, and what can be set on one.
+//! Reliefs made from pictures: adding one to the design, and what can be set on it.
 
 use super::viewing::units_of;
 use super::*;
-use crate::design::relief::{Dither, Relief, Settings, LEAST_HEIGHT, MOST_MM, PPI};
-use crate::design::underlay::Picture;
+use crate::design::relief::{Dither, Relief, LEAST_HEIGHT, MOST_MM, PPI};
+use crate::design::sketch::Vec2;
 
 impl GcodeCraftApp {
-    /// Asks for a picture to make a relief of.
-    pub(super) fn ask_relief(&mut self) {
-        self.ask_file(|| {
-            let path = rfd::FileDialog::new()
-                .add_filter(
-                    "Pictures (PNG, JPEG)",
-                    &["png", "PNG", "jpg", "JPG", "jpeg", "JPEG"],
-                )
-                .pick_file()?;
-            let name = path.file_stem().unwrap_or_default().to_string_lossy();
-            Some(match Picture::read(&path) {
-                Ok(picture) => {
-                    let relief = Relief::of(picture.into(), Settings::default());
-                    dialogs::Picked::Relief(name.into(), relief)
-                }
-                Err(why) => dialogs::Picked::Failed(format!("Could not use {name}: {why}")),
-            })
-        });
-    }
-
-    /// Adds a relief to the design, as one undo step, and selects it.
-    pub(in crate::app) fn add_relief(&mut self, name: String, relief: Relief) {
+    /// Adds a relief with its middle here on the workplane or the plate, as one undo step,
+    /// and selects it.
+    pub(super) fn add_relief(&mut self, name: String, relief: Relief, at: Vec2) {
         let tab = &mut self.design;
         if tab.unread.is_some() {
             self.status = "Start a new design first: this one could not be read.".into();
             return;
         }
         tab.settle();
-        let added = tab.try_change(|d| d.add_relief(name.clone(), relief));
+        let sheet = tab.doc.design().blank_sketch();
+        let by = sheet.placed(at) - sheet.placed(Vec2::default());
+        let added = tab.try_change(|d| {
+            let id = d.add_relief(name.clone(), relief);
+            if let Some(body) = d.body_mut(id) {
+                body.position = body.position + by;
+            }
+            id
+        });
         tab.settle();
         self.status = match added {
             Ok(id) => {
@@ -112,7 +101,7 @@ pub(super) fn relief_fields(ui: &mut Ui, body: &mut Body, nozzle: f32) {
 mod tests {
     use super::super::several::tests::Whole;
     use super::*;
-    use crate::design::relief::tests::picture;
+    use crate::design::relief::{tests::picture, Settings};
 
     const TOO_SMALL: &str = "The dots are smaller than the nozzle can print. Lower the resolution.";
 
@@ -120,7 +109,7 @@ mod tests {
         let mut app = GcodeCraftApp::for_tests();
         let slope = picture(40, 20, |x, _| (x * 6) as u8);
         let relief = Relief::of(slope.into(), Settings::default());
-        app.add_relief("Slope".into(), relief);
+        app.add_relief("Slope".into(), relief, Vec2::default());
         assert_eq!(app.status, "Slope is a relief now.");
         Whole::new(app.design)
     }

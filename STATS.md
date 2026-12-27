@@ -13,10 +13,13 @@ and the yanked `serde`, `serde_core` and `serde_derive` 1.0.229 and `pin-project
 On 2026-12-26, with the design manual moved to `docs/howtos`, the source is 87,755 lines in
 166 files and `cargo nextest list` still finds 998 tests.
 
+On 2026-12-27, with the Design tab's Image button and picture placement, the full suite ran
+1005 tests: all passed, and Clippy gave no warnings. The source is 88,320 lines in 167 files.
+
 The user's manual, [docs/howtos/DESIGN_MANUAL.md](docs/howtos/DESIGN_MANUAL.md), has eight worked
-examples and 55 screenshots in `docs/howtos/images/`. Its PDF,
+examples and 57 screenshots in `docs/howtos/images/`. Its PDF,
 [docs/howtos/pdf/DESIGN_MANUAL.pdf](docs/howtos/pdf/DESIGN_MANUAL.pdf), is built from it with
-pandoc.
+pandoc; it has not been rebuilt since the picture placement was added to the manual.
 
 Two more dependency gates run in CI, both passing locally:
 

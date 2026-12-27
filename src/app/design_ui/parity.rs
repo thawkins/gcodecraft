@@ -441,7 +441,11 @@ fn test_pa6_a_photo_as_a_round_relief() {
         ppi: 25.4,
         ..Settings::default()
     };
-    app.add_relief("Photo".into(), Relief::of(photo.into(), settings));
+    app.add_relief(
+        "Photo".into(),
+        Relief::of(photo.into(), settings),
+        Vec2::default(),
+    );
     app.design
         .add_shape(Primitive::DEFAULTS[1])
         .expect("a cylinder");
