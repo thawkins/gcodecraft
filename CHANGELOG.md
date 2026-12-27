@@ -20,6 +20,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   dropped there is asked about in the same window; only while the Sketch tool is in use does
   it go straight under the sketch.
 
+### Fixed
+
+- Deleting a model on the Prepare tab, or clearing the plate, no longer crashes the program.
+
 ## [0.0.1-alpha.7] - 2026-12-26
 
 ### Added
