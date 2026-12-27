@@ -15,6 +15,8 @@ On 2026-12-26, with the design manual moved to `docs/howtos`, the source is 87,7
 
 On 2026-12-27, with the Design tab's Image button and picture placement, the full suite ran
 1005 tests: all passed, and Clippy gave no warnings. The source is 88,320 lines in 167 files.
+With the fix for the crash on deleting a model in Prepare, it runs 1008 tests: all passed, and
+Clippy gave no warnings. The source is 88,392 lines in 167 files.
 
 The user's manual, [docs/howtos/DESIGN_MANUAL.md](docs/howtos/DESIGN_MANUAL.md), has eight worked
 examples and 57 screenshots in `docs/howtos/images/`. Its PDF,

@@ -22,6 +22,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The design manual's PDF is rebuilt with the picture placement steps, and four older
   screenshots now show the Image button. Pictures in the PDF stay in their own section.
 
+### Fixed
+
+- Deleting a model on the Prepare tab, or clearing the plate, no longer crashes the program.
+
 ## [0.0.1-alpha.7] - 2026-12-26
 
 ### Added

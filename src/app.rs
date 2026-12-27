@@ -697,7 +697,7 @@ impl GcodeCraftApp {
             // A drag in progress may point at this object (or one after it).
             self.drag = Drag::None;
             let name = self.objects.remove(i).name;
-            self.plate.remove(i);
+            self.refresh_plate();
             self.status = format!("Removed {name}.");
         }
     }
@@ -1074,7 +1074,7 @@ impl GcodeCraftApp {
     /// Empties the plate, dropping anything that pointed into it (selection, drag, slice).
     fn clear_plate(&mut self) {
         self.objects.clear();
-        self.plate.clear();
+        self.refresh_plate();
         self.selected = None;
         self.drag = Drag::None;
         self.cancel_slice();
@@ -1214,7 +1214,10 @@ impl GcodeCraftApp {
             return;
         };
         self.selected_object_card(ui, i);
-        self.object_settings_card(ui, i);
+        // Its buttons may have deleted the object, or selected another.
+        if let Some(i) = self.selected.filter(|&i| i < self.objects.len()) {
+            self.object_settings_card(ui, i);
+        }
     }
 
     /// "Objects on the plate": one selectable row per object, in the warning colour when
@@ -3340,6 +3343,75 @@ mod tests {
         assert!(!app.can_undo() && app.can_redo());
         app.mode = Mode::Prepare;
         assert!(app.can_undo() && !app.can_redo());
+    }
+
+    /// Draws `show` for one frame, given `events`.
+    fn draw_frame(
+        app: &mut GcodeCraftApp,
+        events: Vec<egui::Event>,
+        show: fn(&mut GcodeCraftApp, &mut Ui),
+    ) -> egui::FullOutput {
+        let ctx = app.egui_ctx.clone();
+        let input = egui::RawInput {
+            events,
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| show(app, ui));
+        out.textures_delta.clear();
+        out
+    }
+
+    #[test]
+    fn test_the_view_draws_after_a_part_is_deleted() {
+        let mut app = GcodeCraftApp::for_tests();
+        app.add_object(cube("a"));
+        app.add_object(cube("b"));
+        draw_frame(&mut app, vec![], GcodeCraftApp::viewport);
+        app.apply_to_selected(ObjectAction::Delete);
+        draw_frame(&mut app, vec![], GcodeCraftApp::viewport);
+        app.selected = Some(0);
+        app.apply_to_selected(ObjectAction::Delete);
+        assert!(app.objects.is_empty());
+        draw_frame(&mut app, vec![], GcodeCraftApp::viewport);
+    }
+
+    #[test]
+    fn test_the_view_draws_after_the_plate_is_cleared() {
+        let mut app = GcodeCraftApp::for_tests();
+        app.add_object(cube("a"));
+        draw_frame(&mut app, vec![], GcodeCraftApp::viewport);
+        app.clear_plate();
+        draw_frame(&mut app, vec![], GcodeCraftApp::viewport);
+    }
+
+    #[test]
+    fn test_the_objects_panel_delete_button_removes_the_last_part() {
+        let mut app = GcodeCraftApp::for_tests();
+        app.add_object(cube("a"));
+        let panel = GcodeCraftApp::objects_panel;
+        draw_frame(&mut app, vec![], panel);
+        let shown = draw_frame(&mut app, vec![], panel);
+        let at = shown
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == "Delete" => {
+                    Some(t.pos + t.galley.size() / 2.0)
+                }
+                _ => None,
+            })
+            .expect("the button");
+        let press = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        draw_frame(&mut app, vec![egui::Event::PointerMoved(at)], panel);
+        draw_frame(&mut app, vec![press(true)], panel);
+        draw_frame(&mut app, vec![press(false)], panel);
+        assert!(app.objects.is_empty());
+        assert_eq!(app.status, "Removed a.");
     }
 
     #[test]
