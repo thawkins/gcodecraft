@@ -136,7 +136,9 @@ pub struct DevicePage {
     records: Vec<HistoryEntry>,
     nozzle_edit: Option<f32>,
     bed_edit: Option<f32>,
-    fan_edit: Option<f32>,
+    /// The fan speed picked here, and what the printer reported then: the pick is shown
+    /// until the report changes.
+    fan_edit: Option<(f32, Option<f32>)>,
     last_fan: f32,
     speed_mode: Option<usize>,
     jog_step: f32,
@@ -1559,7 +1561,17 @@ impl DevicePage {
     /// The Model fan tile: an on/off toggle and a wind speed slider.
     fn model_fan_tile(&mut self, ui: &mut Ui, st: &PrinterStatus, cmds: &mut Vec<Command>) {
         tile(ui, 300.0, |ui| {
-            let shown = self.fan_edit.or(st.fan_percent).unwrap_or(0.0);
+            // Once the printer reports the new value, or the print sets another one,
+            // follow it again.
+            let settled = |(picked, before): (f32, Option<f32>)| {
+                st.fan_percent != before || st.fan_percent.is_some_and(|p| (p - picked).abs() < 1.5)
+            };
+            let held = ui.input(|i| i.pointer.primary_down());
+            if !held && self.fan_edit.is_some_and(settled) {
+                self.fan_edit = None;
+            }
+            let known = self.fan_edit.map(|(picked, _)| picked).or(st.fan_percent);
+            let shown = known.unwrap_or(0.0);
             if shown > 0.0 {
                 self.last_fan = shown;
             }
@@ -1570,27 +1582,22 @@ impl DevicePage {
                     if toggle(ui, &mut on).clicked() {
                         let p = if on { self.last_fan.max(10.0) } else { 0.0 };
                         cmds.push(Command::SetFan(p));
-                        self.fan_edit = Some(p);
+                        self.fan_edit = Some((p, st.fan_percent));
                     }
                 });
             });
             let mut v = shown;
-            ui.label(format!("Wind speed: {v:.0}%"));
+            ui.label(match known {
+                Some(v) => format!("Wind speed: {v:.0}%"),
+                None => "Wind speed: not reported".to_string(),
+            });
             ui.spacing_mut().slider_width = ui.available_width();
             let r = ui.add(egui::Slider::new(&mut v, 0.0..=100.0).show_value(false));
             if r.changed() {
-                self.fan_edit = Some(v);
+                self.fan_edit = Some((v, st.fan_percent));
             }
             if r.drag_stopped() || (r.changed() && !r.dragged()) {
                 cmds.push(Command::SetFan(v));
-            }
-            // Once the printer reports the new value, follow it again.
-            if !r.dragged()
-                && self
-                    .fan_edit
-                    .is_some_and(|f| st.fan_percent.is_some_and(|p| (p - f).abs() < 1.5))
-            {
-                self.fan_edit = None;
             }
         });
     }
@@ -2937,5 +2944,64 @@ mod tests {
                 other => panic!("{other:?}"),
             }
         }
+    }
+
+    /// One frame of `draw` in a window as wide as half the Device page: each text drawn,
+    /// with where it is and its size.
+    fn drawn(
+        ctx: &egui::Context,
+        events: Vec<egui::Event>,
+        draw: impl FnMut(&mut Ui),
+    ) -> Vec<(String, egui::Rect, f32)> {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(660.0, 800.0),
+            )),
+            events,
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, draw);
+        out.textures_delta.clear();
+        let texts = out.shapes.iter().filter_map(|s| match &s.shape {
+            egui::Shape::Text(t) => {
+                let size = t.galley.job.sections.first().map(|s| s.format.font_id.size);
+                Some((
+                    t.galley.text().to_owned(),
+                    t.visual_bounding_rect(),
+                    size.unwrap_or_default(),
+                ))
+            }
+            _ => None,
+        });
+        texts.collect()
+    }
+
+    #[test]
+    fn test_fan_tile_follows_the_printer_and_says_when_it_does_not_know() {
+        let ctx = egui::Context::default();
+        let mut page = DevicePage::default();
+        let mut tile = |percent: Option<f32>, edit: Option<f32>| {
+            let st = PrinterStatus {
+                fan_percent: percent,
+                ..PrinterStatus::default()
+            };
+            if let Some(picked) = edit {
+                page.fan_edit = Some((picked, percent));
+            }
+            let texts = drawn(&ctx, Vec::new(), |ui| {
+                page.model_fan_tile(ui, &st, &mut Vec::new())
+            });
+            let found = texts.into_iter().find(|(t, ..)| t.starts_with("Wind"));
+            found.expect("wind speed").0
+        };
+        assert_eq!(tile(None, None), "Wind speed: not reported");
+        assert_eq!(tile(Some(50.0), None), "Wind speed: 50%");
+        // A speed picked here shows until the printer reports a change, whatever it is:
+        // the print may have set another speed first.
+        assert_eq!(tile(Some(50.0), Some(30.0)), "Wind speed: 30%");
+        assert_eq!(tile(Some(50.0), None), "Wind speed: 30%");
+        assert_eq!(tile(Some(100.0), None), "Wind speed: 100%");
+        assert_eq!(tile(Some(80.0), None), "Wind speed: 80%");
     }
 }

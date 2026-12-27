@@ -494,6 +494,79 @@ fn prints_on_a_pretend_repetier_printer_over_usb() {
     );
 }
 
+/// Older firmware (the stock Anet A8, for one) ignores `M155`, so it never reports
+/// temperatures by itself: the app must ask during the print. The fan has no report at
+/// all: what is shown must follow the fan commands of the job.
+#[cfg(all(unix, not(target_os = "macos")))]
+#[test]
+fn shows_live_temperatures_and_fan_while_printing_without_m155() {
+    use serialport::{SerialPort, TTYPort};
+    let Ok((mut board, port)) = TTYPort::pair() else {
+        return;
+    };
+    let Some(path) = port.name() else { return };
+    drop(port);
+    std::thread::spawn(move || {
+        let mut buf: Vec<u8> = Vec::new();
+        let mut chunk = [0u8; 256];
+        let mut printing = false;
+        let until = Instant::now() + Duration::from_secs(25);
+        while Instant::now() < until {
+            match board.read(&mut chunk) {
+                Ok(n) if n > 0 => buf.extend_from_slice(&chunk[..n]),
+                _ => std::thread::sleep(Duration::from_millis(5)),
+            }
+            while let Some(i) = buf.iter().position(|b| *b == b'\n') {
+                let raw: Vec<u8> = buf.drain(..=i).collect();
+                let line = String::from_utf8_lossy(&raw).trim().to_string();
+                printing |= line.starts_with('N');
+                let reply = match line.as_str() {
+                    "M115" => "FIRMWARE_NAME:ANET_A8_20160701V2.0 PROTOCOL_VERSION:1.0\nok\n",
+                    // Only a print has the nozzle hot.
+                    "M105" if printing => "ok T:201.0 /200.0 B:50.0 /50.0 @:64\n",
+                    "M105" => "ok T:21.0 /0.0 B:20.0 /0.0 @:0\n",
+                    _ => "ok\n",
+                };
+                if line.contains("G1 X") {
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+                let _ = board.write_all(reply.as_bytes());
+            }
+        }
+    });
+    let link = PrinterLink::connect(
+        FoundPrinter {
+            host: path,
+            name: "pretend anet".into(),
+            api: Some(Api::Usb),
+            baud: Some(115_200),
+            ..Default::default()
+        },
+        Arc::new(|| {}),
+    );
+    assert!(wait_for(&link, |s| s.status.firmware.is_some()));
+    let moves: String = (0..45).map(|i| format!("G1 X{i}\n")).collect();
+    link.send(Command::UploadAndPrint {
+        name: "cube.gcode".into(),
+        gcode: Arc::new(format!(";LAYER:0\nM106 S128\n{moves}M107\n")),
+    });
+    assert!(
+        wait_for(&link, |s| s.status.fan_percent.map(f32::round)
+            == Some(50.0)),
+        "the job's fan speed isn't shown: {:?}",
+        link.state().status
+    );
+    assert!(
+        wait_for(&link, |s| s.status.nozzle == Some(201.0)
+            && s.status.bed == Some(50.0)),
+        "no temperatures while printing: {:?}",
+        link.state().status
+    );
+    assert_eq!(link.state().status.state, JobState::Printing);
+    assert!(wait_for(&link, |s| s.status.state == JobState::Finished));
+    assert_eq!(link.state().status.fan_percent, Some(0.0));
+}
+
 #[test]
 fn talks_to_a_pretend_octoprint_server_with_an_api_key() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();

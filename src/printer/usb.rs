@@ -138,6 +138,32 @@ pub struct Streamer {
     shown_progress: Option<(u32, u32)>,
     /// Repetier: `M530 S0` (print ended) has been queued for this job.
     end_announced: bool,
+    /// The model fan (0-100 %) as the commands sent so far have set it. Printers don't
+    /// report it over USB.
+    pub fan: Option<f32>,
+}
+
+/// The model fan speed (0-100 %) that `cmd` sets; None when it doesn't set the model fan.
+fn fan_set_by(cmd: &str) -> Option<f32> {
+    let mut words = cmd.split_whitespace();
+    let on = match words.next()? {
+        "M106" => true,
+        "M107" => false,
+        _ => return None,
+    };
+    let mut speed = 255.0;
+    for word in words {
+        // P picks a fan: 0 is the model fan, others cool the case or the electronics.
+        if let Some(fan) = word.strip_prefix('P') {
+            if fan.parse::<u32>().is_ok_and(|n| n != 0) {
+                return None;
+            }
+        } else if let Some(s) = word.strip_prefix('S') {
+            speed = s.parse().ok()?;
+        }
+    }
+    let percent = f32::clamp(speed / 2.55, 0.0, 100.0);
+    Some(if on { percent } else { 0.0 })
 }
 
 /// A job name the printer can show: no comment or checksum marks, one line, not too long.
@@ -272,6 +298,7 @@ impl Streamer {
         if !self.urgent.is_empty() {
             self.waiting_ok = true;
             let cmd = self.urgent.remove(0);
+            self.fan = fan_set_by(&cmd).or(self.fan);
             if cmd.starts_with("M110") {
                 self.sent = vec![String::new()];
             }
@@ -279,6 +306,7 @@ impl Streamer {
         }
         if self.printing && !self.paused && self.next < self.job.len() {
             let cmd = self.job[self.next].clone();
+            self.fan = fan_set_by(&cmd).or(self.fan);
             self.next += 1;
             let n = self.sent.len();
             self.sent.push(cmd.clone());
@@ -401,6 +429,7 @@ fn session(
     let mut last_poll = Instant::now();
     let mut last_heard = Instant::now();
     let mut last_temps = Instant::now();
+    let mut fan_shown: Option<f32> = None;
     let mut started_at: Option<Instant> = None;
     let mut file_name: Option<String> = None;
     // Each update wakes the window, so progress is reported a few times a second rather
@@ -463,8 +492,8 @@ fn session(
                     w.update(|s| s.status.bed_target = Some(t));
                 }
                 Command::SetFan(p) => {
+                    // Shown once it has been sent.
                     st.send_now(&fan_gcode(p));
-                    w.update(|s| s.status.fan_percent = Some(p));
                 }
                 Command::SetSpeed(p) => {
                     st.send_now(&format!("M220 S{p}"));
@@ -591,6 +620,10 @@ fn session(
             if let Err(e) = port.write_all(format!("{out}\n").as_bytes()) {
                 return Some(format!("sending failed: {e}"));
             }
+        }
+        if st.fan != fan_shown {
+            fan_shown = st.fan;
+            w.update(|s| s.status.fan_percent = fan_shown);
         }
         if st.printing {
             let progress = st.progress();
@@ -877,6 +910,31 @@ mod tests {
         assert_eq!(notice("Error:Wrong checksum"), Some(Notice::Error));
         assert_eq!(notice("!! Thermistor"), Some(Notice::Error));
         assert_eq!(notice("ok T:20 B:20"), None);
+    }
+
+    /// The fan commands of one job, and what the app should show after each.
+    #[test]
+    fn test_fan_shown_follows_the_commands_sent() {
+        for (cmd, shown) in [
+            ("M106 S255", Some(100.0)),
+            ("M106 S127.5", Some(50.0)),
+            ("M106 P0 S51", Some(20.0)),
+            ("M106", Some(100.0)),
+            ("M107", Some(0.0)),
+            ("M106 P1 S255", None),
+            ("M107 P2", None),
+            ("M1060 S1", None),
+            ("G1 X1", None),
+        ] {
+            assert_eq!(fan_set_by(cmd), shown, "{cmd}");
+        }
+        let mut st = Streamer::default();
+        st.start("M106 S255\nG1 X1\n", "job");
+        run_job(&mut st);
+        assert_eq!(st.fan, Some(100.0));
+        st.stop();
+        run_job(&mut st);
+        assert_eq!(st.fan, Some(0.0), "Stop switches the fan off");
     }
 
     #[test]
