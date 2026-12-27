@@ -10,7 +10,7 @@ use crate::printer::discovery::{self, Scan};
 use crate::printer::known::KnownPrinters;
 use crate::printer::layer_info::with_layer_info;
 use crate::printer::link::{LinkState, PrinterLink};
-use crate::printer::{prusalink, usb, Api, Firmware, HistoryEntry};
+use crate::printer::{extrude_blocked, prusalink, usb, Api, Firmware, HistoryEntry};
 use crate::printer::{Command, FoundPrinter, JobState, PrinterStatus, Wake};
 use crate::theme;
 use crate::widgets::card;
@@ -29,6 +29,19 @@ pub struct PrintJob {
     /// The printer profile asks for binary G-code: the job's estimate, for the file's
     /// details. Used only where the connection takes binary files (PrusaLink).
     pub binary: Option<crate::gcode::Estimate>,
+    /// Sliced for a printer that runs Klipper: the file has commands only Klipper knows.
+    pub klipper: bool,
+}
+
+/// Why `job` doesn't suit the printer it is about to go to; None when nothing is known
+/// against it. Over USB the file goes to the firmware line by line, so a Klipper file's
+/// heat-up waits are lost on any other firmware.
+fn job_warning(job: &PrintJob, api: Option<Api>, firmware: Firmware) -> Option<&'static str> {
+    (job.klipper && api == Some(Api::Usb) && !firmware.is_klipper()).then_some(
+        "This plate was sliced for a Klipper printer, but this printer doesn't say it runs \
+         Klipper. It may not wait for the nozzle and plate to heat up. Choose this printer's \
+         own profile on the Prepare tab and slice again.",
+    )
 }
 
 /// The command that uploads and prints `text` as `name` (a `.gcode` name): binary
@@ -97,6 +110,8 @@ pub const SPEED_MODES: [(&str, u32); 4] = [
     ("Ultrafast 125%", 125),
 ];
 const JOG_STEPS: [f32; 3] = [1.0, 10.0, 100.0];
+/// mm of filament per click. Klipper refuses more than 50 mm in one go by default.
+const FEED_LENGTHS: [f32; 3] = [10.0, 25.0, 50.0];
 
 pub struct DevicePage {
     /// Measure the plate before each print sent from here (on by default).
@@ -136,10 +151,13 @@ pub struct DevicePage {
     records: Vec<HistoryEntry>,
     nozzle_edit: Option<f32>,
     bed_edit: Option<f32>,
-    fan_edit: Option<f32>,
+    /// The fan speed picked here, and what the printer reported then: the pick is shown
+    /// until the report changes.
+    fan_edit: Option<(f32, Option<f32>)>,
     last_fan: f32,
     speed_mode: Option<usize>,
     jog_step: f32,
+    feed_length: f32,
     tab: Tab,
     asked_files: bool,
     asked_history: bool,
@@ -199,6 +217,7 @@ impl Default for DevicePage {
             last_fan: 100.0,
             speed_mode: None,
             jog_step: 10.0,
+            feed_length: 10.0,
             tab: Tab::Xyz,
             asked_files: false,
             asked_history: false,
@@ -1559,7 +1578,17 @@ impl DevicePage {
     /// The Model fan tile: an on/off toggle and a wind speed slider.
     fn model_fan_tile(&mut self, ui: &mut Ui, st: &PrinterStatus, cmds: &mut Vec<Command>) {
         tile(ui, 300.0, |ui| {
-            let shown = self.fan_edit.or(st.fan_percent).unwrap_or(0.0);
+            // Once the printer reports the new value, or the print sets another one,
+            // follow it again.
+            let settled = |(picked, before): (f32, Option<f32>)| {
+                st.fan_percent != before || st.fan_percent.is_some_and(|p| (p - picked).abs() < 1.5)
+            };
+            let held = ui.input(|i| i.pointer.primary_down());
+            if !held && self.fan_edit.is_some_and(settled) {
+                self.fan_edit = None;
+            }
+            let known = self.fan_edit.map(|(picked, _)| picked).or(st.fan_percent);
+            let shown = known.unwrap_or(0.0);
             if shown > 0.0 {
                 self.last_fan = shown;
             }
@@ -1570,27 +1599,22 @@ impl DevicePage {
                     if toggle(ui, &mut on).clicked() {
                         let p = if on { self.last_fan.max(10.0) } else { 0.0 };
                         cmds.push(Command::SetFan(p));
-                        self.fan_edit = Some(p);
+                        self.fan_edit = Some((p, st.fan_percent));
                     }
                 });
             });
             let mut v = shown;
-            ui.label(format!("Wind speed: {v:.0}%"));
+            ui.label(match known {
+                Some(v) => format!("Wind speed: {v:.0}%"),
+                None => "Wind speed: not reported".to_string(),
+            });
             ui.spacing_mut().slider_width = ui.available_width();
             let r = ui.add(egui::Slider::new(&mut v, 0.0..=100.0).show_value(false));
             if r.changed() {
-                self.fan_edit = Some(v);
+                self.fan_edit = Some((v, st.fan_percent));
             }
             if r.drag_stopped() || (r.changed() && !r.dragged()) {
                 cmds.push(Command::SetFan(v));
-            }
-            // Once the printer reports the new value, follow it again.
-            if !r.dragged()
-                && self
-                    .fan_edit
-                    .is_some_and(|f| st.fan_percent.is_some_and(|p| (p - f).abs() < 1.5))
-            {
-                self.fan_edit = None;
             }
         });
     }
@@ -1701,26 +1725,18 @@ impl DevicePage {
             };
             ui.label(RichText::new(why).color(theme::TEXT_DIM));
         }
+        let blocked = extrude_blocked(&s.status);
         ui.add_enabled_ui(can, |ui| {
-            ui.horizontal(|ui| {
-                ui.label("Step");
-                for step in JOG_STEPS {
-                    if ui
-                        .add(
-                            egui::Button::selectable(
-                                self.jog_step == step,
-                                format!("{step:.0} mm"),
-                            )
-                            .min_size(egui::vec2(70.0, 30.0)),
-                        )
-                        .clicked()
-                    {
-                        self.jog_step = step;
-                    }
-                }
-            });
+            length_row(ui, "Step", &JOG_STEPS, &mut self.jog_step);
+            if controls {
+                length_row(ui, "Filament", &FEED_LENGTHS, &mut self.feed_length);
+            }
             ui.add_space(8.0);
-            jog_pad(ui, self.jog_step, cmds);
+            let feed = controls.then_some((self.feed_length, blocked.is_none()));
+            jog_pad(ui, self.jog_step, feed, cmds);
+            if let Some(why) = blocked.filter(|_| controls) {
+                ui.label(RichText::new(why).color(theme::TEXT_DIM));
+            }
             ui.label(
                 RichText::new("Home the printer first after it has been switched on.")
                     .color(theme::TEXT_DIM)
@@ -1873,6 +1889,10 @@ impl DevicePage {
         let mut answer = None;
         let printing = matches!(pending, Pending::Print(_));
         let self_levelling = levels_itself(self.api());
+        let warning = match pending {
+            Pending::Print(job) => job_warning(job, self.api(), self.firmware()),
+            _ => None,
+        };
         let calibrate = &mut self.calibrate;
         egui::Modal::new(egui::Id::new("printer_confirm"))
             .frame(crate::widgets::dialog_frame(ctx))
@@ -1881,6 +1901,10 @@ impl DevicePage {
                 ui.heading(title);
                 ui.add_space(6.0);
                 ui.label(body);
+                if let Some(why) = warning {
+                    ui.add_space(6.0);
+                    ui.label(RichText::new(why).color(theme::WARNING));
+                }
                 if printing {
                     ui.add_space(6.0);
                     calibration_checkbox(ui, calibrate, self_levelling);
@@ -1922,6 +1946,10 @@ impl DevicePage {
         let name = again.name().to_string();
         let mut answer = None;
         let self_levelling = levels_itself(self.api());
+        let warning = match again {
+            Again::Job(job) => job_warning(job, self.api(), self.firmware()),
+            Again::File { .. } => None,
+        };
         let calibrate = &mut self.calibrate;
         egui::Modal::new(egui::Id::new("print_again"))
             .frame(crate::widgets::dialog_frame(ctx))
@@ -1936,6 +1964,9 @@ impl DevicePage {
                     RichText::new("Take the finished print off the plate first.")
                         .color(theme::WARNING),
                 );
+                if let Some(why) = warning {
+                    ui.label(RichText::new(why).color(theme::WARNING));
+                }
                 ui.add_space(4.0);
                 calibration_checkbox(ui, calibrate, self_levelling);
                 ui.add_space(10.0);
@@ -2053,7 +2084,7 @@ fn waker(ctx: &egui::Context) -> Wake {
 fn log_card(ui: &mut Ui, s: &LinkState) {
     card(ui, "Activity", |ui| {
         for line in s.log.iter().rev().take(8) {
-            ui.label(RichText::new(line).small().color(theme::TEXT_DIM));
+            ui.label(RichText::new(line).color(theme::TEXT_DIM));
         }
     });
 }
@@ -2284,65 +2315,83 @@ fn job_picture_tile(ui: &mut Ui, picture: Option<egui::TextureId>) {
     }
 }
 
-/// The jog pad: Y+/Y− and X−/Home/X+ in a cross, with Z+ and Z− to the right. Each
-/// click queues a move of `step` mm (or Home).
-fn jog_pad(ui: &mut Ui, step: f32, cmds: &mut Vec<Command>) {
-    let b = |ui: &mut Ui, label: &str, hint: &str| {
-        ui.add(egui::Button::new(RichText::new(label).size(15.0)).min_size(egui::vec2(64.0, 40.0)))
+/// A row of lengths in mm to pick one from.
+fn length_row(ui: &mut Ui, label: &str, lengths: &[f32], picked: &mut f32) {
+    ui.horizontal(|ui| {
+        ui.add_sized([60.0, 30.0], egui::Label::new(label));
+        for &mm in lengths {
+            let button = egui::Button::selectable(*picked == mm, format!("{mm:.0} mm"));
+            if ui.add(button.min_size(egui::vec2(70.0, 30.0))).clicked() {
+                *picked = mm;
+            }
+        }
+    });
+}
+
+/// The jog pad: Y+/Y− and X−/Home/X+ in a cross, with Z+ above Z− to the right, and
+/// beside them Extrude above Retract. Each click queues a move of `step` mm (or Home).
+/// `feed` is the length of filament to move and whether that is allowed now; None leaves
+/// its buttons out.
+fn jog_pad(ui: &mut Ui, step: f32, feed: Option<(f32, bool)>, cmds: &mut Vec<Command>) {
+    let wide = |ui: &mut Ui, label: &str, hint: &str, width: f32| {
+        ui.add(egui::Button::new(RichText::new(label).size(15.0)).min_size(egui::vec2(width, 40.0)))
             .on_hover_text(hint)
             .clicked()
     };
+    let b = |ui: &mut Ui, label: &str, hint: &str| wide(ui, label, hint, 64.0);
+    let feed_button = |ui: &mut Ui, label: &str, hint: &str, way: f32| -> Option<Command> {
+        let (length, allowed) = feed?;
+        let clicked = ui
+            .add_enabled_ui(allowed, |ui| wide(ui, label, hint, 88.0))
+            .inner;
+        clicked.then_some(Command::Extrude { mm: way * length })
+    };
+    let jog = |axis: char, mm: f32| Command::Jog { axis, mm };
+    // The columns: X−, Y and Home, X+, a gap, Z, filament.
     egui::Grid::new("jog_grid")
         .spacing([8.0, 8.0])
         .show(ui, |ui| {
             ui.label("");
             if b(ui, "Y+", "Move towards the back") {
-                cmds.push(Command::Jog {
-                    axis: 'Y',
-                    mm: step,
-                });
+                cmds.push(jog('Y', step));
             }
+            ui.label("");
             ui.label("      ");
             if b(ui, "Z+", "Move the nozzle up (or the bed down)") {
-                cmds.push(Command::Jog {
-                    axis: 'Z',
-                    mm: step,
-                });
+                cmds.push(jog('Z', step));
             }
+            cmds.extend(feed_button(
+                ui,
+                "Extrude",
+                "Push filament out of the nozzle, for example after changing it",
+                1.0,
+            ));
             ui.end_row();
             if b(ui, "X−", "Move left") {
-                cmds.push(Command::Jog {
-                    axis: 'X',
-                    mm: -step,
-                });
+                cmds.push(jog('X', -step));
             }
             if b(ui, "Home", "Send every axis home (G28)") {
                 cmds.push(Command::Home);
             }
             if b(ui, "X+", "Move right") {
-                cmds.push(Command::Jog {
-                    axis: 'X',
-                    mm: step,
-                });
+                cmds.push(jog('X', step));
             }
-            ui.label("");
-            ui.label("");
             ui.end_row();
             ui.label("");
             if b(ui, "Y−", "Move towards the front") {
-                cmds.push(Command::Jog {
-                    axis: 'Y',
-                    mm: -step,
-                });
+                cmds.push(jog('Y', -step));
             }
             ui.label("");
             ui.label("");
             if b(ui, "Z−", "Move the nozzle down (or the bed up)") {
-                cmds.push(Command::Jog {
-                    axis: 'Z',
-                    mm: -step,
-                });
+                cmds.push(jog('Z', -step));
             }
+            cmds.extend(feed_button(
+                ui,
+                "Retract",
+                "Pull filament back out of the nozzle",
+                -1.0,
+            ));
             ui.end_row();
         });
 }
@@ -2851,6 +2900,7 @@ mod tests {
                 layers: 10,
                 picture: None,
                 binary: None,
+                klipper: false,
             }),
             ..Default::default()
         };
@@ -2876,6 +2926,7 @@ mod tests {
                 layers: 1,
                 picture: None,
                 binary: None,
+                klipper: false,
             }),
             ..Default::default()
         };
@@ -2902,6 +2953,7 @@ mod tests {
             layers: 10,
             picture: None,
             binary: None,
+            klipper: false,
         });
         page.seen_file = Some((
             "spacer.gcode".into(),
@@ -2936,6 +2988,234 @@ mod tests {
                 }
                 other => panic!("{other:?}"),
             }
+        }
+    }
+
+    /// One frame of `draw` in a window as wide as half the Device page: each text drawn,
+    /// with where it is and its size.
+    fn drawn(
+        ctx: &egui::Context,
+        events: Vec<egui::Event>,
+        draw: impl FnMut(&mut Ui),
+    ) -> Vec<(String, egui::Rect, f32)> {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(660.0, 800.0),
+            )),
+            events,
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, draw);
+        out.textures_delta.clear();
+        let texts = out.shapes.iter().filter_map(|s| match &s.shape {
+            egui::Shape::Text(t) => {
+                let size = t.galley.job.sections.first().map(|s| s.format.font_id.size);
+                Some((
+                    t.galley.text().to_owned(),
+                    t.visual_bounding_rect(),
+                    size.unwrap_or_default(),
+                ))
+            }
+            _ => None,
+        });
+        texts.collect()
+    }
+
+    /// The XYZ Control tab for a printer in this state: its texts, and the commands that
+    /// clicking the button `click` sends.
+    fn xyz_tab(s: &LinkState, controls: bool, click: &str) -> (Vec<String>, Vec<Command>) {
+        let ctx = egui::Context::default();
+        theme::apply(&ctx);
+        let mut page = DevicePage::default();
+        let mut cmds = Vec::new();
+        let mut frame = |events| {
+            drawn(&ctx, events, |ui| {
+                page.xyz_control_tab(ui, s, controls, &mut cmds)
+            })
+        };
+        frame(Vec::new());
+        let texts = frame(Vec::new());
+        if let Some((_, rect, _)) = texts.iter().find(|(t, ..)| t == click) {
+            let pos = rect.center();
+            let button = |pressed| egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            frame(vec![egui::Event::PointerMoved(pos)]);
+            frame(vec![button(true)]);
+            frame(vec![button(false)]);
+        }
+        (texts.into_iter().map(|(t, ..)| t).collect(), cmds)
+    }
+
+    fn at_nozzle(job: JobState, nozzle: Option<f32>) -> LinkState {
+        let mut s = state(job, None);
+        s.connected = true;
+        s.status.nozzle = nozzle;
+        s
+    }
+
+    #[test]
+    fn test_z_buttons_are_in_one_column_beside_the_others() {
+        let ctx = egui::Context::default();
+        theme::apply(&ctx);
+        let mut cmds = Vec::new();
+        let mut page = DevicePage::default();
+        let s = at_nozzle(JobState::Idle, Some(200.0));
+        let mut frame = || {
+            drawn(&ctx, Vec::new(), |ui| {
+                page.xyz_control_tab(ui, &s, true, &mut cmds)
+            })
+        };
+        frame();
+        let texts = frame();
+        let at = |label: &str| {
+            let found = texts.iter().find(|(t, ..)| t == label);
+            found.unwrap_or_else(|| panic!("no {label}")).1.center()
+        };
+        for (upper, lower) in [
+            ("Z+", "Z\u{2212}"),
+            ("Y+", "Y\u{2212}"),
+            ("Extrude", "Retract"),
+        ] {
+            let (a, b) = (at(upper), at(lower));
+            assert!((a.x - b.x).abs() < 1.5, "{upper} at {a}, {lower} at {b}");
+            assert!((a.y - at("Y+").y).abs() < 1.5 && b.y > a.y);
+        }
+        assert!(at("X+").x < at("Z+").x && at("Z+").x < at("Extrude").x);
+    }
+
+    #[test]
+    fn test_filament_is_fed_only_when_hot_and_not_printing() {
+        let hot = at_nozzle(JobState::Idle, Some(180.0));
+        let (_, cmds) = xyz_tab(&hot, true, "Extrude");
+        assert!(
+            matches!(cmds[..], [Command::Extrude { mm }] if mm == 10.0),
+            "{cmds:?}"
+        );
+        let (_, cmds) = xyz_tab(&hot, true, "Retract");
+        assert!(
+            matches!(cmds[..], [Command::Extrude { mm }] if mm == -10.0),
+            "{cmds:?}"
+        );
+        for (job, nozzle, why) in [
+            (JobState::Idle, Some(179.0), "180"),
+            (JobState::Idle, None, "temperature"),
+            (JobState::Printing, Some(210.0), "while printing"),
+            (JobState::Paused, Some(210.0), "while printing"),
+        ] {
+            let (texts, cmds) = xyz_tab(&at_nozzle(job, nozzle), true, "Extrude");
+            assert!(cmds.is_empty(), "{job:?} {nozzle:?}: {cmds:?}");
+            assert!(
+                texts.iter().any(|t| t.contains(why)),
+                "{job:?} {nozzle:?} doesn't say why: {texts:?}"
+            );
+        }
+        // A cold nozzle doesn't stop the axes.
+        let (_, cmds) = xyz_tab(&at_nozzle(JobState::Idle, Some(20.0)), true, "Z+");
+        assert!(matches!(cmds[..], [Command::Jog { axis: 'Z', .. }]));
+        // A connection without controls doesn't offer it at all.
+        let (texts, _) = xyz_tab(&hot, false, "");
+        assert!(!texts.iter().any(|t| t == "Extrude"), "{texts:?}");
+    }
+
+    #[test]
+    fn test_activity_is_written_in_the_normal_text_size() {
+        let ctx = egui::Context::default();
+        theme::apply(&ctx);
+        let mut s = state(JobState::Idle, None);
+        s.note("Connected.");
+        let texts = drawn(&ctx, Vec::new(), |ui| log_card(ui, &s));
+        let normal = egui::TextStyle::Body.resolve(&ctx.global_style()).size;
+        let line = texts.iter().find(|(t, ..)| t == "Connected.").expect("it");
+        assert!(line.2 >= normal, "{} is under {normal}", line.2);
+    }
+
+    #[test]
+    fn test_fan_tile_follows_the_printer_and_says_when_it_does_not_know() {
+        let ctx = egui::Context::default();
+        let mut page = DevicePage::default();
+        let mut tile = |percent: Option<f32>, edit: Option<f32>| {
+            let st = PrinterStatus {
+                fan_percent: percent,
+                ..PrinterStatus::default()
+            };
+            if let Some(picked) = edit {
+                page.fan_edit = Some((picked, percent));
+            }
+            let texts = drawn(&ctx, Vec::new(), |ui| {
+                page.model_fan_tile(ui, &st, &mut Vec::new())
+            });
+            let found = texts.into_iter().find(|(t, ..)| t.starts_with("Wind"));
+            found.expect("wind speed").0
+        };
+        assert_eq!(tile(None, None), "Wind speed: not reported");
+        assert_eq!(tile(Some(50.0), None), "Wind speed: 50%");
+        // A speed picked here shows until the printer reports a change, whatever it is:
+        // the print may have set another speed first.
+        assert_eq!(tile(Some(50.0), Some(30.0)), "Wind speed: 30%");
+        assert_eq!(tile(Some(50.0), None), "Wind speed: 30%");
+        assert_eq!(tile(Some(100.0), None), "Wind speed: 100%");
+        assert_eq!(tile(Some(80.0), None), "Wind speed: 80%");
+    }
+
+    #[test]
+    fn test_a_klipper_file_for_another_usb_printer_is_warned_about() {
+        let job = |klipper| PrintJob {
+            name: "cube.gcode".into(),
+            gcode: Arc::new("G28\n".into()),
+            layers: 10,
+            picture: None,
+            binary: None,
+            klipper,
+        };
+        let usb = Some(Api::Usb);
+        for (klipper, api, firmware, warned) in [
+            (true, usb, Firmware::Marlin, true),
+            (true, usb, Firmware::Repetier, true),
+            (true, usb, Firmware::Klipper, false),
+            (true, Some(Api::Moonraker), Firmware::Klipper, false),
+            (false, usb, Firmware::Marlin, false),
+        ] {
+            let got = job_warning(&job(klipper), api, firmware);
+            assert_eq!(got.is_some(), warned, "{klipper} {api:?} {firmware:?}");
+        }
+
+        // Both questions that start a print show it. The port doesn't exist.
+        let ctx = egui::Context::default();
+        theme::apply(&ctx);
+        for klipper in [true, false] {
+            let mut page = DevicePage {
+                link: Some(PrinterLink::connect(
+                    FoundPrinter {
+                        host: "/dev/gcodecraft-no-such-port".into(),
+                        api: usb,
+                        ..Default::default()
+                    },
+                    Arc::new(|| {}),
+                )),
+                pending: Some(Pending::Print(job(klipper))),
+                ..Default::default()
+            };
+            let warned = |page: &mut DevicePage| {
+                let mut texts = Vec::new();
+                for _ in 0..3 {
+                    texts = drawn(&ctx, Vec::new(), |ui| {
+                        page.confirm_dialog(ui.ctx());
+                        page.again_dialog(ui.ctx());
+                    });
+                }
+                texts
+                    .iter()
+                    .any(|(t, ..)| t.contains("sliced for a Klipper"))
+            };
+            assert_eq!(warned(&mut page), klipper, "Start printing?");
+            page.pending = None;
+            page.again = Some(Again::Job(job(klipper)));
+            assert_eq!(warned(&mut page), klipper, "Print again?");
         }
     }
 }

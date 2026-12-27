@@ -36,6 +36,9 @@ pub struct Project {
     pub filament: Filament,
     pub settings: PrintSettings,
     pub quality: Option<Quality>,
+    /// The name of the person's own process preset that the settings started from. The
+    /// preset itself stays on the computer it was made on.
+    pub process_preset: Option<String>,
     /// The first plate's objects.
     pub objects: Vec<PlacedObject>,
     /// The objects of the other plates (plate 2 onwards), each sliced and printed on its
@@ -164,6 +167,7 @@ pub fn to_json(p: &Project) -> String {
             "shield_distance": p.dual.shield_distance,
         },
         "quality": p.quality.map(quality_name),
+        "process_preset": p.process_preset,
         "settings": settings_json(&p.settings),
         "objects": objects,
         "layer_events": p
@@ -330,6 +334,10 @@ fn project_from(v: &Value) -> Result<Project, String> {
         .get("quality")
         .and_then(|q| q.as_str())
         .and_then(Quality::parse);
+    let process_preset = v
+        .get("process_preset")
+        .and_then(|n| n.as_str())
+        .map(String::from);
 
     // The objects of one plate (`plate` counts from 1, for messages).
     let read_objects = |list: Option<&Value>, plate: usize| -> Result<Vec<PlacedObject>, String> {
@@ -447,6 +455,7 @@ fn project_from(v: &Value) -> Result<Project, String> {
         filament,
         settings,
         quality,
+        process_preset,
         objects,
         more_plates,
         device,
@@ -656,6 +665,7 @@ mod tests {
             filament,
             settings,
             quality: None,
+            process_preset: Some("Strong".into()),
             objects: vec![cube, tube],
             more_plates: Vec::new(),
             device: Some(FoundPrinter {
@@ -715,6 +725,7 @@ mod tests {
         let older = v.to_string();
         assert_eq!(from_json(&older).unwrap().objects[0].extruder, 1);
         assert_eq!(back.quality, None);
+        assert_eq!(back.process_preset.as_deref(), Some("Strong"));
         assert_eq!(back.objects.len(), 2);
         let (a, b) = (&back.objects[0], &p.objects[0]);
         assert_eq!(

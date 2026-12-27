@@ -648,7 +648,8 @@ impl GcodeCraftApp {
     fn process_settings(&mut self, ui: &mut Ui) {
         self.process_profile_picker(ui);
         ui.add_space(6.0);
-        let before = self.settings.clone();
+        // Drawn from a copy, so that what was selected before the change is still known.
+        let mut settings = self.settings.clone();
         let advanced = self.advanced;
         let level = if advanced {
             Level::Advanced
@@ -662,9 +663,9 @@ impl GcodeCraftApp {
             // The two-nozzle choices (not print settings) sit between Support and Adhesion.
             if g == Group::Adhesion && self.printer.extruders >= 2 {
                 let primary = self.printer.primary_tool();
-                two_nozzle_group(ui, &mut self.dual, self.settings.supports, primary);
+                two_nozzle_group(ui, &mut self.dual, settings.supports, primary);
             }
-            settings_group(ui, &mut self.settings, g, level, &ctx);
+            settings_group(ui, &mut settings, g, level, &ctx);
         }
         if !advanced {
             ui.label(
@@ -675,20 +676,14 @@ impl GcodeCraftApp {
                 .small(),
             );
         }
-        if self.settings != before {
-            self.quality = Quality::ALL.into_iter().find(|q| q.matches(&self.settings));
-        }
+        self.edit_settings(|s| *s = settings);
     }
 
-    /// The profile: one of the quality presets, one of the person's own presets, or
-    /// "Custom" once edited; with the preset buttons under it.
-    fn process_profile_picker(&mut self, ui: &mut Ui) {
+    /// The profile: one of the quality presets ("Custom" once edited) or one of the
+    /// person's own presets (marked once edited); with the preset buttons under it.
+    pub(super) fn process_profile_picker(&mut self, ui: &mut Ui) {
         let own = self.current_process_preset().map(|p| p.name.clone());
-        let shown = match (self.quality, &own) {
-            (Some(q), _) => q.label().to_string(),
-            (None, Some(name)) => name.clone(),
-            (None, None) => "Custom".to_string(),
-        };
+        let shown = self.process_shown();
         let mut chosen_own = None;
         egui::ComboBox::from_id_salt("process_profile")
             .width(ui.available_width())
@@ -696,18 +691,17 @@ impl GcodeCraftApp {
             .show_ui(ui, |ui| {
                 for q in Quality::ALL {
                     if ui
-                        .selectable_label(self.quality == Some(q), q.label())
+                        .selectable_label(own.is_none() && self.quality == Some(q), q.label())
                         .clicked()
                     {
-                        q.apply(&mut self.settings);
-                        self.quality = Some(q);
+                        self.pick_quality(q);
                     }
                 }
                 if !self.presets.processes.is_empty() {
                     ui.separator();
                     ui.label(RichText::new("Your presets").color(theme::TEXT_DIM).small());
                     for p in &self.presets.processes {
-                        let on = self.quality.is_none() && own.as_deref() == Some(&p.name);
+                        let on = own.as_deref() == Some(&p.name);
                         if ui.selectable_label(on, &p.name).clicked() {
                             chosen_own = Some(p.name.clone());
                         }

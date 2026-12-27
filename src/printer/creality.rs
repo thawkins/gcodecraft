@@ -9,8 +9,8 @@
 
 use super::link::{ContactLog, Worker};
 use super::{
-    fan_gcode, jog_gcode, json_number, multipart, Command, FoundPrinter, HistoryEntry, JobState,
-    PrinterStatus, RemoteFile,
+    extrude_gcode, fan_gcode, jog_gcode, json_number, multipart, Command, FoundPrinter,
+    HistoryEntry, JobState, PrinterStatus, RemoteFile,
 };
 use serde_json::{json, Value};
 use std::io::ErrorKind;
@@ -359,6 +359,7 @@ fn run_command(w: &Worker, cmd: Command) -> Outgoing {
         Command::SetFan(p) => gcode_message(&fan_gcode(p)),
         Command::SetSpeed(p) => gcode_message(&format!("M220 S{p}")),
         Command::Jog { axis, mm } => gcode_message(&jog_gcode(axis, mm).join("\n")),
+        Command::Extrude { mm } => gcode_message(&extrude_gcode(mm).join("\n")),
         Command::Home => gcode_message("G28"),
         Command::CancelObject(_) => {
             w.update(|s| {

@@ -4,11 +4,16 @@
 use crate::geometry::{Bounds, Point2, Vec3};
 use crate::model::Triangle;
 use crate::profiles::{Adhesion, InfillPattern, PrintSettings, SolidPattern, SupportStyle};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
+use std::ops::Range;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 mod arachne;
+mod inset;
 mod lightning;
 mod tree;
+
+use inset::Area;
 
 pub type Polygon = Vec<Point2>;
 
@@ -160,8 +165,6 @@ const BRIDGE_ANCHOR_CELLS: usize = 2;
 const MIN_BRIDGE_CELLS: usize = 4;
 /// Bridge directions tried, every 15 degrees over a half turn.
 const BRIDGE_ANGLE_STEPS: usize = 12;
-/// Gaps narrower than this share of the line width are left empty: too thin to print.
-const MIN_GAP_FILL: f32 = 0.3;
 const RAFT_MARGIN_CELLS: usize = 3;
 const SUPPORT_RAFT_MARGIN_CELLS: usize = 2;
 const RAFT_BASE_SPACING_MM: f32 = 1.0;
@@ -403,7 +406,7 @@ pub fn slice_modified(
         let overlap = settings.infill_overlap / 100.0;
         let regions: Vec<Vec<Polygon>> = outlines
             .iter()
-            .map(|o| infill_region(o, settings.walls, line_width, overlap))
+            .map(|o| infill_region(&Area::of(o), settings.walls, line_width, overlap))
             .collect();
         let exposed: Vec<Vec<bool>> = (0..n).map(|i| exposed_cells(&masks, i, settings)).collect();
         // Cells where a solid skin starts just above sparse infill.
@@ -426,6 +429,7 @@ pub fn slice_modified(
     // 3. Toolpaths per layer.
     let wall_count = if vase { 1 } else { settings.walls };
     let mut layers = Vec::with_capacity(n);
+    let mut edges = VecDeque::new();
     for i in 0..n {
         let (z, h) = heights[i];
         let mut paths = Vec::new();
@@ -442,41 +446,16 @@ pub fn slice_modified(
         }
         // Counted from the model's own first layer (above a full raft).
         let model_layer = i.saturating_sub(raft_n);
-        let variable = settings.variable_walls && !vase;
-        if variable {
-            // Thin parts get a centre line instead of walls (which also fills what gap
-            // fill would).
-            let mut walls = arachne::variable_walls(&outlines[i], wall_count, line_width);
-            if settings.fuzzy_skin && model_layer > 0 {
-                for w in walls
-                    .iter_mut()
-                    .filter(|w| w.closed && w.kind == PathKind::OuterWall)
-                {
-                    w.points = fuzz(&w.points, model_layer as u64);
-                }
-            }
-            paths.extend(walls);
-        } else {
-            paths.extend(wall_paths(
-                &outlines[i],
-                model_layer,
-                wall_count,
-                line_width,
-                settings,
-            ));
+        if edges.is_empty() {
+            let batch = i..n.min(i + EDGE_BATCH);
+            edges = side_by_side(batch, |i| {
+                let model_layer = i.saturating_sub(raft_n);
+                layer_edges(&outlines[i], model_layer, wall_count, line_width, settings)
+            })
+            .into();
         }
-
-        if !vase && !variable {
-            let overlap = settings.infill_overlap / 100.0;
-            paths.extend(gap_fill_paths(
-                &outlines[i],
-                wall_count,
-                line_width,
-                overlap,
-            ));
-        }
-        let overlap = settings.infill_overlap / 100.0;
-        let region = infill_region(&outlines[i], wall_count, line_width, overlap);
+        let (walls, region) = edges.pop_front().unwrap_or_default();
+        paths.extend(walls);
         if !region.is_empty() && vase {
             // Vase mode: a solid bottom, then nothing but the spiral wall.
             if model_layer < settings.bottom_layers as usize {
@@ -615,6 +594,75 @@ pub fn slice_modified(
     }
     progress(1.0);
     SliceResult { layers, line_width }
+}
+
+/// How many layers' walls are worked out at a time, between two progress reports.
+const EDGE_BATCH: usize = 64;
+
+/// `work` done for each number of `range`, in order, shared out over the processor's cores.
+fn side_by_side<T: Send>(range: Range<usize>, work: impl Fn(usize) -> T + Sync) -> Vec<T> {
+    let cores = std::thread::available_parallelism().map_or(1, usize::from);
+    let next = AtomicUsize::new(range.start);
+    let one_core = || {
+        let mut done = Vec::new();
+        loop {
+            let i = next.fetch_add(1, Ordering::Relaxed);
+            if i >= range.end {
+                return done;
+            }
+            done.push((i, work(i)));
+        }
+    };
+    let mut all = std::thread::scope(|threads| {
+        let started: Vec<_> = (0..cores.min(range.len()))
+            .map(|_| threads.spawn(one_core))
+            .collect();
+        let mut all = Vec::with_capacity(range.len());
+        for thread in started {
+            match thread.join() {
+                Ok(done) => all.extend(done),
+                Err(panic) => std::panic::resume_unwind(panic),
+            }
+        }
+        all
+    });
+    all.sort_by_key(|(i, _)| *i);
+    all.into_iter().map(|(_, t)| t).collect()
+}
+
+/// A layer's walls with the gap fill between them, and the area left for infill.
+/// `layer` is counted from the model's own first layer.
+fn layer_edges(
+    outlines: &[Polygon],
+    layer: usize,
+    wall_count: u32,
+    line_width: f32,
+    settings: &PrintSettings,
+) -> (Vec<ToolPath>, Vec<Polygon>) {
+    let outline = Area::of(outlines);
+    let paths = if settings.variable_walls && !settings.vase_mode {
+        // Thin parts get a centre line instead of walls (which also fills what gap fill
+        // would).
+        let mut walls = arachne::variable_walls(outlines, wall_count, line_width);
+        if settings.fuzzy_skin && layer > 0 {
+            for w in walls
+                .iter_mut()
+                .filter(|w| w.closed && w.kind == PathKind::OuterWall)
+            {
+                w.points = fuzz(&w.points, layer as u64);
+            }
+        }
+        walls
+    } else {
+        let mut walls = wall_paths(&outline, layer, wall_count, line_width, settings);
+        if !settings.vase_mode {
+            walls.extend(gap_fill_paths(&outline, wall_count, line_width));
+        }
+        walls
+    };
+    let overlap = settings.infill_overlap / 100.0;
+    let region = infill_region(&outline, wall_count, line_width, overlap);
+    (paths, region)
 }
 
 /// The settings a set of parts prints with: `base`, and between two heights (mm above
@@ -761,27 +809,21 @@ pub fn slice_groups(
 
 /// Size compensation on the layer outlines: every hole grows by `hole_compensation`
 /// all round, and, when the model sits on the plate (no raft), the first layer's
-/// outlines are drawn in by `elephant_foot` (outer loops shrink, holes grow). A loop
-/// that can't be offset (too small) is left as it is.
+/// outlines are drawn in by `elephant_foot` (outer loops shrink, holes grow). A part
+/// too small for that is left as it is.
 fn compensate(outlines: &mut [Vec<Polygon>], settings: &PrintSettings, on_plate: bool) {
-    let shift = |poly: &mut Polygon, d: f32| {
-        if let Some(p) = offset_left(poly, d) {
-            *poly = p;
-        }
-    };
     if settings.hole_compensation > 0.0 {
-        for poly in outlines.iter_mut().flatten() {
-            if area(poly) < 0.0 {
-                // A hole's loop runs the other way round: its left is the material.
-                shift(poly, settings.hole_compensation);
+        for outline in outlines.iter_mut() {
+            if outline.iter().any(|l| area(l) < 0.0) {
+                *outline = Area::of(outline)
+                    .with_larger_holes(settings.hole_compensation)
+                    .loops();
             }
         }
     }
     if on_plate && settings.elephant_foot > 0.0 {
         if let Some(first) = outlines.first_mut() {
-            for poly in first.iter_mut() {
-                shift(poly, settings.elephant_foot);
-            }
+            *first = Area::of(first).drawn_in(settings.elephant_foot).loops();
         }
     }
 }
@@ -808,7 +850,7 @@ fn all_outlines(
 /// Outer walls get fuzzy skin when it is on (never on the first layer, so the print
 /// still sits flat).
 fn wall_paths(
-    outline: &[Polygon],
+    outline: &Area,
     layer: usize,
     wall_count: u32,
     line_width: f32,
@@ -822,13 +864,11 @@ fn wall_paths(
         } else {
             PathKind::InnerWall
         };
-        for poly in outline {
-            if let Some(mut p) = offset_left(poly, d) {
-                if kind == PathKind::OuterWall && settings.fuzzy_skin && layer > 0 {
-                    p = fuzz(&p, layer as u64);
-                }
-                walls.push((kind, p));
+        for mut p in outline.inset(d).loops() {
+            if kind == PathKind::OuterWall && settings.fuzzy_skin && layer > 0 {
+                p = fuzz(&p, layer as u64);
             }
+            walls.push((kind, p));
         }
     }
     walls.reverse();
@@ -843,113 +883,27 @@ fn wall_paths(
         .collect()
 }
 
-/// Gap fill for shapes (outer loops, not holes) too narrow for all their walls and
-/// infill. Inside the innermost wall that fits (or inside the whole shape when not even
-/// the outer wall fits) is a space narrower than one more wall. Its width is found by
-/// searching for the deepest offset of the shape that still exists; that almost
-/// collapsed loop runs along the middle of the space, and one side of it, between its
-/// two farthest-apart points, is the gap's centre line. The line is as wide as the
-/// space, so it lays only the plastic the space holds. Spaces under `MIN_GAP_FILL` of a
-/// line width stay empty.
-///
-/// Limits: a gap is filled with one line, so only strip-like spaces are filled well, and
-/// shapes are offset one loop at a time (a hole's walls are not checked against the
-/// outline's).
-fn gap_fill_paths(
-    outline: &[Polygon],
-    wall_count: u32,
-    line_width: f32,
-    overlap: f32,
-) -> Vec<ToolPath> {
-    let mut paths = Vec::new();
-    for poly in outline.iter().filter(|p| area(p) > 0.0) {
-        let walls = (0..wall_count)
-            .take_while(|k| offset_left(poly, line_width * (0.5 + *k as f32)).is_some())
-            .count();
-        let infill_fits =
-            !infill_region(std::slice::from_ref(poly), wall_count, line_width, overlap).is_empty();
-        if walls == wall_count as usize && infill_fits {
-            continue;
-        }
-        // The inner edge of the innermost wall (the shape's own edge with no wall).
-        let start = line_width * walls as f32;
-        let first = if start > 0.0 {
-            offset_left(poly, start)
-        } else {
-            Some(poly.clone())
-        };
-        let Some(mut core) = first else {
-            continue;
-        };
-        let (mut lo, mut hi) = (start, start + line_width);
-        if offset_left(poly, hi).is_some() {
-            continue;
-        }
-        for _ in 0..12 {
-            let mid = 0.5 * (lo + hi);
-            match offset_left(poly, mid) {
-                Some(c) => {
-                    lo = mid;
-                    core = c;
-                }
-                None => hi = mid,
-            }
-        }
-        // `offset_left` gives up while a thin loop still has some thickness left; that
-        // thickness (area over half the perimeter, for a thin loop) adds to the width.
-        let perimeter: f32 = core.windows(2).map(|w| w[0].distance(w[1])).sum::<f32>()
-            + core[core.len() - 1].distance(core[0]);
-        let left = 2.0 * area(&core).abs() / perimeter.max(1e-6);
-        let width = 2.0 * (lo - start) + left;
-        if width < MIN_GAP_FILL * line_width {
-            continue;
-        }
-        let mut path = open_path(PathKind::GapFill, centre_line(&core));
-        path.width = Some(width.min(line_width * 1.5));
-        paths.push(path);
-    }
-    paths
-}
-
-/// The middle line of a very thin loop: the loop's points from one of its two
-/// farthest-apart points to the other, along the shorter way round.
-fn centre_line(thin: &[Point2]) -> Vec<Point2> {
-    let n = thin.len();
-    let (mut a, mut b, mut far) = (0, 0, -1.0f32);
-    for i in 0..n {
-        for j in i + 1..n {
-            let d = thin[i].distance(thin[j]);
-            if d > far {
-                (a, b, far) = (i, j, d);
-            }
-        }
-    }
-    let forward: Vec<Point2> = (a..=b).map(|i| thin[i]).collect();
-    let backward: Vec<Point2> = (b..=a + n).map(|i| thin[i % n]).collect();
-    let length = |p: &[Point2]| p.windows(2).map(|w| w[0].distance(w[1])).sum::<f32>();
-    if length(&forward) <= length(&backward) {
-        forward
-    } else {
-        backward
-    }
+/// Gap fill: where the space inside the walls laid so far (or the part itself) is too
+/// narrow for one more wall, a line down its middle, as wide as the space, so it lays only
+/// the plastic the space holds. Spaces under half a line width stay empty.
+fn gap_fill_paths(outline: &Area, wall_count: u32, line_width: f32) -> Vec<ToolPath> {
+    (0..wall_count)
+        .flat_map(|k| {
+            let space = outline.inset(line_width * k as f32);
+            space.too_narrow_for(line_width)
+        })
+        .flat_map(|gap| arachne::centre_lines(&gap.loops(), line_width))
+        .map(|line| ToolPath {
+            kind: PathKind::GapFill,
+            ..line
+        })
+        .collect()
 }
 
 /// The area infill covers: inside the innermost wall, overlapping it slightly.
-fn infill_region(
-    outline: &[Polygon],
-    wall_count: u32,
-    line_width: f32,
-    overlap: f32,
-) -> Vec<Polygon> {
+fn infill_region(outline: &Area, wall_count: u32, line_width: f32, overlap: f32) -> Vec<Polygon> {
     let inset = line_width * (wall_count as f32 - overlap).max(0.0);
-    if inset > 0.0 {
-        outline
-            .iter()
-            .filter_map(|p| offset_left(p, inset))
-            .collect()
-    } else {
-        outline.to_vec()
-    }
+    outline.inset(inset).loops()
 }
 
 /// Vase mode's solid bottom: plain solid lines, alternating 45° and 135°.
@@ -1116,12 +1070,9 @@ fn solid_infill_paths(
     out
 }
 
-/// Loops one line width apart working inwards from every loop of `region` (holes'
-/// loops grow outwards into the material), each cut where it comes closer to another
-/// loop of the region than to its own (so loops from two edges never overlap) and
-/// where `keep` is false or it leaves the region. A loop kept whole is a closed path.
-/// Each ring is made from the one before, a line width in; when an outline's rings
-/// end whole, the little left in the middle is filled with straight lines.
+/// Loops one line width apart working inwards from every edge of `region`, each cut where
+/// `keep` is false. Where two edges' loops meet in the middle and leave a space too narrow
+/// for another, a line down the space fills it. A loop kept whole is a closed path.
 fn concentric_paths(
     region: &[Polygon],
     line_width: f32,
@@ -1129,113 +1080,42 @@ fn concentric_paths(
     kind: PathKind,
 ) -> Vec<ToolPath> {
     let mut out: Vec<ToolPath> = Vec::new();
-    // A hole's rings grow outwards; past the outline they must stop, not carry on.
-    let inside = crate::gyroid::AreaTest::new(region);
-    // Each loop's box, to skip loops too far away to matter.
-    let boxes: Vec<(Point2, Point2)> = region
-        .iter()
-        .map(|p| loops_box(std::slice::from_ref(p)).unwrap_or_default())
-        .collect();
-    // Each loop's latest ring, while it still lays something.
-    let mut rings: Vec<Option<Polygon>> = region
-        .iter()
-        .map(|p| offset_left(&merge_short_edges(p, line_width * 0.5), line_width * 0.5))
-        .collect();
+    let area = Area::of(region);
+    let cut = |line: &[Point2]| -> Vec<Vec<Point2>> {
+        crate::gyroid::clip(line, &keep)
+            .into_iter()
+            .filter(|piece| crate::gyroid::length(piece) >= line_width)
+            .collect()
+    };
     for k in 0..10_000 {
-        let d = line_width * (0.5 + k as f32);
-        if rings.iter().all(Option::is_none) {
+        let space = area.inset(line_width * k as f32);
+        if space.is_empty() {
             break;
         }
-        for (j, slot) in rings.iter_mut().enumerate() {
-            let Some(ring) = slot.take() else {
-                continue;
-            };
-            let own = |p: Point2| {
-                keep(p)
-                    && inside.contains(p)
-                    && region.iter().enumerate().all(|(q, other)| {
-                        let need = d - line_width * 0.25;
-                        q == j
-                            || distance_to_box(p, boxes[q]) >= need
-                            || distance_to_loop(p, other) >= need
-                    })
-            };
+        for ring in space.inset(line_width * 0.5).loops() {
             let mut closed = ring.clone();
             closed.push(ring[0]);
-            let whole = closed.iter().all(|p| own(*p));
-            if whole {
+            if closed.iter().all(|p| keep(*p)) {
                 out.push(ToolPath {
                     kind,
-                    points: ring.clone(),
+                    points: ring,
                     closed: true,
                     width: None,
                 });
             } else {
-                let pieces: Vec<ToolPath> = crate::gyroid::clip(&closed, &own)
-                    .into_iter()
-                    .filter(|piece| crate::gyroid::length(piece) >= line_width)
-                    .map(|piece| open_path(kind, piece))
-                    .collect();
-                if pieces.is_empty() {
-                    // Nothing of this loop's rings is left to lay.
-                    continue;
-                }
-                out.extend(pieces);
-            }
-            // Short edges (a chamfered corner) would shrink past nothing and fold the
-            // next ring over: they are merged away first.
-            *slot = offset_left(&merge_short_edges(&ring, line_width), line_width);
-            if slot.is_none() && whole && area(&ring) > 0.0 {
-                out.extend(centre_lines(&ring, line_width, &own, kind));
+                out.extend(cut(&closed).into_iter().map(|piece| open_path(kind, piece)));
             }
         }
-    }
-    out
-}
-
-/// Straight lines filling what is left inside the last whole ring `ring` of a
-/// concentric fill, half a line width clear of it.
-fn centre_lines(
-    ring: &[Point2],
-    line_width: f32,
-    keep: &dyn Fn(Point2) -> bool,
-    kind: PathKind,
-) -> Vec<ToolPath> {
-    let half = line_width * 0.5;
-    scan_fill(&[ring.to_vec()], line_width, std::f32::consts::FRAC_PI_4)
-        .into_iter()
-        .filter_map(|[a, b]| {
-            let len = a.distance(b);
-            if len < line_width * 2.0 {
-                return None;
+        for gap in space.too_narrow_for(line_width) {
+            for line in arachne::centre_lines(&gap.loops(), line_width) {
+                out.extend(cut(&line.points).into_iter().map(|points| ToolPath {
+                    kind,
+                    points,
+                    closed: false,
+                    width: line.width,
+                }));
             }
-            let t = half / len;
-            let lerp = |u: f32| Point2::new(a.x + (b.x - a.x) * u, a.y + (b.y - a.y) * u);
-            let (p, q) = (lerp(t), lerp(1.0 - t));
-            (keep(p) && keep(q)).then(|| open_path(kind, vec![p, q]))
-        })
-        .collect()
-}
-
-/// `poly` with every edge shorter than `min_len` merged into a point at its middle
-/// (while at least three points are left).
-fn merge_short_edges(poly: &[Point2], min_len: f32) -> Polygon {
-    let mut out = poly.to_vec();
-    while out.len() > 3 {
-        let n = out.len();
-        let Some((i, len)) = (0..n)
-            .map(|i| (i, out[i].distance(out[(i + 1) % n])))
-            .min_by(|a, b| a.1.total_cmp(&b.1))
-        else {
-            break;
-        };
-        if len >= min_len {
-            break;
         }
-        let j = (i + 1) % n;
-        let mid = Point2::new((out[i].x + out[j].x) / 2.0, (out[i].y + out[j].y) / 2.0);
-        out[i] = mid;
-        out.remove(j);
     }
     out
 }
@@ -2115,17 +1995,21 @@ fn adhesion_paths(first: &[Polygon], adhesion: Adhesion, lw: f32) -> Vec<ToolPat
             }
         }
         Adhesion::Brim => {
+            let parts = Area::of(first);
             for k in (0..BRIM_LINES).rev() {
-                for poly in first.iter().filter(|p| area(p) > 0.0) {
-                    if let Some(p) = offset_left(poly, -lw * (0.5 + k as f32)) {
-                        out.push(ToolPath {
+                // Round the parts only, not inside their holes.
+                let edges = parts.inset(-lw * (0.5 + k as f32)).loops();
+                out.extend(
+                    edges
+                        .into_iter()
+                        .filter(|l| area(l) > 0.0)
+                        .map(|points| ToolPath {
                             kind: PathKind::Brim,
-                            points: p,
+                            points,
                             closed: true,
                             width: None,
-                        });
-                    }
-                }
+                        }),
+                );
             }
         }
     }

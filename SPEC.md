@@ -12,7 +12,9 @@ GcodeCraft is a Rust desktop slicer for FDM printing. Its core workflow is:
 
 Projects use the `.gcodecraft` JSON format. A project stores model meshes, plates,
 printer and filament settings, process settings, layer events, and the selected
-printer device without passwords.
+printer device without passwords. It also stores the name of the process preset in use: a
+preset stays selected while its settings are edited, and the saved one changes only when
+the person saves the changes.
 
 A top-level Design tab, placed before Prepare, adds native model creation with the
 functional scope of the Layerling CAD package (implemented in Rust, no Layerling code);
@@ -25,6 +27,15 @@ does not have. It also has the shapes, properties and tools of the gcodekit6 Des
 printable solids: see [docs/DESIGN_PARITY_SPEC.md](docs/DESIGN_PARITY_SPEC.md). A PNG or
 JPEG picture, from the Image button, Open model or a drop, is made into a relief that is
 placed with a click, or put under a sketch to trace.
+
+The Printer page feeds filament in and out by hand, on every connection with movement
+controls. It does so only when the nozzle is reported at 180 °C or more and no job is
+printing or paused. Values the printer doesn't report are shown as not reported.
+Before a print starts over USB, the page warns when the plate was sliced for a Klipper
+printer and the connected one doesn't report Klipper; the person can still go on.
+
+A layer's walls, gap fill and infill edge come from its whole area moved inwards as one,
+so they never cross each other or leave the part.
 
 Pushing a `v<version>` tag matching `Cargo.toml` builds Linux x86_64 packages and
 archive, a macOS arm64 archive, and Windows x86_64 packages and archive, then

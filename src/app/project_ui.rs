@@ -206,6 +206,7 @@ impl GcodeCraftApp {
             filament: self.filament.clone(),
             settings: self.settings.clone(),
             quality: self.quality,
+            process_preset: self.process_preset.clone(),
             objects: plates.next().unwrap_or_default(),
             more_plates: plates.collect(),
             device: self.device.current_device(),
@@ -279,6 +280,7 @@ impl GcodeCraftApp {
         self.quality = p
             .quality
             .or_else(|| Quality::ALL.into_iter().find(|q| q.matches(&self.settings)));
+        self.process_preset = p.process_preset;
         self.cancel_slice();
         self.objects = p.objects;
         self.set_more_plates(p.more_plates);

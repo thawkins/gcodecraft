@@ -68,6 +68,16 @@ impl Section {
         Self(self.0.offset_with_params(by, ROUND_JOINS, 2.0, sides))
     }
 
+    /// The same as `grown`, with corners kept sharp (cut off beyond twice `by`).
+    pub fn grown_sharp(&self, by: f64) -> Self {
+        const SHARP_JOINS: i32 = 2;
+        Self(self.0.offset_with_params(by, SHARP_JOINS, 2.0, 0))
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
     /// Its separate pieces, each with its holes.
     pub fn pieces(&self) -> Vec<Self> {
         if self.0.is_empty() {

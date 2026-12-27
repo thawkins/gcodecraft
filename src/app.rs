@@ -248,6 +248,9 @@ pub struct GcodeCraftApp {
     /// Two-nozzle choices (used when the printer has two).
     dual: crate::profiles::DualNozzle,
     quality: Option<Quality>,
+    /// The name of the person's own process preset that was picked. It stays while the
+    /// settings are edited.
+    process_preset: Option<String>,
     settings: PrintSettings,
     /// The objects of the plate being worked on.
     objects: Vec<PlacedObject>,
@@ -422,6 +425,7 @@ impl GcodeCraftApp {
             dual: Default::default(),
             filaments,
             quality: Some(Quality::Standard),
+            process_preset: None,
             settings: Quality::Standard.settings(),
             objects: Vec::new(),
             plates: vec![Default::default()],
@@ -799,6 +803,7 @@ impl GcodeCraftApp {
             objects: self.objects.clone(),
             settings: self.settings.clone(),
             quality: self.quality,
+            process_preset: self.process_preset.clone(),
             printer: Some(self.printer.clone()),
             filament: Some(self.filament.clone()),
             dual: self.dual.clone(),
@@ -813,6 +818,7 @@ impl GcodeCraftApp {
         self.objects = s.objects;
         self.settings = s.settings;
         self.quality = s.quality;
+        self.process_preset = s.process_preset;
         if let Some(p) = s.printer {
             self.printer = p;
         }
@@ -1139,6 +1145,7 @@ impl GcodeCraftApp {
             picture: sliced.picture.clone(),
             binary: (self.printer.binary_gcode && !self.printer.x3g)
                 .then_some(sliced.gcode.estimate),
+            klipper: self.printer.klipper,
         })
     }
 
@@ -2836,6 +2843,7 @@ struct PlateState {
     objects: Vec<PlacedObject>,
     settings: PrintSettings,
     quality: Option<Quality>,
+    process_preset: Option<String>,
     printer: Option<Printer>,
     filament: Option<Filament>,
     dual: crate::profiles::DualNozzle,

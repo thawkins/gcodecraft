@@ -30,8 +30,8 @@
 use super::link::{ContactLog, Worker};
 use super::serial_log::SerialLog;
 use super::{
-    bed_gcode, fan_gcode, firmware_name, jog_gcode, nozzle_gcode, Command, Firmware, JobState,
-    PrinterStatus,
+    bed_gcode, extrude_gcode, fan_gcode, firmware_name, jog_gcode, nozzle_gcode, Command, Firmware,
+    JobState, PrinterStatus,
 };
 use std::io::{Read, Write};
 use std::time::{Duration, Instant};
@@ -138,6 +138,32 @@ pub struct Streamer {
     shown_progress: Option<(u32, u32)>,
     /// Repetier: `M530 S0` (print ended) has been queued for this job.
     end_announced: bool,
+    /// The model fan (0-100 %) as the commands sent so far have set it. Printers don't
+    /// report it over USB.
+    pub fan: Option<f32>,
+}
+
+/// The model fan speed (0-100 %) that `cmd` sets; None when it doesn't set the model fan.
+fn fan_set_by(cmd: &str) -> Option<f32> {
+    let mut words = cmd.split_whitespace();
+    let on = match words.next()? {
+        "M106" => true,
+        "M107" => false,
+        _ => return None,
+    };
+    let mut speed = 255.0;
+    for word in words {
+        // P picks a fan: 0 is the model fan, others cool the case or the electronics.
+        if let Some(fan) = word.strip_prefix('P') {
+            if fan.parse::<u32>().is_ok_and(|n| n != 0) {
+                return None;
+            }
+        } else if let Some(s) = word.strip_prefix('S') {
+            speed = s.parse().ok()?;
+        }
+    }
+    let percent = f32::clamp(speed / 2.55, 0.0, 100.0);
+    Some(if on { percent } else { 0.0 })
 }
 
 /// A job name the printer can show: no comment or checksum marks, one line, not too long.
@@ -195,6 +221,14 @@ impl Streamer {
     /// Sends a command between job lines (temperatures, fan, speed, moves).
     pub fn send_now(&mut self, cmd: &str) {
         self.urgent.push(cmd.to_string());
+    }
+
+    /// Asks for temperatures between job lines, unless that is still waiting to go out
+    /// (behind a heat-up or a long move).
+    pub fn ask_temperatures(&mut self) {
+        if !self.urgent.iter().any(|c| c == "M105") {
+            self.send_now("M105");
+        }
     }
 
     pub fn stop(&mut self) {
@@ -264,6 +298,7 @@ impl Streamer {
         if !self.urgent.is_empty() {
             self.waiting_ok = true;
             let cmd = self.urgent.remove(0);
+            self.fan = fan_set_by(&cmd).or(self.fan);
             if cmd.starts_with("M110") {
                 self.sent = vec![String::new()];
             }
@@ -271,6 +306,7 @@ impl Streamer {
         }
         if self.printing && !self.paused && self.next < self.job.len() {
             let cmd = self.job[self.next].clone();
+            self.fan = fan_set_by(&cmd).or(self.fan);
             self.next += 1;
             let n = self.sent.len();
             self.sent.push(cmd.clone());
@@ -392,6 +428,8 @@ fn session(
     let mut chunk = [0u8; 1024];
     let mut last_poll = Instant::now();
     let mut last_heard = Instant::now();
+    let mut last_temps = Instant::now();
+    let mut fan_shown: Option<f32> = None;
     let mut started_at: Option<Instant> = None;
     let mut file_name: Option<String> = None;
     // Each update wakes the window, so progress is reported a few times a second rather
@@ -454,8 +492,8 @@ fn session(
                     w.update(|s| s.status.bed_target = Some(t));
                 }
                 Command::SetFan(p) => {
+                    // Shown once it has been sent.
                     st.send_now(&fan_gcode(p));
-                    w.update(|s| s.status.fan_percent = Some(p));
                 }
                 Command::SetSpeed(p) => {
                     st.send_now(&format!("M220 S{p}"));
@@ -467,6 +505,15 @@ fn session(
                     }
                 }
                 Command::Home => st.send_now("G28"),
+                // Between the lines of a job it would leave the extruder's position wrong.
+                Command::Extrude { .. } if st.printing => {
+                    w.update(|s| s.note("Feeding filament is off while a print runs."))
+                }
+                Command::Extrude { mm } => {
+                    for line in extrude_gcode(mm) {
+                        st.send_now(&line);
+                    }
+                }
                 // The app adds (or leaves out) its own levelling step in the file.
                 Command::SetCalibration(on) => w.update(|s| s.calibrate = Some(on)),
                 Command::CancelObject(_) => w.update(|s| {
@@ -528,7 +575,9 @@ fn session(
             }
             w.update(|s| {
                 for line in &lines {
-                    parse_temps(line, &mut s.status);
+                    if parse_temps(line, &mut s.status) {
+                        last_temps = Instant::now();
+                    }
                 }
                 for (line, n) in &notices {
                     match n {
@@ -564,10 +613,11 @@ fn session(
             last_heard = Instant::now();
         }
         let poll_due = !st.printing && last_poll.elapsed() > IDLE_POLL;
-        // Repetier doesn't report temperatures by itself (no M155): ask while printing.
-        if st.printing && st.firmware == Firmware::Repetier && last_poll.elapsed() > IDLE_POLL {
+        // Repetier, and older Marlin that doesn't know M155, don't report temperatures by
+        // themselves: ask while printing when none have come for a while.
+        if st.printing && last_temps.elapsed() > IDLE_POLL && last_poll.elapsed() > IDLE_POLL {
             last_poll = Instant::now();
-            st.send_now("M105");
+            st.ask_temperatures();
         }
         if let Some(out) = st.next_out(poll_due) {
             if poll_due {
@@ -579,6 +629,10 @@ fn session(
             if let Err(e) = port.write_all(format!("{out}\n").as_bytes()) {
                 return Some(format!("sending failed: {e}"));
             }
+        }
+        if st.fan != fan_shown {
+            fan_shown = st.fan;
+            w.update(|s| s.status.fan_percent = fan_shown);
         }
         if st.printing {
             let progress = st.progress();
@@ -865,5 +919,46 @@ mod tests {
         assert_eq!(notice("Error:Wrong checksum"), Some(Notice::Error));
         assert_eq!(notice("!! Thermistor"), Some(Notice::Error));
         assert_eq!(notice("ok T:20 B:20"), None);
+    }
+
+    /// The fan commands of one job, and what the app should show after each.
+    #[test]
+    fn test_fan_shown_follows_the_commands_sent() {
+        for (cmd, shown) in [
+            ("M106 S255", Some(100.0)),
+            ("M106 S127.5", Some(50.0)),
+            ("M106 P0 S51", Some(20.0)),
+            ("M106", Some(100.0)),
+            ("M107", Some(0.0)),
+            ("M106 P1 S255", None),
+            ("M107 P2", None),
+            ("M1060 S1", None),
+            ("G1 X1", None),
+        ] {
+            assert_eq!(fan_set_by(cmd), shown, "{cmd}");
+        }
+        let mut st = Streamer::default();
+        st.start("M106 S255\nG1 X1\n", "job");
+        run_job(&mut st);
+        assert_eq!(st.fan, Some(100.0));
+        st.stop();
+        run_job(&mut st);
+        assert_eq!(st.fan, Some(0.0), "Stop switches the fan off");
+    }
+
+    #[test]
+    fn test_temperatures_are_asked_for_once_while_a_line_is_waited_for() {
+        let mut st = Streamer::default();
+        st.start("M109 S200\nG1 X1\n", "job");
+        while st.next_out(false).is_some_and(|l| !l.contains("M109")) {
+            st.on_line("ok");
+        }
+        // Heating takes minutes; the questions must not pile up behind it.
+        for _ in 0..50 {
+            st.ask_temperatures();
+        }
+        st.on_line("ok");
+        let written = run_job(&mut st);
+        assert_eq!(written.iter().filter(|l| *l == "M105").count(), 1);
     }
 }
