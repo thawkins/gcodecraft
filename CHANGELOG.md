@@ -19,6 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Open model in the Design tab also takes PNG and JPEG pictures. A picture that is opened or
   dropped there is asked about in the same window; only while the Sketch tool is in use does
   it go straight under the sketch.
+- The design manual's PDF is rebuilt with the picture placement steps, and four older
+  screenshots now show the Image button. Pictures in the PDF stay in their own section.
 
 ## [0.0.1-alpha.7] - 2026-12-26
 

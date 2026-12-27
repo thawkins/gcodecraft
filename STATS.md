@@ -19,7 +19,7 @@ On 2026-12-27, with the Design tab's Image button and picture placement, the ful
 The user's manual, [docs/howtos/DESIGN_MANUAL.md](docs/howtos/DESIGN_MANUAL.md), has eight worked
 examples and 57 screenshots in `docs/howtos/images/`. Its PDF,
 [docs/howtos/pdf/DESIGN_MANUAL.pdf](docs/howtos/pdf/DESIGN_MANUAL.pdf), is built from it with
-pandoc; it has not been rebuilt since the picture placement was added to the manual.
+pandoc and has 46 pages. It was last rebuilt on 2026-12-27, with pandoc 3.15 and tectonic 0.17.0.
 
 Two more dependency gates run in CI, both passing locally:
 
