@@ -2309,6 +2309,7 @@ fn jog_pad(ui: &mut Ui, step: f32, cmds: &mut Vec<Command>) {
                     mm: step,
                 });
             }
+            ui.label("");
             ui.label("      ");
             if b(ui, "Z+", "Move the nozzle up (or the bed down)") {
                 cmds.push(Command::Jog {
@@ -2332,8 +2333,6 @@ fn jog_pad(ui: &mut Ui, step: f32, cmds: &mut Vec<Command>) {
                     mm: step,
                 });
             }
-            ui.label("");
-            ui.label("");
             ui.end_row();
             ui.label("");
             if b(ui, "Y−", "Move towards the front") {
@@ -2975,6 +2974,39 @@ mod tests {
             _ => None,
         });
         texts.collect()
+    }
+
+    fn at_nozzle(job: JobState, nozzle: Option<f32>) -> LinkState {
+        let mut s = state(job, None);
+        s.connected = true;
+        s.status.nozzle = nozzle;
+        s
+    }
+
+    #[test]
+    fn test_z_buttons_are_in_one_column_beside_the_others() {
+        let ctx = egui::Context::default();
+        theme::apply(&ctx);
+        let mut cmds = Vec::new();
+        let mut page = DevicePage::default();
+        let s = at_nozzle(JobState::Idle, Some(200.0));
+        let mut frame = || {
+            drawn(&ctx, Vec::new(), |ui| {
+                page.xyz_control_tab(ui, &s, true, &mut cmds)
+            })
+        };
+        frame();
+        let texts = frame();
+        let at = |label: &str| {
+            let found = texts.iter().find(|(t, ..)| t == label);
+            found.unwrap_or_else(|| panic!("no {label}")).1.center()
+        };
+        for (upper, lower) in [("Z+", "Z\u{2212}"), ("Y+", "Y\u{2212}")] {
+            let (a, b) = (at(upper), at(lower));
+            assert!((a.x - b.x).abs() < 1.5, "{upper} at {a}, {lower} at {b}");
+            assert!((a.y - at("Y+").y).abs() < 1.5 && b.y > a.y);
+        }
+        assert!(at("X+").x < at("Z+").x);
     }
 
     #[test]
