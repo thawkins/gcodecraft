@@ -68,6 +68,7 @@ printer or slicer maker.
   resend. The printer page shows which protocol is in use ("Repetier-Firmware v1" or
   "v2", or "Marlin-style protocol"), and every line sent and received is recorded in
   `usb-serial.log` in the settings folder's `logs` folder, for diagnosing a printer.
+- Filament can be fed in and out from the Device page once the nozzle is hot.
 - MakerBot-protocol printers over USB (Sailfish: FlashForge Creator Pro, early Creator
   Pro 2, Replicator): printing as X3G, with pause, stop, the controls and the SD card's
   files. X3G export saves files for the card (preset "FlashForge Creator Pro
