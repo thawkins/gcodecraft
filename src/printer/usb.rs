@@ -197,6 +197,14 @@ impl Streamer {
         self.urgent.push(cmd.to_string());
     }
 
+    /// Asks for temperatures between job lines, unless that is still waiting to go out
+    /// (behind a heat-up or a long move).
+    pub fn ask_temperatures(&mut self) {
+        if !self.urgent.iter().any(|c| c == "M105") {
+            self.send_now("M105");
+        }
+    }
+
     pub fn stop(&mut self) {
         self.printing = false;
         self.paused = false;
@@ -392,6 +400,7 @@ fn session(
     let mut chunk = [0u8; 1024];
     let mut last_poll = Instant::now();
     let mut last_heard = Instant::now();
+    let mut last_temps = Instant::now();
     let mut started_at: Option<Instant> = None;
     let mut file_name: Option<String> = None;
     // Each update wakes the window, so progress is reported a few times a second rather
@@ -528,7 +537,9 @@ fn session(
             }
             w.update(|s| {
                 for line in &lines {
-                    parse_temps(line, &mut s.status);
+                    if parse_temps(line, &mut s.status) {
+                        last_temps = Instant::now();
+                    }
                 }
                 for (line, n) in &notices {
                     match n {
@@ -564,10 +575,11 @@ fn session(
             last_heard = Instant::now();
         }
         let poll_due = !st.printing && last_poll.elapsed() > IDLE_POLL;
-        // Repetier doesn't report temperatures by itself (no M155): ask while printing.
-        if st.printing && st.firmware == Firmware::Repetier && last_poll.elapsed() > IDLE_POLL {
+        // Repetier, and older Marlin that doesn't know M155, don't report temperatures by
+        // themselves: ask while printing when none have come for a while.
+        if st.printing && last_temps.elapsed() > IDLE_POLL && last_poll.elapsed() > IDLE_POLL {
             last_poll = Instant::now();
-            st.send_now("M105");
+            st.ask_temperatures();
         }
         if let Some(out) = st.next_out(poll_due) {
             if poll_due {
@@ -865,5 +877,21 @@ mod tests {
         assert_eq!(notice("Error:Wrong checksum"), Some(Notice::Error));
         assert_eq!(notice("!! Thermistor"), Some(Notice::Error));
         assert_eq!(notice("ok T:20 B:20"), None);
+    }
+
+    #[test]
+    fn test_temperatures_are_asked_for_once_while_a_line_is_waited_for() {
+        let mut st = Streamer::default();
+        st.start("M109 S200\nG1 X1\n", "job");
+        while st.next_out(false).is_some_and(|l| !l.contains("M109")) {
+            st.on_line("ok");
+        }
+        // Heating takes minutes; the questions must not pile up behind it.
+        for _ in 0..50 {
+            st.ask_temperatures();
+        }
+        st.on_line("ok");
+        let written = run_job(&mut st);
+        assert_eq!(written.iter().filter(|l| *l == "M105").count(), 1);
     }
 }
