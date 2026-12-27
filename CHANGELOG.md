@@ -33,6 +33,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The model fan's speed follows the print over USB, on MakerBot-protocol printers too, and
   says "not reported" where the printer doesn't tell.
 
+### Security
+
+- The file dialogs no longer use the `zbus` crate, which has a known flaw (RUSTSEC-2026-0724).
+  On Linux they now need the `libdbus` system library, which the .deb and .rpm packages ask for.
+
 ## [0.0.1-alpha.8] - 2026-12-27
 
 ### Added

@@ -19,6 +19,8 @@ With the fix for the crash on deleting a model in Prepare, it runs 1008 tests: a
 Clippy gave no warnings. The source is 88,392 lines in 167 files.
 With the Device page, preset and wall fixes, it runs 1026 tests: all passed, and Clippy gave no
 warnings. The source is 89,367 lines in 168 files.
+With `rfd` 0.18 in place of 0.15, which removes `zbus` and its vulnerability
+RUSTSEC-2026-0724, `cargo audit` and `cargo deny check` pass again.
 
 The user's manual, [docs/howtos/DESIGN_MANUAL.md](docs/howtos/DESIGN_MANUAL.md), has eight worked
 examples and 57 screenshots in `docs/howtos/images/`. Its PDF,
