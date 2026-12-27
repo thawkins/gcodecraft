@@ -32,6 +32,12 @@ To draw a plate with a pocket instead:
 4. To print one shape in another way, untick **Use plate settings** on its Properties card
    and add a setting, such as walls or infill.
 
+To make a relief from a picture:
+
+1. Click **Image** on the Shapes card and choose a PNG or JPEG file.
+2. Keep **Make a relief**, set its width and heights, and click **Place it**.
+3. Click on the plate where it should go. `Enter` puts it in the middle, `Esc` leaves it out.
+
 The [design, slice and print manual](docs/howtos/DESIGN_MANUAL.md) has eight worked examples with
 screenshots.
 

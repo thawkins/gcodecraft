@@ -106,9 +106,9 @@ pub struct Underlay {
 }
 
 impl Underlay {
-    pub fn new(picture: Picture) -> Self {
+    pub fn new(picture: impl Into<Arc<Picture>>) -> Self {
         Self {
-            picture: Arc::new(picture),
+            picture: picture.into(),
             middle: Vec2::default(),
             width: WIDTH_MM,
             opacity: 0.5,

@@ -547,7 +547,7 @@ impl GcodeCraftApp {
             Command::Delete => tab.delete_selected(),
             Command::Hole => tab.toggle_hole(),
             Command::SaveShape => self.save_own_shape(),
-            Command::Relief => self.ask_relief(),
+            Command::Relief => self.ask_picture(),
             Command::Export(format) => self.export_design(*format),
             Command::ExportFlat(format) => self.export_flat(*format),
             Command::ExportDrawing(pdf) => self.export_drawing(*pdf),

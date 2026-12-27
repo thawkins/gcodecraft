@@ -21,7 +21,8 @@ printer or slicer maker.
   bevel and hollow them, split them, or draw sketches and pull them up into solids.
 - Ready-made parts with adjustable sizes: threads, screws, gears, sprockets, timing pulleys,
   brackets, hinges, boxes with lids, Gridfinity bins, text in any installed font and more.
-- Pictures become reliefs, and sketches can be filled with hatch lines.
+- The Image button turns a PNG or JPEG picture into a relief, placed with a click, or puts it
+  under a sketch to trace. Sketches can be filled with hatch lines.
 - Print settings such as walls and infill can be set on a shape while designing it.
 - A print check for thin walls and overhangs, face colours, several plates, and lengths in
   mm or inches. Ctrl+K finds any command by name.

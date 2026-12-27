@@ -5,6 +5,21 @@ All notable changes to GcodeCraft are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- An Image button on the Shapes card of the Design tab, in place of "Relief from a picture".
+  It shows the picture in a window that asks for its width and heights, or puts it under a
+  sketch to trace. A relief then follows the mouse until the plate or the workplane is
+  clicked; Enter puts it in the middle and Esc leaves it out.
+
+### Changed
+
+- Open model in the Design tab also takes PNG and JPEG pictures. A picture that is opened or
+  dropped there is asked about in the same window; only while the Sketch tool is in use does
+  it go straight under the sketch.
+
 ## [0.0.1-alpha.7] - 2026-12-26
 
 ### Added

@@ -19,6 +19,7 @@ mod painting;
 #[cfg(test)]
 mod parity;
 mod parts;
+mod pictures;
 mod pivot;
 mod plates;
 mod properties;
@@ -36,7 +37,7 @@ use crate::design::fixture::Build;
 use crate::design::io;
 use crate::design::picture_file::{self, FlatFormat, Seen};
 use crate::design::place;
-use crate::design::primitive::Primitive;
+use crate::design::primitive::{Primitive, MAX_SIZE_MM};
 use crate::design::scene::Scene;
 use crate::design::settings::{Aid, Detail};
 use crate::design::shape_icon::ShapeIcon;
@@ -146,6 +147,7 @@ pub(super) struct DesignTab {
     solids: solids::Solids,
     painting: painting::Painting,
     drawing: drawing::Drawing,
+    pictures: pictures::Pictures,
     /// Where the right-click menu was opened.
     clicked: Option<marks::Clicked>,
     /// The gap the Align tool leaves, in mm, and whether it brings the middles together.
@@ -200,6 +202,7 @@ impl Default for DesignTab {
             solids: Default::default(),
             painting: Default::default(),
             drawing: Default::default(),
+            pictures: Default::default(),
             clicked: None,
             align_gap: 0.0,
             align_centred: true,
@@ -357,6 +360,7 @@ impl DesignTab {
             self.measuring.start_over();
             self.sketching.let_go();
             self.drawing.let_go();
+            self.pictures.let_go();
         }
     }
 
@@ -623,12 +627,11 @@ impl DesignTab {
     /// The Shapes card: a button for each shape. Gives the one that was clicked.
     fn shape_buttons(&self, ui: &mut Ui) -> Option<Primitive> {
         const COLUMNS: usize = 3;
-        const HEIGHT: f32 = 76.0;
         let mut clicked = None;
         for shapes in self.shapes.chunks(COLUMNS) {
             ui.columns(COLUMNS, |columns| {
                 for (ui, (shape, icon)) in columns.iter_mut().zip(shapes) {
-                    if shape_button(ui, *shape, icon, HEIGHT).clicked() {
+                    if shape_button(ui, *shape, icon).clicked() {
                         clicked = Some(*shape);
                     }
                 }
@@ -667,10 +670,17 @@ impl DesignTab {
     }
 }
 
-/// A button showing a shape's drawing above its name.
-fn shape_button(ui: &mut Ui, shape: Primitive, icon: &ShapeIcon, height: f32) -> egui::Response {
+/// How high the Shapes card's buttons are.
+const TILE_HEIGHT: f32 = 76.0;
+
+/// A button with a drawing above its name.
+fn tile(
+    ui: &mut Ui,
+    name: &str,
+    icon: impl FnOnce(&egui::Painter, egui::Rect, egui::Stroke),
+) -> egui::Response {
     const NAME_HEIGHT: f32 = 20.0;
-    let size = egui::vec2(ui.available_width(), height);
+    let size = egui::vec2(ui.available_width(), TILE_HEIGHT);
     let response = ui.add_sized(size, egui::Button::new(""));
     let color = if response.hovered() {
         Color32::WHITE
@@ -680,21 +690,48 @@ fn shape_button(ui: &mut Ui, shape: Primitive, icon: &ShapeIcon, height: f32) ->
     let (mut above, mut below) = (response.rect.shrink(6.0), response.rect.shrink(4.0));
     above.max.y -= NAME_HEIGHT;
     below.min.y = above.max.y;
-    icon.draw(ui.painter(), above, egui::Stroke::new(1.5, color));
+    icon(ui.painter(), above, egui::Stroke::new(1.5, color));
     ui.painter().text(
         below.center(),
         egui::Align2::CENTER_CENTER,
-        shape.label(),
+        name,
         egui::FontId::proportional(13.0),
         color,
     );
-    response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), shape.label())
+    response
+        .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), name));
+    response
+}
+
+/// A button showing a shape's drawing above its name.
+fn shape_button(ui: &mut Ui, shape: Primitive, icon: &ShapeIcon) -> egui::Response {
+    let button = tile(ui, shape.label(), |painter, rect, stroke| {
+        icon.draw(painter, rect, stroke)
     });
-    response.on_hover_text(format!(
+    button.on_hover_text(format!(
         "Add a {} in the middle of the plate, or of the workplane when there is one",
         shape.label().to_lowercase()
     ))
+}
+
+/// The button that brings in a picture, as wide as the card: a frame with hills and a sun.
+fn picture_button(ui: &mut Ui) -> egui::Response {
+    let button = tile(ui, "Image", |painter, rect, stroke| {
+        let frame = egui::Rect::from_center_size(rect.center(), egui::vec2(46.0, 34.0));
+        painter.rect_stroke(frame, 3.0, stroke, egui::StrokeKind::Middle);
+        let at = |x: f32, y: f32| frame.left_top() + egui::vec2(x, y);
+        let hills = [
+            (4.0, 29.0),
+            (16.0, 13.0),
+            (25.0, 25.0),
+            (31.0, 18.0),
+            (42.0, 29.0),
+        ];
+        painter.line(hills.map(|(x, y)| at(x, y)).to_vec(), stroke);
+        painter.circle_stroke(at(35.0, 9.0), 3.5, stroke);
+    });
+    button
+        .on_hover_text("Bring in a PNG or JPEG file, as a relief to print or to trace in a sketch")
 }
 
 /// A card's quiet text, for when it has nothing to show.
@@ -744,10 +781,8 @@ impl GcodeCraftApp {
                 if let Some(shape) = self.design.shape_buttons(ui) {
                     self.add_shape(shape);
                 }
-                let button = ui.button("Relief from a picture...");
-                let hint = "A PNG or JPEG file as a height map, dark places high";
-                if button.on_hover_text(hint).clicked() {
-                    self.ask_relief();
+                if picture_button(ui).clicked() {
+                    self.ask_picture();
                 }
             });
             card(ui, "Parts", |ui| {
@@ -979,7 +1014,8 @@ impl GcodeCraftApp {
     }
 
     /// Adds models read from files to the design, as one undo step, and selects them.
-    /// Drawings become sketches and pictures go under one.
+    /// Drawings become sketches. Pictures go under the open sketch; without one, a window
+    /// asks what to make of each.
     pub(super) fn add_imported(&mut self, mut imported: io::Imported) {
         let repaired = std::mem::take(&mut imported.repaired);
         let mut problems = std::mem::take(&mut imported.problems);
@@ -1012,7 +1048,12 @@ impl GcodeCraftApp {
                 Some(why) => problems.push(format!("{name}: {why}")),
             }
         }
-        for (name, picture) in pictures {
+        let sketching = tab.tool == Tool::Sketch;
+        let (under, ask) = match sketching {
+            true => (pictures, Vec::new()),
+            false => (Vec::new(), pictures),
+        };
+        for (name, picture) in under {
             match tab.add_picture(picture) {
                 None => status.push(format!("{name} lies under the sketch.")),
                 Some(why) => problems.push(format!("{name}: {why}")),
@@ -1025,6 +1066,9 @@ impl GcodeCraftApp {
             status.push(format!("Could not use {}", problems.join("; ")));
         }
         self.status = status.join(" ");
+        for (name, picture) in ask {
+            self.ask_about_picture(name, picture);
+        }
     }
 
     /// Adds a shape to the design, or says why it can't be.
@@ -1170,6 +1214,7 @@ impl GcodeCraftApp {
     /// Prepare and turns, pans and zooms the same way, but never shows or touches
     /// Prepare's models.
     pub(super) fn design_viewport(&mut self, ui: &mut Ui) {
+        self.show_picture_window(ui.ctx());
         if self.design.screen == Screen::Presentation {
             return self.present(ui);
         }
@@ -1221,7 +1266,10 @@ impl GcodeCraftApp {
         let entries = self.menu_entries();
         let (cam, tab) = (&mut self.camera, &mut self.design);
         tab.scene.update(&tab.doc);
-        if response.drag_started_by(egui::PointerButton::Primary) {
+        // Then the mouse only turns the view and says where the picture goes.
+        let placing = tab.pictures.is_placing();
+        let clicked = response.clicked() && !placing;
+        if response.drag_started_by(egui::PointerButton::Primary) && !placing {
             // Where the button went down: the mouse has moved a little since.
             let at = ui.input(|i| i.pointer.press_origin());
             if let Some(at) = at {
@@ -1293,7 +1341,8 @@ impl GcodeCraftApp {
         if tab.is_working() {
             ui.ctx().request_repaint();
         }
-        let free = response.hover_pos().filter(|_| !response.dragged());
+        let over = response.hover_pos().filter(|_| !response.dragged());
+        let free = over.filter(|_| !placing);
         let handle = free
             .and_then(|at| tab.handle_at(cam, rect, at))
             .map(|(h, _)| h);
@@ -1302,14 +1351,14 @@ impl GcodeCraftApp {
             .and_then(|at| view::pick(cam, rect, &tab.doc, &tab.scene, at))
             .map(|hit| hit.body);
         let face = free.and_then(|at| tab.face_at(cam, rect, at));
-        if response.clicked() && tab.tool == Tool::Workplane {
+        if clicked && tab.tool == Tool::Workplane {
             tab.put_workplane(face.clone().map(|(_, face)| face));
-        } else if response.clicked() && tab.tool == Tool::Face {
+        } else if clicked && tab.tool == Tool::Face {
             let plate = pointer.and_then(|at| cam.plate_point(at, rect));
             tab.set_down(face.clone(), plate, keys.shift);
-        } else if response.clicked() && tab.tool == Tool::Align {
+        } else if clicked && tab.tool == Tool::Align {
             tab.align_face(face.clone());
-        } else if response.clicked() && handle.is_none() && tab.picks_shapes() {
+        } else if clicked && handle.is_none() && tab.picks_shapes() {
             // The whole bundle first; a double click picks the one shape.
             let ids = match hovered {
                 Some(id) if !response.double_clicked() => tab.doc.design().together_with(id),
@@ -1353,14 +1402,16 @@ impl GcodeCraftApp {
             view::draw_guides(&painter, cam, rect, &drag.guides);
         }
         tab.draw_drawing(&painter, cam, rect, pointer);
-        let measured = tab.measure_in_view(&painter, cam, rect, free, response.clicked(), keys);
-        if tab.edges_in_view(&painter, cam, rect, free, response.clicked()) {
+        let place = tab.draw_placing(&painter, cam, rect, over, keys.alt);
+        let place = place.filter(|_| response.clicked());
+        let measured = tab.measure_in_view(&painter, cam, rect, free, clicked, keys);
+        if tab.edges_in_view(&painter, cam, rect, free, clicked) {
             ui.ctx().request_repaint();
         }
-        if let Some(why) = tab.paint_in_view(&painter, cam, rect, free, response.clicked()) {
+        if let Some(why) = tab.paint_in_view(&painter, cam, rect, free, clicked) {
             self.status = why;
         }
-        let click = match (response.clicked(), response.double_clicked()) {
+        let click = match (clicked, response.double_clicked() && !placing) {
             (_, true) => sketching::Click::Double,
             (true, false) => sketching::Click::Single,
             (false, false) => sketching::Click::None,
@@ -1389,6 +1440,9 @@ impl GcodeCraftApp {
         if let Some(text) = measured {
             self.status = text;
         }
+        if let Some(at) = place {
+            self.place_picture(at);
+        }
         match wanted {
             // Where the menu was opened.
             Some(Command::Paste) => {
@@ -1416,7 +1470,9 @@ impl GcodeCraftApp {
         ui.scope_builder(egui::UiBuilder::new().max_rect(buttons), |ui| {
             self.design_buttons(ui);
         });
-        let hint = if self.design.tool == Tool::Draw {
+        let hint = if self.design.pictures.is_placing() {
+            pictures::PLACE_HINT
+        } else if self.design.tool == Tool::Draw {
             DRAW_HINT
         } else {
             HINT

@@ -563,9 +563,10 @@ impl GcodeCraftApp {
             let dialog = rfd::FileDialog::new();
             let dialog = if to_design {
                 dialog.add_filter(
-                    "3D models (STL, OBJ, 3MF, STEP)",
+                    "3D models and pictures (STL, OBJ, 3MF, STEP, PNG, JPEG)",
                     &[
                         "stl", "STL", "obj", "OBJ", "3mf", "3MF", "step", "STEP", "stp", "STP",
+                        "png", "PNG", "jpg", "JPG", "jpeg", "JPEG",
                     ],
                 )
             } else {
@@ -2169,8 +2170,9 @@ impl GcodeCraftApp {
     // ----- input and the screenshot option ---------------------------------------------------
 
     fn handle_keys_and_drops(&mut self, ctx: &egui::Context) {
-        // They would change what "Save changes?" asks about, behind it.
-        if self.is_asking_to_save() {
+        // They would change what "Save changes?" asks about, behind it, or the design behind
+        // the window about a picture.
+        if self.is_asking_to_save() || self.is_asking_about_picture() {
             return;
         }
         let dropped: Vec<PathBuf> = ctx.input(|i| {
@@ -2215,6 +2217,9 @@ impl GcodeCraftApp {
         match self.mode {
             Mode::Prepare if del => self.delete_selected(),
             Mode::Design => {
+                if self.take_placing_keys(ctx) {
+                    return;
+                }
                 let events = ctx.input(|i| i.events.clone());
                 if let Some(why) = self.design.type_in_sketch(&events) {
                     self.status = why;

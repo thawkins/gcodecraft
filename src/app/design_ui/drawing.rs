@@ -90,7 +90,7 @@ impl Drawing {
 
 impl DesignTab {
     /// The place on the sheet under the mouse, on the grid unless `free`.
-    fn drawing_place(
+    pub(super) fn drawing_place(
         &self,
         cam: &Camera,
         rect: egui::Rect,

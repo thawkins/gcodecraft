@@ -73,11 +73,7 @@ impl Sketching {
         if let Some((_, texture)) = self.texture.as_ref().filter(same) {
             return texture.id();
         }
-        let pixels = picture.pixels();
-        let size = [pixels.width() as usize, pixels.height() as usize];
-        let image = egui::ColorImage::from_rgba_unmultiplied(size, pixels);
-        let options = egui::TextureOptions::LINEAR;
-        let texture = ctx.load_texture("sketch picture", image, options);
+        let texture = super::pictures::texture_for(picture, ctx);
         let id = texture.id();
         self.texture = Some((picture.clone(), texture));
         id
@@ -571,7 +567,7 @@ impl DesignTab {
     }
 
     /// Lays a picture under the open sketch, or under a new one, as one undo step.
-    pub(super) fn add_picture(&mut self, picture: Picture) -> Option<String> {
+    pub(super) fn add_picture(&mut self, picture: impl Into<Arc<Picture>>) -> Option<String> {
         self.settle();
         if self.tool != Tool::Sketch {
             self.open_sketch(None);
