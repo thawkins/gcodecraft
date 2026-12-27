@@ -214,7 +214,9 @@ way**: their USB socket leads to Klipper's own controller. Use the network for t
   has shut down) ends the job. These replies are from the "Replies from the RepRap machine"
   part of the RepRap wiki's G-code page.
 * Temperatures are read from `T:210.0 /210.0 B:60.0 /60.0`. When idle, the app asks with
-  `M105` every 3 s.
+  `M105` every 3 s. While printing it does the same whenever no temperatures have come for
+  3 s, because older firmware has no `M155`; the question takes its turn between two lines.
+* The fan speed shown is the last `M106`/`M107` sent, from the file or from the app.
 * Progress is lines sent ÷ lines in the file. The layer comes from the file's `;LAYER:`
   markers. Time left = elapsed × (100 − progress) ÷ progress.
 * **Pause** stops sending; the printer finishes the line in hand and waits. **Stop**
@@ -333,7 +335,10 @@ Sources:
     and 600 mm/min for Z, capped at the axis's limit.
   * Home sends the same homing as a print (X/Y to max, Z to min, then the stored home
     position).
-  * Jog and home are refused while a print runs. The print speed can't be changed:
+  * The fan shown follows the print's own fan commands while it is streamed.
+  * Extrude and retract turn the first extruder's axis (155, the same direction as a print
+    feeds).
+  * Jog, home, extrude and retract are refused while a print runs. The print speed can't be changed:
     S3G has no command for it.
 * **Files.** The SD card's `.x3g` / `.s3g` files are listed with 18 and printed with 16.
   There is no print history.
@@ -349,7 +354,7 @@ The Printer page shows:
 * time printing and time left
 * nozzle and plate temperatures, with what they are set to
 * Pause, Resume and Stop buttons; Stop asks first
-* recent activity
+* recent activity, in the normal text size
 
 The status bar shows "printing 42 %" on every page. **Send to printer** (toolbar) and
 **Print on this printer** (Printer page) always ask for confirmation first ("make sure the
@@ -493,8 +498,10 @@ itself was used.
   Printing speed: Silent, Stable 50%, Standard 100%, Ultrafast 125%. The screen shows no
   number for Silent; **50 % is an estimate**.
 * **Tabs:**
-  * **XYZ Control:** 1 / 10 / 100 mm steps; Y+, Y−, X−, X+, Z+, Z− and Home. Locked
-    while printing.
+  * **XYZ Control:** 1 / 10 / 100 mm steps; Y+, Y−, X−, X+ and Home, with Z+ over Z− in
+    one column. Locked while printing.
+  * **Filament** (beside them): Extrude and Retract, 10 / 25 / 50 mm. Locked while printing
+    or paused, and until the nozzle is reported at 180 °C or more; the reason is shown.
   * **Local Files:** files on the printer, each with a Print button (asks first).
   * **Records:** the printer's own history where it offers one, plus prints this app saw
     end.
@@ -509,12 +516,14 @@ How each connection carries the controls:
 | Model fan | `gcodeCmd` `M106 P0 S<0-255>` / `M107` | same G-code | not offered | same G-code |
 | Speed | `gcodeCmd` `M220 S<%>` | `M220 S<%>` | not offered | `M220 S<%>` |
 | Move / home | `gcodeCmd` `G91` / `G1 X10 F3000` / `G90`, `G28` | same G-code | not offered | same G-code |
+| Extrude / retract | `gcodeCmd` `M83` / `G1 E25 F180` / `M82` | same G-code | not offered | same G-code |
 | Files | `{"method":"get","params":{"reqGcodeFile":1}}`, read loosely | `GET /server/files/list?root=gcodes` | `GET /api/v1/files/<storage>` | none |
 | Print a stored file | `opGcodeFile` `printprt:<path>` | `POST /printer/print/start?filename=` | `POST /api/v1/files/<storage>/<name>` | none |
 | Records | `{"method":"get","params":{"reqHistory":1}}`, read loosely | `GET /server/history/list` | this app's own only | this app's own only |
-| Fan % / speed % shown | `modelFanPct`, `curFeedratePct` | `fan.speed`, `gcode_move.speed_factor` | – | what was last set |
+| Fan % / speed % shown | `modelFanPct`, `curFeedratePct` | `fan.speed`, `gcode_move.speed_factor` | – | what was last sent, by the print or the app |
 
-XY moves run at 3000 mm/min and Z at 600 mm/min (estimated).
+XY moves run at 3000 mm/min, Z at 600 mm/min and filament at 180 mm/min (estimated). A fan
+speed the printer doesn't report (OctoPrint) is shown as "not reported".
 
 **Timelapse videos:** how the KE shares its timelapse files isn't publicly documented, so
 the tab says so instead of guessing.
@@ -574,8 +583,9 @@ and shows the newest one. If no camera is found, the page says so and offers
 * Prusa: the whole PrusaLink path on a real printer, including the password and the
   storage name on each model.
 * USB: a real Marlin or Prusa printer. Some boards need a different speed, and some
-  older firmware doesn't support `M155` (the app falls back to asking with `M105` only
-  when idle).
+  older firmware doesn't support `M155` (the app then asks with `M105`, tested only
+  against a pretend printer).
+* Extrude and Retract on every kind of printer, including which way the filament moves.
 * Repetier: a real Repetier printer. Untested so far:
   * whether it answers `ok` after a resend (the app copes either way, through `wait`);
   * whether its screen shows the `M531` name and `M532` progress;

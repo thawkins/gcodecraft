@@ -125,14 +125,15 @@ but have not yet been tried on a real printer.
   temperatures, diameter, density, fan, price per kg and a flow ratio.
 - **Your own presets**: "Save as preset…" keeps the current filament or process settings
   under a name; they appear in the filament and process lists, can be deleted, and are
-  exported and imported as a JSON file. Kept in `presets.json` in the settings folder.
+  exported and imported as a JSON file. A process preset stays selected while it is
+  edited, with **Save changes** and **Undo changes**. Kept in `presets.json` in the settings folder.
 
 ### Walls and surfaces
 
 - Wall count and top and bottom layer counts.
 - Seam position: aligned, nearest, rear or random.
-- **Gap fill**: one line, as wide as the space, down spaces too narrow for another wall
-  or for infill.
+- **Gap fill**: a line, as wide as the space at each place, down the middle of spaces too
+  narrow for another wall.
 - **Variable-width walls** (*experimental*): walls follow the shape where they fit. Thin
   parts get a centre line as wide as the space, and walls widen over gaps too thin for a
   line.
@@ -303,7 +304,7 @@ and similar).
 - **Cancel object** on Klipper and Duet: the objects of a labelled print are listed,
   each with a button that asks first.
 - Tabs:
-  - **XYZ Control**: jog and home;
+  - **XYZ Control**: jog and home, and Extrude and Retract to purge or change filament;
   - **Local Files**: files on the printer, which can be printed;
   - **Records**: past prints;
   - **Timelapse Video**: a placeholder, because how printers share timelapse videos isn't

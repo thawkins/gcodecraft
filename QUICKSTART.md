@@ -49,6 +49,20 @@ cargo run --release -- --design-fixture bracket
 
 Add `--preview` to send it to Prepare and slice it straight away.
 
+## Change or purge filament
+
+1. Open the Printer page and connect to the printer.
+2. Set the nozzle to the filament's temperature and wait until it is at least 180 °C.
+3. On the XYZ Control tab choose a length, then press **Extrude**, or **Retract** to pull the
+   filament out.
+
+The buttons are off while the printer prints or is paused.
+
+## Change a saved process preset
+
+Pick the preset and edit its settings. Its name stays, marked "(edited)". **Save changes**
+writes them to the preset; **Undo changes** goes back to the saved settings.
+
 ## Slice from the command line
 
 ```bash

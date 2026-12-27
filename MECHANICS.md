@@ -47,8 +47,10 @@ All are 1.75 mm filament.
   one with an existing name replaces it. A built-in filament's name (any case) is
   refused, and skipped on import. A file from a newer format version is refused; a
   damaged presets file loads as no presets.
-* The process list shows a preset of your own when the settings are exactly its
-  settings, and "Custom" otherwise. Check pictures never read or write the presets.
+* The process list shows the preset of your own that was picked, with "(edited)" once the
+  settings differ from it; **Save changes** updates the preset and **Undo changes** goes
+  back to it. The name is saved in projects. With none picked, a preset with exactly these
+  settings is shown, and "Custom" otherwise. Check pictures never read or write the presets.
 * ASA (built in): nozzle 250 °C, plate 100 °C, 1.07 g/cm³, fan 20 %, 25 per kg.
   Decided 2026-11-19.
 
@@ -87,8 +89,11 @@ All are estimated. Choosing a quality preset changes only the values in the tabl
    deeply each loop is nested (`layer_outline`).
 3. **Line width** = nozzle × 1.05 (0.42 mm for a 0.4 mm nozzle). `pipeline.rs line_width`. Estimated.
 4. **Walls.** Wall *k* (0 = outside) is the outline moved inwards by `line_width × (k + 0.5)`.
-   Walls print from the inside out, with the outer wall last. Loops that would collapse are
-   dropped (`offset_left`).
+   Walls print from the inside out, with the outer wall last. The layer's whole area is
+   moved as one (`src/slicer/inset.rs`, Clipper2 offsets with sharp corners cut off beyond
+   twice the move): edges that meet are joined, so walls never cross themselves or each
+   other. Loops under 0.05 mm² are dropped. Brims are moved outwards the same way. The
+   layers' walls are worked out on all processor cores.
 5. **Infill area.** The outline moved inwards by `line_width × (walls − 0.15)`, so infill
    lines end 15 % of a line width inside the innermost wall's band (the infill bead itself
    overlaps the wall by about 65 % of a line width). Estimated. The 15 % is the
@@ -98,8 +103,8 @@ All are estimated. Choosing a quality preset changes only the values in the tabl
    material on every layer, so holes come out larger. **Elephant foot** (0-1 mm) moves
    every outline of the first layer that far into the material (outer loops shrink,
    holes grow), offsetting the squash that widens the first layer; it is skipped with a
-   full raft, where the raft takes the squash. A loop too small to offset is left as it
-   is.
+   full raft, where the raft takes the squash. A separate part too small to shrink is left
+   as it is, and holes that grow into each other become one.
 5b. **Flow ratio** (filament, 50-150 %, default 100 %, gap plan M1.7). Every printed
    line's filament is multiplied by it (bridges, gap fill and ironing too, on top of
    their own flow); the purge lines are not.
@@ -184,17 +189,13 @@ All are estimated. Choosing a quality preset changes only the values in the tabl
     switched with `M106 ... ; bridge fan` before a bridge and back to the filament's fan
     (`; part fan`) before the next line that isn't one, only when the two differ. Walls
     over air are not bridged.
-12c. **Gap fill** (`slicer::gap_fill_paths`, gap plan M1.5). For each outer loop of a
-    layer (holes are not checked), the walls are offset one by one. Where the next wall,
-    or the infill inside the last wall, doesn't fit, the space left inside the innermost
-    wall (or the whole shape, when not even the outer wall fits) is narrower than a wall.
-    Its width is found by searching for the deepest offset of the shape that still
-    exists, plus the thickness that almost-collapsed loop still has. One line is laid
-    along that loop between its two farthest-apart points, as wide as the space (so it
-    lays only the plastic the space holds; capped at 1.5 line widths). Spaces under 0.3
-    of a line width stay empty. White in the preview, `;TYPE:WALL-INNER` (Cura-style
-    names have no gap-fill type), printed at the print speed. Not in vase mode. Only
-    strip-like spaces are filled well: a gap gets one line.
+12c. **Gap fill** (`slicer::gap_fill_paths`, gap plan M1.5). For each wall, the space it
+    has is the area inside the walls before it. What a line one line width wide can't
+    cover there is a gap. A gap gets a line down its middle, found as for variable-width
+    walls (28), as wide as the gap is at each place, so it lays only the plastic the gap
+    holds. Places narrower than half a line width stay empty. White in the preview,
+    `;TYPE:WALL-INNER` (Cura-style names have no gap-fill type), printed at the print
+    speed. Not in vase mode.
 13. **Spiral vase.** One wall. The first `bottom_layers` layers are solid. After that there
     is only the outer wall: no infill, no top.
 14. **Lay flat on a picked face** (`PlacedObject::lay_flat_on`, gap plan M3.3). With the
@@ -314,12 +315,10 @@ All are estimated. Choosing a quality preset changes only the values in the tabl
     the solid scan lines split into top and other solid pieces, laid nearest-first
     (unchanged). Monotonic: the same pieces in the order the scan makes them, rows in
     order across, each the other way from the last. Concentric: rings one line width
-    apart, each made from the one before (short edges, under a line width, merged into
-    their middle first so chamfers don't fold the ring); holes' rings grow outwards.
-    A ring point is kept where it is solid (or top) as asked, inside the infill area,
-    and no nearer another loop of the area than its own offset less a quarter width;
-    a ring kept whole is closed, the rest open pieces. The middle left inside an
-    outline's last whole ring gets straight lines at 45 degrees. Solid infill is laid
+    apart, from the whole area moved inwards as one, so rings that meet are joined. A
+    ring point is kept where it is solid (or top) as asked; a ring kept whole is closed,
+    the rest open pieces. What is left too narrow for a ring gets a line down its middle,
+    as gap fill does. Solid infill is laid
     first, then the top.
 
 26. **Support settings** (`Grid::supports`, gap plan M5.5). A column's top layer is

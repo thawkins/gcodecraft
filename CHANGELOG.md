@@ -5,6 +5,32 @@ All notable changes to GcodeCraft are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- Extrude and Retract buttons on the Printer page, with 10, 25 and 50 mm lengths, to purge or
+  change filament. They work once the nozzle is at 180 °C and nothing is printing, and say
+  why when they don't.
+- Save changes and Undo changes buttons for a process preset of your own that was edited.
+
+### Changed
+
+- A process preset stays selected while its settings are edited, shown as "(edited)".
+  "Custom" now only means that no preset is in use. Projects remember the preset's name.
+- Z+ and Z- are in one column on the Printer page, and the Activity text is larger.
+- Gap fill follows the middle of the whole space, with its width changing along the way.
+  Before, one line of one width went across it.
+
+### Fixed
+
+- Walls, brims, concentric infill and the infill's edge no longer cross themselves or each
+  other, or stick out of the part, on reliefs, close letters and other fine shapes.
+- Nozzle and plate temperatures update while printing over USB on firmware that has no
+  automatic temperature reports.
+- The model fan's speed follows the print over USB, on MakerBot-protocol printers too, and
+  says "not reported" where the printer doesn't tell.
+
 ## [0.0.1-alpha.8] - 2026-12-27
 
 ### Added
