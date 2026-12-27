@@ -12,6 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Extrude and Retract buttons on the Printer page, with 10, 25 and 50 mm lengths, to purge or
   change filament. They work once the nozzle is at 180 °C and nothing is printing, and say
   why when they don't.
+- A warning before printing over USB when the plate was sliced for a Klipper printer and the
+  connected one doesn't run Klipper.
 - Save changes and Undo changes buttons for a process preset of your own that was edited.
 
 ### Changed

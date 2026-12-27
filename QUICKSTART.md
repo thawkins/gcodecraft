@@ -49,6 +49,12 @@ cargo run --release -- --design-fixture bracket
 
 Add `--preview` to send it to Prepare and slice it straight away.
 
+## Print over USB
+
+Slice with the profile of the printer that is connected. If **Start printing?** warns that
+the plate was sliced for a Klipper printer, cancel, choose the right printer on the Prepare
+tab and slice again.
+
 ## Change or purge filament
 
 1. Open the Printer page and connect to the printer.

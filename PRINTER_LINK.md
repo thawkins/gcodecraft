@@ -359,6 +359,9 @@ The Printer page shows:
 The status bar shows "printing 42 %" on every page. **Send to printer** (toolbar) and
 **Print on this printer** (Printer page) always ask for confirmation first ("make sure the
 plate is clean and empty"). They are disabled while the printer is busy.
+Over USB the question (and "Print again?") also warns when the plate was sliced with "Runs
+Klipper firmware" on and the printer's `M115` answer doesn't name Klipper: such a file waits
+for heat with `TEMPERATURE_WAIT`, which other firmware doesn't know.
 
 ### Calibrate before printing (src/printer/calibration.rs): on by default
 

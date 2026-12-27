@@ -31,6 +31,8 @@ placed with a click, or put under a sketch to trace.
 The Printer page feeds filament in and out by hand, on every connection with movement
 controls. It does so only when the nozzle is reported at 180 °C or more and no job is
 printing or paused. Values the printer doesn't report are shown as not reported.
+Before a print starts over USB, the page warns when the plate was sliced for a Klipper
+printer and the connected one doesn't report Klipper; the person can still go on.
 
 A layer's walls, gap fill and infill edge come from its whole area moved inwards as one,
 so they never cross each other or leave the part.

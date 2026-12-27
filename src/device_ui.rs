@@ -29,6 +29,19 @@ pub struct PrintJob {
     /// The printer profile asks for binary G-code: the job's estimate, for the file's
     /// details. Used only where the connection takes binary files (PrusaLink).
     pub binary: Option<crate::gcode::Estimate>,
+    /// Sliced for a printer that runs Klipper: the file has commands only Klipper knows.
+    pub klipper: bool,
+}
+
+/// Why `job` doesn't suit the printer it is about to go to; None when nothing is known
+/// against it. Over USB the file goes to the firmware line by line, so a Klipper file's
+/// heat-up waits are lost on any other firmware.
+fn job_warning(job: &PrintJob, api: Option<Api>, firmware: Firmware) -> Option<&'static str> {
+    (job.klipper && api == Some(Api::Usb) && !firmware.is_klipper()).then_some(
+        "This plate was sliced for a Klipper printer, but this printer doesn't say it runs \
+         Klipper. It may not wait for the nozzle and plate to heat up. Choose this printer's \
+         own profile on the Prepare tab and slice again.",
+    )
 }
 
 /// The command that uploads and prints `text` as `name` (a `.gcode` name): binary
@@ -1876,6 +1889,10 @@ impl DevicePage {
         let mut answer = None;
         let printing = matches!(pending, Pending::Print(_));
         let self_levelling = levels_itself(self.api());
+        let warning = match pending {
+            Pending::Print(job) => job_warning(job, self.api(), self.firmware()),
+            _ => None,
+        };
         let calibrate = &mut self.calibrate;
         egui::Modal::new(egui::Id::new("printer_confirm"))
             .frame(crate::widgets::dialog_frame(ctx))
@@ -1884,6 +1901,10 @@ impl DevicePage {
                 ui.heading(title);
                 ui.add_space(6.0);
                 ui.label(body);
+                if let Some(why) = warning {
+                    ui.add_space(6.0);
+                    ui.label(RichText::new(why).color(theme::WARNING));
+                }
                 if printing {
                     ui.add_space(6.0);
                     calibration_checkbox(ui, calibrate, self_levelling);
@@ -1925,6 +1946,10 @@ impl DevicePage {
         let name = again.name().to_string();
         let mut answer = None;
         let self_levelling = levels_itself(self.api());
+        let warning = match again {
+            Again::Job(job) => job_warning(job, self.api(), self.firmware()),
+            Again::File { .. } => None,
+        };
         let calibrate = &mut self.calibrate;
         egui::Modal::new(egui::Id::new("print_again"))
             .frame(crate::widgets::dialog_frame(ctx))
@@ -1939,6 +1964,9 @@ impl DevicePage {
                     RichText::new("Take the finished print off the plate first.")
                         .color(theme::WARNING),
                 );
+                if let Some(why) = warning {
+                    ui.label(RichText::new(why).color(theme::WARNING));
+                }
                 ui.add_space(4.0);
                 calibration_checkbox(ui, calibrate, self_levelling);
                 ui.add_space(10.0);
@@ -2872,6 +2900,7 @@ mod tests {
                 layers: 10,
                 picture: None,
                 binary: None,
+                klipper: false,
             }),
             ..Default::default()
         };
@@ -2897,6 +2926,7 @@ mod tests {
                 layers: 1,
                 picture: None,
                 binary: None,
+                klipper: false,
             }),
             ..Default::default()
         };
@@ -2923,6 +2953,7 @@ mod tests {
             layers: 10,
             picture: None,
             binary: None,
+            klipper: false,
         });
         page.seen_file = Some((
             "spacer.gcode".into(),
@@ -3129,5 +3160,62 @@ mod tests {
         assert_eq!(tile(Some(50.0), None), "Wind speed: 30%");
         assert_eq!(tile(Some(100.0), None), "Wind speed: 100%");
         assert_eq!(tile(Some(80.0), None), "Wind speed: 80%");
+    }
+
+    #[test]
+    fn test_a_klipper_file_for_another_usb_printer_is_warned_about() {
+        let job = |klipper| PrintJob {
+            name: "cube.gcode".into(),
+            gcode: Arc::new("G28\n".into()),
+            layers: 10,
+            picture: None,
+            binary: None,
+            klipper,
+        };
+        let usb = Some(Api::Usb);
+        for (klipper, api, firmware, warned) in [
+            (true, usb, Firmware::Marlin, true),
+            (true, usb, Firmware::Repetier, true),
+            (true, usb, Firmware::Klipper, false),
+            (true, Some(Api::Moonraker), Firmware::Klipper, false),
+            (false, usb, Firmware::Marlin, false),
+        ] {
+            let got = job_warning(&job(klipper), api, firmware);
+            assert_eq!(got.is_some(), warned, "{klipper} {api:?} {firmware:?}");
+        }
+
+        // Both questions that start a print show it. The port doesn't exist.
+        let ctx = egui::Context::default();
+        theme::apply(&ctx);
+        for klipper in [true, false] {
+            let mut page = DevicePage {
+                link: Some(PrinterLink::connect(
+                    FoundPrinter {
+                        host: "/dev/gcodecraft-no-such-port".into(),
+                        api: usb,
+                        ..Default::default()
+                    },
+                    Arc::new(|| {}),
+                )),
+                pending: Some(Pending::Print(job(klipper))),
+                ..Default::default()
+            };
+            let warned = |page: &mut DevicePage| {
+                let mut texts = Vec::new();
+                for _ in 0..3 {
+                    texts = drawn(&ctx, Vec::new(), |ui| {
+                        page.confirm_dialog(ui.ctx());
+                        page.again_dialog(ui.ctx());
+                    });
+                }
+                texts
+                    .iter()
+                    .any(|(t, ..)| t.contains("sliced for a Klipper"))
+            };
+            assert_eq!(warned(&mut page), klipper, "Start printing?");
+            page.pending = None;
+            page.again = Some(Again::Job(job(klipper)));
+            assert_eq!(warned(&mut page), klipper, "Print again?");
+        }
     }
 }

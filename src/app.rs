@@ -1145,6 +1145,7 @@ impl GcodeCraftApp {
             picture: sliced.picture.clone(),
             binary: (self.printer.binary_gcode && !self.printer.x3g)
                 .then_some(sliced.gcode.estimate),
+            klipper: self.printer.klipper,
         })
     }
 
