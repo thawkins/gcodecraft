@@ -1,6 +1,6 @@
 # Quickstart
 
-Current release: `0.0.1-alpha.7`.
+Current release: `0.0.1-alpha.8`.
 
 ## Run the application
 
@@ -74,8 +74,8 @@ The supported test runner is `cargo nextest`; it isolates tests in separate proc
 Push a tag matching the version in `Cargo.toml` to build and publish release archives:
 
 ```bash
-git tag v0.0.1-alpha.7
-git push origin v0.0.1-alpha.7
+git tag v0.0.1-alpha.8
+git push origin v0.0.1-alpha.8
 ```
 
 GitHub Actions publishes Linux x86_64 `.tar.gz`, `.deb`, and `.rpm` assets, a macOS
