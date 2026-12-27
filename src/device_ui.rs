@@ -2060,7 +2060,7 @@ fn waker(ctx: &egui::Context) -> Wake {
 fn log_card(ui: &mut Ui, s: &LinkState) {
     card(ui, "Activity", |ui| {
         for line in s.log.iter().rev().take(8) {
-            ui.label(RichText::new(line).small().color(theme::TEXT_DIM));
+            ui.label(RichText::new(line).color(theme::TEXT_DIM));
         }
     });
 }
@@ -2975,6 +2975,18 @@ mod tests {
             _ => None,
         });
         texts.collect()
+    }
+
+    #[test]
+    fn test_activity_is_written_in_the_normal_text_size() {
+        let ctx = egui::Context::default();
+        theme::apply(&ctx);
+        let mut s = state(JobState::Idle, None);
+        s.note("Connected.");
+        let texts = drawn(&ctx, Vec::new(), |ui| log_card(ui, &s));
+        let normal = egui::TextStyle::Body.resolve(&ctx.global_style()).size;
+        let line = texts.iter().find(|(t, ..)| t == "Connected.").expect("it");
+        assert!(line.2 >= normal, "{} is under {normal}", line.2);
     }
 
     #[test]
