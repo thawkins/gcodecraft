@@ -30,8 +30,8 @@
 use super::link::{ContactLog, Worker};
 use super::serial_log::SerialLog;
 use super::{
-    bed_gcode, fan_gcode, firmware_name, jog_gcode, nozzle_gcode, Command, Firmware, JobState,
-    PrinterStatus,
+    bed_gcode, extrude_gcode, fan_gcode, firmware_name, jog_gcode, nozzle_gcode, Command, Firmware,
+    JobState, PrinterStatus,
 };
 use std::io::{Read, Write};
 use std::time::{Duration, Instant};
@@ -505,6 +505,15 @@ fn session(
                     }
                 }
                 Command::Home => st.send_now("G28"),
+                // Between the lines of a job it would leave the extruder's position wrong.
+                Command::Extrude { .. } if st.printing => {
+                    w.update(|s| s.note("Feeding filament is off while a print runs."))
+                }
+                Command::Extrude { mm } => {
+                    for line in extrude_gcode(mm) {
+                        st.send_now(&line);
+                    }
+                }
                 // The app adds (or leaves out) its own levelling step in the file.
                 Command::SetCalibration(on) => w.update(|s| s.calibrate = Some(on)),
                 Command::CancelObject(_) => w.update(|s| {

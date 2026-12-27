@@ -108,7 +108,8 @@ pub fn home_actions(m: &Machine) -> Vec<Action> {
         .unwrap_or_default()
 }
 
-/// One jog: move `axis` ('X', 'Y' or 'Z') by `mm` from wherever it is, at
+/// One jog: move `axis` ('X', 'Y', 'Z', or 'E' for the right nozzle's filament, where a
+/// positive `mm` feeds it out) by `mm` from wherever it is, at
 /// `feed_mm_min` (capped at the axis's limit). Every axis is sent relative, so the
 /// printer's position needn't be known. None for an unknown axis or a move under a step.
 pub fn jog(m: &Machine, axis: char, mm: f64, feed_mm_min: f64) -> Option<Action> {
@@ -116,9 +117,12 @@ pub fn jog(m: &Machine, axis: char, mm: f64, feed_mm_min: f64) -> Option<Action>
         'X' => 0,
         'Y' => 1,
         'Z' => 2,
+        'E' => 3,
         _ => return None,
     };
-    let steps = (mm * m.steps_per_mm[i]).round() as i32;
+    // Feeding filament out takes negative steps (see the module's notes).
+    let way = if i == 3 { -1.0 } else { 1.0 };
+    let steps = (way * mm * m.steps_per_mm[i]).round() as i32;
     if steps == 0 {
         return None;
     }
@@ -707,6 +711,22 @@ mod tests {
                 assert_eq!(*relative, A | B, "extruders relative, XYZ absolute");
             }
         }
+    }
+
+    #[test]
+    fn test_feeding_by_hand_turns_the_extruder_as_a_print_does() {
+        let m = Machine::creator_pro();
+        let fed = |mm: f64| match jog(&m, 'E', mm, 180.0) {
+            Some(Action::Move {
+                steps, relative, ..
+            }) => (steps, relative),
+            other => panic!("no feed: {other:?}"),
+        };
+        assert_eq!(
+            fed(10.0),
+            ([0, 0, 0, -963, 0], super::super::command::ALL_AXES)
+        );
+        assert_eq!(fed(-10.0).0, [0, 0, 0, 963, 0]);
     }
 
     #[test]

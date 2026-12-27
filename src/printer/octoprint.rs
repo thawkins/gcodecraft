@@ -18,8 +18,8 @@
 
 use super::link::{ContactLog, Worker};
 use super::{
-    fan_gcode, jog_gcode, json_number, multipart, url_encode, Command, FoundPrinter, JobState,
-    PrinterStatus, RemoteFile,
+    extrude_gcode, fan_gcode, jog_gcode, json_number, multipart, url_encode, Command, FoundPrinter,
+    JobState, PrinterStatus, RemoteFile,
 };
 use serde_json::{json, Value};
 use std::time::Duration;
@@ -254,6 +254,7 @@ fn run_command(w: &Worker, c: &Client, cmd: Command) -> Result<(), String> {
         Command::SetFan(p) => c.gcode(&[fan_gcode(p)]),
         Command::SetSpeed(p) => c.gcode(&[format!("M220 S{p}")]),
         Command::Jog { axis, mm } => c.gcode(&jog_gcode(axis, mm)),
+        Command::Extrude { mm } => c.gcode(&extrude_gcode(mm)),
         Command::Home => c.gcode(&["G28".to_string()]),
         Command::RefreshFiles => c
             .get("/api/files?recursive=true")

@@ -20,8 +20,8 @@
 
 use super::link::{ContactLog, Worker};
 use super::{
-    fan_gcode, jog_gcode, json_number, nozzle_gcode, url_encode, Command, FoundPrinter, JobState,
-    PrintObject, PrinterStatus, RemoteFile,
+    extrude_gcode, fan_gcode, jog_gcode, json_number, nozzle_gcode, url_encode, Command,
+    FoundPrinter, JobState, PrintObject, PrinterStatus, RemoteFile,
 };
 use serde_json::Value;
 use std::time::Duration;
@@ -433,6 +433,7 @@ fn run_command(
         Command::SetFan(p) => c.gcode(&fan_gcode(p)),
         Command::SetSpeed(p) => c.gcode(&format!("M220 S{p}")),
         Command::Jog { axis, mm } => c.gcode(&jog_gcode(axis, mm).join("\n")),
+        Command::Extrude { mm } => c.gcode(&extrude_gcode(mm).join("\n")),
         Command::Home => c.gcode("G28"),
         Command::RefreshFiles => c.files().map(|f| w.update(|s| s.files = Some(f))),
         // RRF keeps no print history through its API.

@@ -10,7 +10,7 @@ use crate::printer::discovery::{self, Scan};
 use crate::printer::known::KnownPrinters;
 use crate::printer::layer_info::with_layer_info;
 use crate::printer::link::{LinkState, PrinterLink};
-use crate::printer::{prusalink, usb, Api, Firmware, HistoryEntry};
+use crate::printer::{extrude_blocked, prusalink, usb, Api, Firmware, HistoryEntry};
 use crate::printer::{Command, FoundPrinter, JobState, PrinterStatus, Wake};
 use crate::theme;
 use crate::widgets::card;
@@ -97,6 +97,8 @@ pub const SPEED_MODES: [(&str, u32); 4] = [
     ("Ultrafast 125%", 125),
 ];
 const JOG_STEPS: [f32; 3] = [1.0, 10.0, 100.0];
+/// mm of filament per click. Klipper refuses more than 50 mm in one go by default.
+const FEED_LENGTHS: [f32; 3] = [10.0, 25.0, 50.0];
 
 pub struct DevicePage {
     /// Measure the plate before each print sent from here (on by default).
@@ -142,6 +144,7 @@ pub struct DevicePage {
     last_fan: f32,
     speed_mode: Option<usize>,
     jog_step: f32,
+    feed_length: f32,
     tab: Tab,
     asked_files: bool,
     asked_history: bool,
@@ -201,6 +204,7 @@ impl Default for DevicePage {
             last_fan: 100.0,
             speed_mode: None,
             jog_step: 10.0,
+            feed_length: 10.0,
             tab: Tab::Xyz,
             asked_files: false,
             asked_history: false,
@@ -1708,26 +1712,18 @@ impl DevicePage {
             };
             ui.label(RichText::new(why).color(theme::TEXT_DIM));
         }
+        let blocked = extrude_blocked(&s.status);
         ui.add_enabled_ui(can, |ui| {
-            ui.horizontal(|ui| {
-                ui.label("Step");
-                for step in JOG_STEPS {
-                    if ui
-                        .add(
-                            egui::Button::selectable(
-                                self.jog_step == step,
-                                format!("{step:.0} mm"),
-                            )
-                            .min_size(egui::vec2(70.0, 30.0)),
-                        )
-                        .clicked()
-                    {
-                        self.jog_step = step;
-                    }
-                }
-            });
+            length_row(ui, "Step", &JOG_STEPS, &mut self.jog_step);
+            if controls {
+                length_row(ui, "Filament", &FEED_LENGTHS, &mut self.feed_length);
+            }
             ui.add_space(8.0);
-            jog_pad(ui, self.jog_step, cmds);
+            let feed = controls.then_some((self.feed_length, blocked.is_none()));
+            jog_pad(ui, self.jog_step, feed, cmds);
+            if let Some(why) = blocked.filter(|_| controls) {
+                ui.label(RichText::new(why).color(theme::TEXT_DIM));
+            }
             ui.label(
                 RichText::new("Home the printer first after it has been switched on.")
                     .color(theme::TEXT_DIM)
@@ -2291,64 +2287,83 @@ fn job_picture_tile(ui: &mut Ui, picture: Option<egui::TextureId>) {
     }
 }
 
-/// The jog pad: Y+/Y− and X−/Home/X+ in a cross, with Z+ and Z− to the right. Each
-/// click queues a move of `step` mm (or Home).
-fn jog_pad(ui: &mut Ui, step: f32, cmds: &mut Vec<Command>) {
-    let b = |ui: &mut Ui, label: &str, hint: &str| {
-        ui.add(egui::Button::new(RichText::new(label).size(15.0)).min_size(egui::vec2(64.0, 40.0)))
+/// A row of lengths in mm to pick one from.
+fn length_row(ui: &mut Ui, label: &str, lengths: &[f32], picked: &mut f32) {
+    ui.horizontal(|ui| {
+        ui.add_sized([60.0, 30.0], egui::Label::new(label));
+        for &mm in lengths {
+            let button = egui::Button::selectable(*picked == mm, format!("{mm:.0} mm"));
+            if ui.add(button.min_size(egui::vec2(70.0, 30.0))).clicked() {
+                *picked = mm;
+            }
+        }
+    });
+}
+
+/// The jog pad: Y+/Y− and X−/Home/X+ in a cross, with Z+ above Z− to the right, and
+/// beside them Extrude above Retract. Each click queues a move of `step` mm (or Home).
+/// `feed` is the length of filament to move and whether that is allowed now; None leaves
+/// its buttons out.
+fn jog_pad(ui: &mut Ui, step: f32, feed: Option<(f32, bool)>, cmds: &mut Vec<Command>) {
+    let wide = |ui: &mut Ui, label: &str, hint: &str, width: f32| {
+        ui.add(egui::Button::new(RichText::new(label).size(15.0)).min_size(egui::vec2(width, 40.0)))
             .on_hover_text(hint)
             .clicked()
     };
+    let b = |ui: &mut Ui, label: &str, hint: &str| wide(ui, label, hint, 64.0);
+    let feed_button = |ui: &mut Ui, label: &str, hint: &str, way: f32| -> Option<Command> {
+        let (length, allowed) = feed?;
+        let clicked = ui
+            .add_enabled_ui(allowed, |ui| wide(ui, label, hint, 88.0))
+            .inner;
+        clicked.then_some(Command::Extrude { mm: way * length })
+    };
+    let jog = |axis: char, mm: f32| Command::Jog { axis, mm };
+    // The columns: X−, Y and Home, X+, a gap, Z, filament.
     egui::Grid::new("jog_grid")
         .spacing([8.0, 8.0])
         .show(ui, |ui| {
             ui.label("");
             if b(ui, "Y+", "Move towards the back") {
-                cmds.push(Command::Jog {
-                    axis: 'Y',
-                    mm: step,
-                });
+                cmds.push(jog('Y', step));
             }
             ui.label("");
             ui.label("      ");
             if b(ui, "Z+", "Move the nozzle up (or the bed down)") {
-                cmds.push(Command::Jog {
-                    axis: 'Z',
-                    mm: step,
-                });
+                cmds.push(jog('Z', step));
             }
+            cmds.extend(feed_button(
+                ui,
+                "Extrude",
+                "Push filament out of the nozzle, for example after changing it",
+                1.0,
+            ));
             ui.end_row();
             if b(ui, "X−", "Move left") {
-                cmds.push(Command::Jog {
-                    axis: 'X',
-                    mm: -step,
-                });
+                cmds.push(jog('X', -step));
             }
             if b(ui, "Home", "Send every axis home (G28)") {
                 cmds.push(Command::Home);
             }
             if b(ui, "X+", "Move right") {
-                cmds.push(Command::Jog {
-                    axis: 'X',
-                    mm: step,
-                });
+                cmds.push(jog('X', step));
             }
             ui.end_row();
             ui.label("");
             if b(ui, "Y−", "Move towards the front") {
-                cmds.push(Command::Jog {
-                    axis: 'Y',
-                    mm: -step,
-                });
+                cmds.push(jog('Y', -step));
             }
             ui.label("");
             ui.label("");
             if b(ui, "Z−", "Move the nozzle down (or the bed up)") {
-                cmds.push(Command::Jog {
-                    axis: 'Z',
-                    mm: -step,
-                });
+                cmds.push(jog('Z', -step));
             }
+            cmds.extend(feed_button(
+                ui,
+                "Retract",
+                "Pull filament back out of the nozzle",
+                -1.0,
+            ));
             ui.end_row();
         });
 }
@@ -2976,6 +2991,35 @@ mod tests {
         texts.collect()
     }
 
+    /// The XYZ Control tab for a printer in this state: its texts, and the commands that
+    /// clicking the button `click` sends.
+    fn xyz_tab(s: &LinkState, controls: bool, click: &str) -> (Vec<String>, Vec<Command>) {
+        let ctx = egui::Context::default();
+        theme::apply(&ctx);
+        let mut page = DevicePage::default();
+        let mut cmds = Vec::new();
+        let mut frame = |events| {
+            drawn(&ctx, events, |ui| {
+                page.xyz_control_tab(ui, s, controls, &mut cmds)
+            })
+        };
+        frame(Vec::new());
+        let texts = frame(Vec::new());
+        if let Some((_, rect, _)) = texts.iter().find(|(t, ..)| t == click) {
+            let pos = rect.center();
+            let button = |pressed| egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            frame(vec![egui::Event::PointerMoved(pos)]);
+            frame(vec![button(true)]);
+            frame(vec![button(false)]);
+        }
+        (texts.into_iter().map(|(t, ..)| t).collect(), cmds)
+    }
+
     fn at_nozzle(job: JobState, nozzle: Option<f32>) -> LinkState {
         let mut s = state(job, None);
         s.connected = true;
@@ -3001,12 +3045,50 @@ mod tests {
             let found = texts.iter().find(|(t, ..)| t == label);
             found.unwrap_or_else(|| panic!("no {label}")).1.center()
         };
-        for (upper, lower) in [("Z+", "Z\u{2212}"), ("Y+", "Y\u{2212}")] {
+        for (upper, lower) in [
+            ("Z+", "Z\u{2212}"),
+            ("Y+", "Y\u{2212}"),
+            ("Extrude", "Retract"),
+        ] {
             let (a, b) = (at(upper), at(lower));
             assert!((a.x - b.x).abs() < 1.5, "{upper} at {a}, {lower} at {b}");
             assert!((a.y - at("Y+").y).abs() < 1.5 && b.y > a.y);
         }
-        assert!(at("X+").x < at("Z+").x);
+        assert!(at("X+").x < at("Z+").x && at("Z+").x < at("Extrude").x);
+    }
+
+    #[test]
+    fn test_filament_is_fed_only_when_hot_and_not_printing() {
+        let hot = at_nozzle(JobState::Idle, Some(180.0));
+        let (_, cmds) = xyz_tab(&hot, true, "Extrude");
+        assert!(
+            matches!(cmds[..], [Command::Extrude { mm }] if mm == 10.0),
+            "{cmds:?}"
+        );
+        let (_, cmds) = xyz_tab(&hot, true, "Retract");
+        assert!(
+            matches!(cmds[..], [Command::Extrude { mm }] if mm == -10.0),
+            "{cmds:?}"
+        );
+        for (job, nozzle, why) in [
+            (JobState::Idle, Some(179.0), "180"),
+            (JobState::Idle, None, "temperature"),
+            (JobState::Printing, Some(210.0), "while printing"),
+            (JobState::Paused, Some(210.0), "while printing"),
+        ] {
+            let (texts, cmds) = xyz_tab(&at_nozzle(job, nozzle), true, "Extrude");
+            assert!(cmds.is_empty(), "{job:?} {nozzle:?}: {cmds:?}");
+            assert!(
+                texts.iter().any(|t| t.contains(why)),
+                "{job:?} {nozzle:?} doesn't say why: {texts:?}"
+            );
+        }
+        // A cold nozzle doesn't stop the axes.
+        let (_, cmds) = xyz_tab(&at_nozzle(JobState::Idle, Some(20.0)), true, "Z+");
+        assert!(matches!(cmds[..], [Command::Jog { axis: 'Z', .. }]));
+        // A connection without controls doesn't offer it at all.
+        let (texts, _) = xyz_tab(&hot, false, "");
+        assert!(!texts.iter().any(|t| t == "Extrude"), "{texts:?}");
     }
 
     #[test]

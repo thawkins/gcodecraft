@@ -333,6 +333,11 @@ pub enum Command {
         mm: f32,
     },
     Home,
+    /// Feed `mm` of filament through the nozzle, or pull it back when negative. The
+    /// nozzle must be hot: see `extrude_blocked`.
+    Extrude {
+        mm: f32,
+    },
     RefreshFiles,
     RefreshHistory,
     /// "Enable Calibration": whether the printer runs its own calibration (bed levelling)
@@ -438,6 +443,36 @@ pub fn fan_gcode(percent: f32) -> String {
         "M107".into()
     } else {
         format!("M106 P0 S{v}")
+    }
+}
+
+/// G-code to feed `mm` of filament (negative pulls it back), with the extruder's position
+/// left absolute, as printers start up and print files expect.
+pub fn extrude_gcode(mm: f32) -> Vec<String> {
+    vec![
+        "M83".into(),
+        format!("G1 E{mm} F{EXTRUDE_FEED}"),
+        "M82".into(),
+    ]
+}
+
+/// The nozzle must be at least this hot (degrees C) for filament to be moved: colder, the
+/// drive gear grinds a notch in it.
+pub const EXTRUDE_MIN_C: f32 = 180.0;
+/// mm of filament per minute: slow enough for any common hot end to melt it.
+pub const EXTRUDE_FEED: u32 = 180;
+
+/// Why filament can't be fed by hand right now; None when it can.
+pub fn extrude_blocked(s: &PrinterStatus) -> Option<String> {
+    if s.state.is_active() {
+        return Some("Filament can't be fed by hand while printing or paused.".into());
+    }
+    match s.nozzle {
+        Some(t) if t >= EXTRUDE_MIN_C => None,
+        Some(t) => Some(format!(
+            "Heat the nozzle to at least {EXTRUDE_MIN_C:.0} °C to feed filament (now {t:.0} °C)."
+        )),
+        None => Some("Feeding filament needs the nozzle's temperature, which the printer hasn't reported yet.".into()),
     }
 }
 
@@ -583,6 +618,7 @@ mod tests {
     fn control_gcode() {
         assert_eq!(jog_gcode('X', -10.0), vec!["G91", "G1 X-10 F3000", "G90"]);
         assert_eq!(jog_gcode('Z', 1.0)[1], "G1 Z1 F600");
+        assert_eq!(extrude_gcode(-10.0), vec!["M83", "G1 E-10 F180", "M82"]);
         assert_eq!(fan_gcode(48.0), "M106 P0 S122");
         assert_eq!(fan_gcode(100.0), "M106 P0 S255");
         assert_eq!(fan_gcode(0.0), "M107");

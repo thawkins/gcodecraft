@@ -558,6 +558,17 @@ impl PrinterSide {
                 }
                 Ok(())
             }
+            Command::Extrude { mm } => {
+                if self.building {
+                    w.update(|s| s.note("Feeding filament is off while a print runs."));
+                    return Ok(());
+                }
+                let feed = super::EXTRUDE_FEED as f64;
+                if let Some(a) = translate::jog(&self.machine, 'E', mm as f64, feed) {
+                    self.queue(w, conn, a)?;
+                }
+                Ok(())
+            }
             Command::Home => {
                 if self.building {
                     w.update(|s| s.note("Homing is off while a print runs."));
@@ -1608,7 +1619,11 @@ mod tests {
         })
         .unwrap();
         tx.send(Command::Home).unwrap();
+        tx.send(Command::Extrude { mm: 10.0 }).unwrap();
         wait_for(&shared, |s| logged(s, "Homing is off while a print runs."));
+        wait_for(&shared, |s| {
+            logged(s, "Feeding filament is off while a print runs.")
+        });
         stop.store(true, Ordering::Relaxed);
         t.join().unwrap();
         assert!(actions_heard(&heard).is_empty(), "nothing moved");

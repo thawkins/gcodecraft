@@ -357,6 +357,7 @@ pub fn run(w: &Worker) {
                 | Command::SetSpeed(_)
                 | Command::Jog { .. }
                 | Command::CancelObject(_)
+                | Command::Extrude { .. }
                 | Command::Home => {
                     Err("PrusaLink doesn't offer this; use the printer's screen.".to_string())
                 }
