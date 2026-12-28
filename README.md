@@ -28,7 +28,8 @@ printer or slicer maker.
   mm or inches. Ctrl+K finds any command by name.
 - Import STL, OBJ, 3MF and STEP files as shapes and SVG and DXF drawings as sketches, and export the design in the same formats,
   its outline as SVG or DXF, the view as SVG or PNG, and a 1:1 drawing as PDF or SVG.
-- One click sends the design to Prepare or slices it. The design is saved in the project.
+- One click sends the design to Prepare or slices it. The design is saved in the project. A
+  warning shows when the plate is older than the design.
 
 **Preparing models**
 - Import STL (binary and text), OBJ and 3MF. 3MF files from other slicers that keep each

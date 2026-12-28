@@ -31,7 +31,13 @@ pub struct PrintJob {
     pub binary: Option<crate::gcode::Estimate>,
     /// Sliced for a printer that runs Klipper: the file has commands only Klipper knows.
     pub klipper: bool,
+    /// The design was changed after its shapes were put on the plate.
+    pub outdated: bool,
 }
+
+/// Said where a plate can be sliced or printed that is older than its design.
+pub const OUTDATED: &str = "The design has changed since it was sent to Prepare. To print it \
+     as it is now, press \"Slice plate\" on the Design page.";
 
 /// Why `job` doesn't suit the printer it is about to go to; None when nothing is known
 /// against it. Over USB the file goes to the firmware line by line, so a Klipper file's
@@ -1450,6 +1456,9 @@ impl DevicePage {
             }
             Some(job) => {
                 ui.label(format!("Ready to send: {}", job.name));
+                if job.outdated {
+                    ui.label(RichText::new(OUTDATED).color(theme::WARNING));
+                }
                 let self_levelling = levels_itself(self.api());
                 calibration_checkbox(ui, &mut self.calibrate, self_levelling);
                 let busy = s.status.state.is_active() || s.busy.is_some();
@@ -1889,9 +1898,12 @@ impl DevicePage {
         let mut answer = None;
         let printing = matches!(pending, Pending::Print(_));
         let self_levelling = levels_itself(self.api());
-        let warning = match pending {
-            Pending::Print(job) => job_warning(job, self.api(), self.firmware()),
-            _ => None,
+        let warnings = match pending {
+            Pending::Print(job) => [
+                job.outdated.then_some(OUTDATED),
+                job_warning(job, self.api(), self.firmware()),
+            ],
+            _ => [None, None],
         };
         let calibrate = &mut self.calibrate;
         egui::Modal::new(egui::Id::new("printer_confirm"))
@@ -1901,7 +1913,7 @@ impl DevicePage {
                 ui.heading(title);
                 ui.add_space(6.0);
                 ui.label(body);
-                if let Some(why) = warning {
+                for why in warnings.into_iter().flatten() {
                     ui.add_space(6.0);
                     ui.label(RichText::new(why).color(theme::WARNING));
                 }
@@ -2901,6 +2913,7 @@ mod tests {
                 picture: None,
                 binary: None,
                 klipper: false,
+                outdated: false,
             }),
             ..Default::default()
         };
@@ -2927,6 +2940,7 @@ mod tests {
                 picture: None,
                 binary: None,
                 klipper: false,
+                outdated: false,
             }),
             ..Default::default()
         };
@@ -2954,6 +2968,7 @@ mod tests {
             picture: None,
             binary: None,
             klipper: false,
+            outdated: false,
         });
         page.seen_file = Some((
             "spacer.gcode".into(),
@@ -3171,6 +3186,7 @@ mod tests {
             picture: None,
             binary: None,
             klipper,
+            outdated: false,
         };
         let usb = Some(Api::Usb);
         for (klipper, api, firmware, warned) in [
@@ -3216,6 +3232,37 @@ mod tests {
             page.pending = None;
             page.again = Some(Again::Job(job(klipper)));
             assert_eq!(warned(&mut page), klipper, "Print again?");
+        }
+    }
+
+    #[test]
+    fn test_a_plate_older_than_its_design_is_warned_about() {
+        let ctx = egui::Context::default();
+        theme::apply(&ctx);
+        for outdated in [true, false] {
+            let job = PrintJob {
+                name: "photo.gcode".into(),
+                gcode: Arc::new("G28\n".into()),
+                layers: 10,
+                picture: None,
+                binary: None,
+                klipper: false,
+                outdated,
+            };
+            let mut page = DevicePage {
+                pending: Some(Pending::Print(job.clone())),
+                ..Default::default()
+            };
+            let mut count = 0;
+            for _ in 0..3 {
+                let texts = drawn(&ctx, Vec::new(), |ui| {
+                    page.send_card(ui, &LinkState::default(), Some(job.clone()));
+                    page.confirm_dialog(ui.ctx());
+                });
+                let says = |t: &str| t.contains("The design has changed");
+                count = texts.iter().filter(|(t, ..)| says(t)).count();
+            }
+            assert_eq!(count, if outdated { 2 } else { 0 });
         }
     }
 }

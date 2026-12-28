@@ -677,6 +677,9 @@ Slicing turns the shape into layers the printer can follow.
 You can send again after changing the design. The old copy is replaced, and the settings you
 gave the object are kept. Hidden shapes are not sent.
 
+> A change to the design reaches the print only when you send or slice it from the Design page.
+> Until then, Prepare, Preview and Device warn that the design has changed.
+
 > Shapes that are not grouped are sent one by one, and any that float are set down on the
 > plate. Group shapes that belong together.
 

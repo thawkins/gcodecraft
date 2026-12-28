@@ -28,6 +28,10 @@ printable solids: see [docs/DESIGN_PARITY_SPEC.md](docs/DESIGN_PARITY_SPEC.md). 
 JPEG picture, from the Image button, Open model or a drop, is made into a relief that is
 placed with a click, or put under a sketch to trace.
 
+Slicing from the Design tab waits until all shapes are worked out; until then the older slice
+can't be printed or exported. Prepare, Preview and the Printer page warn when the design has
+changed since it was sent to the plate, and so does the question before a print starts.
+
 The Printer page feeds filament in and out by hand, on every connection with movement
 controls. It does so only when the nozzle is reported at 180 °C or more and no job is
 printing or paused. Values the printer doesn't report are shown as not reported.
