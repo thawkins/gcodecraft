@@ -1,6 +1,6 @@
 # GcodeCraft specification
 
-Current release: `0.0.1-alpha.9`.
+Current release: `0.0.1-alpha.10`.
 
 GcodeCraft is a Rust desktop slicer for FDM printing. Its core workflow is:
 
