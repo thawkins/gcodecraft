@@ -100,6 +100,7 @@ pub(super) fn relief_fields(ui: &mut Ui, body: &mut Body, nozzle: f32) {
 #[cfg(test)]
 mod tests {
     use super::super::several::tests::Whole;
+    use super::super::tests::{finish_slice, work_out};
     use super::*;
     use crate::design::relief::{tests::picture, Settings};
 
@@ -180,5 +181,81 @@ mod tests {
         assert!(!whole.has("That is too fine for this size: its samples are 0.14 mm apart."));
         seen(&mut whole, Dither::None, 1000.0);
         assert!(whole.has("That is too fine for this size: its samples are 0.14 mm apart."));
+    }
+
+    /// An app with a relief that was sent and sliced.
+    fn sliced() -> GcodeCraftApp {
+        let mut app = whole().app;
+        work_out(&mut app);
+        app.slice_design();
+        finish_slice(&mut app);
+        assert!(app.print_job().is_some(), "{}", app.status);
+        app.mode = Mode::Design;
+        app
+    }
+
+    fn invert(app: &mut GcodeCraftApp) {
+        app.design.change(|d| {
+            let body = &mut d.bodies[0];
+            let BodyKind::Relief(relief) = &body.kind else {
+                panic!("no relief");
+            };
+            let settings = *relief.settings();
+            let new = relief.with(Settings {
+                invert: !settings.invert,
+                ..settings
+            });
+            body.set_relief(new);
+        });
+        app.design.settle();
+    }
+
+    #[test]
+    fn test_slicing_right_after_inverting_prints_the_inverted_relief() {
+        let mut app = sliced();
+        let old = app.print_job().expect("a job").gcode;
+        invert(&mut app);
+        // The new shape is not worked out yet.
+        app.slice_design();
+        assert!(app.print_job().is_none(), "the old slice is not offered");
+        app.start_slice();
+        assert!(app.job.is_none(), "nor is the old shape sliced again");
+        work_out(&mut app);
+        app.slice_waiting_design();
+        finish_slice(&mut app);
+        let new = app.print_job().expect("a job");
+        assert_ne!(new.gcode, old);
+        assert!(!new.outdated);
+    }
+
+    #[test]
+    fn test_a_plate_older_than_its_design_is_told_apart() {
+        let mut app = sliced();
+        assert!(!app.design_is_newer());
+        invert(&mut app);
+        assert!(app.design_is_newer());
+        assert!(app.print_job().expect("the old slice").outdated);
+        invert(&mut app);
+        assert!(!app.design_is_newer(), "it is as it was sent");
+        // Moving it in Prepare is not a change to the design.
+        app.objects[0].x += 5.0;
+        assert!(!app.design_is_newer());
+
+        // Also in a project that was opened again.
+        let saved = app.current_project();
+        let mut again = GcodeCraftApp::for_tests();
+        again.apply_project(saved);
+        again.objects[0].source.as_mut().expect("a source").shape = 0;
+        assert!(!again.design_is_newer());
+        invert(&mut again);
+        assert!(again.design_is_newer());
+
+        invert(&mut app);
+        work_out(&mut app);
+        assert!(app.send_design(false), "{}", app.status);
+        assert!(!app.design_is_newer());
+        app.mode = Mode::Prepare;
+        app.undo();
+        assert!(app.design_is_newer(), "the older shape is back");
     }
 }

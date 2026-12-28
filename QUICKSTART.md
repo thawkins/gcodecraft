@@ -21,7 +21,8 @@ cargo run --release -- model.stl other.3mf
 3. To make a hole, add a Cylinder, place it through the box and press `H`.
 4. Select both (Shift-click) and press `G`. The group has the hole cut out.
 5. Press `Ctrl+K` to find any other tool, shape or command by its name.
-6. Click **Slice plate**, or **Send to Prepare** to change print settings first.
+6. Click **Slice plate**, or **Send to Prepare** to change print settings first. Do so again
+   after every change to the design: the plate keeps the shapes as they were sent.
 
 To draw a plate with a pocket instead:
 

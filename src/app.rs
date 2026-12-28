@@ -282,7 +282,8 @@ pub struct GcodeCraftApp {
     advanced: bool,
     /// "Send print" was pressed before slicing: send once the slice is ready.
     send_after_slice: bool,
-    /// Send the demo design to Prepare and slice it once its shapes are finished.
+    /// "Slice plate" was pressed in Design (or asked for at the start) before its shapes were
+    /// finished: send the design to Prepare and slice it once they are.
     slice_design_when_ready: bool,
     /// The project file this plate was opened from or saved to.
     project_path: Option<PathBuf>,
@@ -957,14 +958,22 @@ impl GcodeCraftApp {
         }
     }
 
+    /// Whether the slice is of the plate as it is. Not while a newer design waits to take
+    /// the plate's place.
     fn slice_is_current(&self) -> bool {
-        self.sliced
+        let sliced = self
+            .sliced
             .as_ref()
-            .is_some_and(|s| s.fingerprint == self.fingerprint())
+            .filter(|_| !self.slice_design_when_ready);
+        sliced.is_some_and(|s| s.fingerprint == self.fingerprint())
     }
 
     fn start_slice(&mut self) {
         if self.job.is_some() {
+            return;
+        }
+        if self.slice_design_when_ready {
+            self.status = design_ui::WAITING_TO_SLICE.into();
             return;
         }
         if self.objects.is_empty() {
@@ -1087,8 +1096,10 @@ impl GcodeCraftApp {
     }
 
     /// Forgets a slice in progress (its plate is gone); the worker's result is dropped.
+    /// Also one that waits for the design.
     fn cancel_slice(&mut self) {
         self.job = None;
+        self.slice_design_when_ready = false;
         self.send_after_slice = false;
     }
 
@@ -1146,6 +1157,7 @@ impl GcodeCraftApp {
             binary: (self.printer.binary_gcode && !self.printer.x3g)
                 .then_some(sliced.gcode.estimate),
             klipper: self.printer.klipper,
+            outdated: self.design_is_newer(),
         })
     }
 
@@ -1939,6 +1951,17 @@ impl GcodeCraftApp {
             egui::pos2(rect.right() - 240.0 - slider_room, rect.bottom() - 96.0),
             egui::vec2(222.0, 90.0),
         );
+        if self.design_is_newer() {
+            let above = egui::Rect::from_min_max(
+                egui::pos2(buttons.left(), buttons.top() - 80.0),
+                egui::pos2(buttons.right(), buttons.top() - 8.0),
+            );
+            let layout = egui::Layout::bottom_up(egui::Align::Min);
+            ui.scope_builder(
+                egui::UiBuilder::new().max_rect(above).layout(layout),
+                |ui| ui.label(RichText::new(crate::device_ui::OUTDATED).color(theme::WARNING)),
+            );
+        }
         ui.scope_builder(egui::UiBuilder::new().max_rect(buttons), |ui| {
             self.slice_buttons(ui)
         });
@@ -2347,10 +2370,6 @@ impl eframe::App for GcodeCraftApp {
         let ctx = ui.ctx().clone();
         self.poll_slice(&ctx);
         self.poll_file_dialog();
-        if self.slice_design_when_ready && self.design.is_ready() {
-            self.slice_design_when_ready = false;
-            self.slice_design();
-        }
         // Last frame's change becomes an undo step once the edit is finished: no mouse
         // button held and no field being typed in.
         let idle = !ctx.input(|i| i.pointer.any_down()) && ctx.memory(|m| m.focused().is_none());
@@ -2360,6 +2379,9 @@ impl eframe::App for GcodeCraftApp {
         }
         if let Some(said) = self.design.finish_waiting() {
             self.status = said;
+        }
+        if idle {
+            self.slice_waiting_design();
         }
         if self.design.is_drawing_waiting() {
             ctx.request_repaint();

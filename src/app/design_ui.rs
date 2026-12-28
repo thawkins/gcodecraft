@@ -54,10 +54,14 @@ use crate::gizmo::{Frame, Handle, Tool};
 use crate::history::History;
 use commands::Command;
 use properties::{Grouping, MeasuredFrom};
+use std::collections::HashMap;
 use viewing::length_value;
 pub(super) use viewing::Screen;
 
 const HINT: &str = "Click a shape to select it · drag it or its handles to move (M), scale (S) or rotate (R) · Alt-drag to copy · drag empty space to turn the view · right-drag to pan · scroll to zoom";
+/// Said while a slice waits for shapes that are being worked out.
+pub(super) const WAITING_TO_SLICE: &str =
+    "Slicing starts as soon as the design has been worked out.";
 const DRAW_HINT: &str = "Drag to draw a shape · Shift for equal sides · Alt to leave out the grid · right-drag to pan · scroll to zoom · pick another tool to turn the view";
 
 /// Bodies being moved, sized or turned with the mouse.
@@ -87,6 +91,9 @@ pub(super) struct DesignTab {
     view_cache: ViewCache,
     /// The design's revision when the project was last saved or opened.
     saved: u64,
+    /// The bodies as they were when objects in Prepare were made from them, by the shape
+    /// number in the object's `Source`.
+    sent: HashMap<(BodyId, u64), Body>,
     /// A project's design that could not be read, and why. It is kept, and saved again as
     /// it was, until the user lets it go.
     unread: Option<(serde_json::Value, String)>,
@@ -164,6 +171,7 @@ impl Default for DesignTab {
         Self {
             saved: doc.revision(),
             doc,
+            sent: HashMap::new(),
             unread: None,
             scene: Scene::default(),
             selection: Selection::default(),
@@ -222,12 +230,27 @@ impl DesignTab {
             match read {
                 Ok(doc) => {
                     tab.saved = doc.revision();
+                    // An object read from a project has the shape number 0.
+                    let bodies = doc.design().bodies.iter();
+                    tab.sent = bodies.map(|b| ((b.id, 0), b.clone())).collect();
                     tab.doc = doc;
                 }
                 Err(why) => tab.unread = Some((raw, why)),
             }
         }
         tab
+    }
+
+    /// Whether the body that this object was made from has changed since, or is gone.
+    fn is_newer_than(&self, object: &PlacedObject) -> bool {
+        let Some(source) = object.source else {
+            return false;
+        };
+        let Some(was) = self.sent.get(&(source.body, source.shape)) else {
+            return false;
+        };
+        let now = self.latest().design().body(source.body);
+        now.is_none_or(|now| !now.same_shape(was) || now.print != object.design_print)
     }
 
     /// Why the project's design could not be read, if it could not.
@@ -1128,6 +1151,12 @@ impl GcodeCraftApp {
             count += sent.objects.len();
             lowered += sent.lowered;
             let design = self.design.doc.design();
+            for source in sent.objects.iter().filter_map(|o| o.source) {
+                if let Some(body) = design.body(source.body) {
+                    let key = (source.body, source.shape);
+                    self.design.sent.insert(key, body.clone());
+                }
+            }
             differ.extend(handoff::replace(
                 plate,
                 &mut self.objects,
@@ -1169,18 +1198,53 @@ impl GcodeCraftApp {
         true
     }
 
-    /// Sends the design to Prepare and slices the plate.
+    /// Sends the design to Prepare and slices the plate, once all shapes are worked out.
     pub(super) fn slice_design(&mut self) {
+        let tab = &mut self.design;
+        tab.settle();
+        tab.scene.update(&tab.doc);
+        if tab.is_working() {
+            self.cancel_slice();
+            self.slice_design_when_ready = true;
+            self.status = WAITING_TO_SLICE.into();
+            return;
+        }
         if self.send_design(false) {
             self.start_slice();
         }
+    }
+
+    /// Slices the design that `slice_design` left waiting, if its shapes are ready now.
+    /// Works on every page, as the person may have left Design meanwhile.
+    pub(super) fn slice_waiting_design(&mut self) {
+        if !self.slice_design_when_ready {
+            return;
+        }
+        if let Some(why) = self.design.take_group() {
+            self.status = why;
+        }
+        let tab = &mut self.design;
+        tab.scene.update(&tab.doc);
+        if tab.is_working() {
+            self.egui_ctx.request_repaint();
+            return;
+        }
+        self.slice_design_when_ready = false;
+        self.slice_design();
+    }
+
+    /// Whether something on the plate was made from a shape that has changed in Design
+    /// since, so that a slice of the plate is not of the design as it is now.
+    pub(super) fn design_is_newer(&self) -> bool {
+        self.objects.iter().any(|o| self.design.is_newer_than(o))
     }
 
     /// "Slice plate" and "Send to Prepare", where Prepare has its own buttons.
     fn design_buttons(&mut self, ui: &mut Ui) {
         ui.spacing_mut().item_spacing.y = 8.0;
         let size = egui::vec2(220.0, 36.0);
-        let ready = self.job.is_none() && !self.design.doc.design().bodies.is_empty();
+        let idle = self.job.is_none() && !self.slice_design_when_ready;
+        let ready = idle && !self.design.doc.design().bodies.is_empty();
         let several = self.design.doc.design().plates.len() > 1;
         let label = |text: &str| RichText::new(text).size(15.0).strong();
         ui.add_enabled_ui(ready, |ui| {

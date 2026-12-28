@@ -5,6 +5,15 @@ All notable changes to GcodeCraft are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- A design changed after it was sliced, such as an inverted relief, is no longer printed as it
+  was before without a word. "Slice plate" on the Design page now waits for shapes that are
+  still being worked out, and the older slice can't be printed meanwhile. Prepare, Preview and
+  the Device page warn when the design has changed since it was sent.
+
 ## [0.0.1-alpha.9] - 2026-12-27
 
 ### Added

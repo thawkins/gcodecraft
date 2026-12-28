@@ -418,7 +418,7 @@ Priority is the milestone in the plan (M0-M7). "M7+" means polish or deferred.
 
 | ID | Requirement | Phase |
 |---|---|---|
-| FR-13.1 | A "Send to Prepare" button at the bottom right of the Design view, below "Slice plate", performs the handoff; pressing Slice on the Design tab sends first and then slices. | M1 |
+| FR-13.1 | A "Send to Prepare" button at the bottom right of the Design view, below "Slice plate", performs the handoff; pressing Slice on the Design tab sends first and then slices. While shapes are still being worked out, Slice waits for them, and the older slice can't be printed or exported meanwhile. | M1 |
 | FR-13.2 | Handoff evaluates the active design plate (or all plates when chosen), turns each solid into a `Mesh` and a `PlacedObject`, and maps design plate n to Prepare plate n, creating missing Prepare plates at the current printer bed. | M1 |
 | FR-13.3 | Objects previously sent from the same design plate are replaced, carrying over their Prepare-side overrides, height ranges and modifiers; other Prepare objects are untouched. A print setting made on the shape in Design wins over the Prepare value of the same setting. The whole handoff is recorded as one step in the Prepare undo history, so Ctrl+Z in Prepare restores the previous objects. | M1 |
 | FR-13.4 | Handoff is refused, with a reason shown in Design and nothing changed in Prepare, when evaluation is incomplete, a body is invalid, or a result mesh is not watertight. | M1 |
@@ -426,6 +426,7 @@ Priority is the milestone in the plan (M0-M7). "M7+" means polish or deferred.
 | FR-13.6 | Sent objects behave as ordinary Prepare objects: arrange, move, scale, rotate, lay flat, cut, split, per-object overrides and modifiers all work unchanged. | M1 |
 | FR-13.7 | The handoff runs the existing fit-on-plate check and reports over-size bodies before slicing. | M1 |
 | FR-13.8 | A slice job running when a handoff starts is cancelled and its result discarded; the preview keeps the previous G-code marked stale until the plate is sliced again, and the new objects start with no slice result (`slice_is_current` false). | M1 |
+| FR-13.9 | When a shape changed in Design after it was sent, Prepare, Preview and the Device page say so, as does the question before printing. | M1 |
 
 ### 4.14 Undo, redo and history
 
