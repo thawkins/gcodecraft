@@ -39,6 +39,12 @@ md-5 = "0.10"
 serialport = { version = "4", default-features = false }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 
+# cargo-machete matches a dependency by its crate name, but `md-5` is imported
+# as `use md5::Md5` in src/printer/digest.rs (HTTP digest auth), so the scan
+# cannot see the use and reports it as unused.
+[package.metadata.cargo-machete]
+ignored = ["md-5"]
+
 # macOS only: the event-loop setting that keeps a check picture from taking focus. The
 # same winit eframe already builds with (eframe doesn't re-export it).
 [target.'cfg(target_os = "macos")'.dependencies]
