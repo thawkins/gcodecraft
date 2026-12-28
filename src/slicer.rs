@@ -4,11 +4,16 @@
 use crate::geometry::{Bounds, Point2, Vec3};
 use crate::model::Triangle;
 use crate::profiles::{Adhesion, InfillPattern, PrintSettings, SolidPattern, SupportStyle};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
+use std::ops::Range;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 mod arachne;
+mod inset;
 mod lightning;
 mod tree;
+
+use inset::Area;
 
 pub type Polygon = Vec<Point2>;
 
@@ -160,8 +165,6 @@ const BRIDGE_ANCHOR_CELLS: usize = 2;
 const MIN_BRIDGE_CELLS: usize = 4;
 /// Bridge directions tried, every 15 degrees over a half turn.
 const BRIDGE_ANGLE_STEPS: usize = 12;
-/// Gaps narrower than this share of the line width are left empty: too thin to print.
-const MIN_GAP_FILL: f32 = 0.3;
 const RAFT_MARGIN_CELLS: usize = 3;
 const SUPPORT_RAFT_MARGIN_CELLS: usize = 2;
 const RAFT_BASE_SPACING_MM: f32 = 1.0;
@@ -307,20 +310,28 @@ pub fn slice_modified(
             let c = grid.center(cell % grid.w, cell / grid.w);
             Vec3::new(c.x, c.y, z)
         };
+        let mut asked_for = Vec::new();
         if enforced {
             let enforcers = lifted(&support_volumes.enforcers);
-            points.extend(
-                grid.overhangs(triangles, ENFORCED_OVERHANG_DEG, floor_z)
-                    .into_iter()
-                    .filter(|p| enforcers.iter().any(|v| inside_mesh(v, at(p)))),
-            );
+            asked_for = grid.overhangs(triangles, ENFORCED_OVERHANG_DEG, floor_z);
+            asked_for.retain(|p| enforcers.iter().any(|v| inside_mesh(v, at(p))));
         }
         let blockers = lifted(&support_volumes.blockers);
-        points.retain(|p| !blockers.iter().any(|v| inside_mesh(v, at(p))));
+        for points in [&mut points, &mut asked_for] {
+            points.retain(|p| !blockers.iter().any(|v| inside_mesh(v, at(p))));
+        }
         match settings.support_style {
-            SupportStyle::Grid => grid.supports(&points, &masks, &heights, settings, line_width),
+            SupportStyle::Grid => {
+                points.append(&mut asked_for);
+                grid.supports(&points, &masks, &heights, settings, line_width)
+            }
             SupportStyle::Tree => {
-                tree::tree_supports(&grid, &points, &masks, &heights, settings, line_width)
+                let model = tree::Model {
+                    masks: &masks,
+                    outlines: &outlines,
+                    heights: &heights,
+                };
+                tree::tree_supports(&grid, [&points, &asked_for], &model, settings, line_width)
             }
         }
     } else {
@@ -395,7 +406,7 @@ pub fn slice_modified(
         let overlap = settings.infill_overlap / 100.0;
         let regions: Vec<Vec<Polygon>> = outlines
             .iter()
-            .map(|o| infill_region(o, settings.walls, line_width, overlap))
+            .map(|o| infill_region(&Area::of(o), settings.walls, line_width, overlap))
             .collect();
         let exposed: Vec<Vec<bool>> = (0..n).map(|i| exposed_cells(&masks, i, settings)).collect();
         // Cells where a solid skin starts just above sparse infill.
@@ -418,6 +429,7 @@ pub fn slice_modified(
     // 3. Toolpaths per layer.
     let wall_count = if vase { 1 } else { settings.walls };
     let mut layers = Vec::with_capacity(n);
+    let mut edges = VecDeque::new();
     for i in 0..n {
         let (z, h) = heights[i];
         let mut paths = Vec::new();
@@ -434,41 +446,16 @@ pub fn slice_modified(
         }
         // Counted from the model's own first layer (above a full raft).
         let model_layer = i.saturating_sub(raft_n);
-        let variable = settings.variable_walls && !vase;
-        if variable {
-            // Thin parts get a centre line instead of walls (which also fills what gap
-            // fill would).
-            let mut walls = arachne::variable_walls(&outlines[i], wall_count, line_width);
-            if settings.fuzzy_skin && model_layer > 0 {
-                for w in walls
-                    .iter_mut()
-                    .filter(|w| w.closed && w.kind == PathKind::OuterWall)
-                {
-                    w.points = fuzz(&w.points, model_layer as u64);
-                }
-            }
-            paths.extend(walls);
-        } else {
-            paths.extend(wall_paths(
-                &outlines[i],
-                model_layer,
-                wall_count,
-                line_width,
-                settings,
-            ));
+        if edges.is_empty() {
+            let batch = i..n.min(i + EDGE_BATCH);
+            edges = side_by_side(batch, |i| {
+                let model_layer = i.saturating_sub(raft_n);
+                layer_edges(&outlines[i], model_layer, wall_count, line_width, settings)
+            })
+            .into();
         }
-
-        if !vase && !variable {
-            let overlap = settings.infill_overlap / 100.0;
-            paths.extend(gap_fill_paths(
-                &outlines[i],
-                wall_count,
-                line_width,
-                overlap,
-            ));
-        }
-        let overlap = settings.infill_overlap / 100.0;
-        let region = infill_region(&outlines[i], wall_count, line_width, overlap);
+        let (walls, region) = edges.pop_front().unwrap_or_default();
+        paths.extend(walls);
         if !region.is_empty() && vase {
             // Vase mode: a solid bottom, then nothing but the spiral wall.
             if model_layer < settings.bottom_layers as usize {
@@ -607,6 +594,75 @@ pub fn slice_modified(
     }
     progress(1.0);
     SliceResult { layers, line_width }
+}
+
+/// How many layers' walls are worked out at a time, between two progress reports.
+const EDGE_BATCH: usize = 64;
+
+/// `work` done for each number of `range`, in order, shared out over the processor's cores.
+fn side_by_side<T: Send>(range: Range<usize>, work: impl Fn(usize) -> T + Sync) -> Vec<T> {
+    let cores = std::thread::available_parallelism().map_or(1, usize::from);
+    let next = AtomicUsize::new(range.start);
+    let one_core = || {
+        let mut done = Vec::new();
+        loop {
+            let i = next.fetch_add(1, Ordering::Relaxed);
+            if i >= range.end {
+                return done;
+            }
+            done.push((i, work(i)));
+        }
+    };
+    let mut all = std::thread::scope(|threads| {
+        let started: Vec<_> = (0..cores.min(range.len()))
+            .map(|_| threads.spawn(one_core))
+            .collect();
+        let mut all = Vec::with_capacity(range.len());
+        for thread in started {
+            match thread.join() {
+                Ok(done) => all.extend(done),
+                Err(panic) => std::panic::resume_unwind(panic),
+            }
+        }
+        all
+    });
+    all.sort_by_key(|(i, _)| *i);
+    all.into_iter().map(|(_, t)| t).collect()
+}
+
+/// A layer's walls with the gap fill between them, and the area left for infill.
+/// `layer` is counted from the model's own first layer.
+fn layer_edges(
+    outlines: &[Polygon],
+    layer: usize,
+    wall_count: u32,
+    line_width: f32,
+    settings: &PrintSettings,
+) -> (Vec<ToolPath>, Vec<Polygon>) {
+    let outline = Area::of(outlines);
+    let paths = if settings.variable_walls && !settings.vase_mode {
+        // Thin parts get a centre line instead of walls (which also fills what gap fill
+        // would).
+        let mut walls = arachne::variable_walls(outlines, wall_count, line_width);
+        if settings.fuzzy_skin && layer > 0 {
+            for w in walls
+                .iter_mut()
+                .filter(|w| w.closed && w.kind == PathKind::OuterWall)
+            {
+                w.points = fuzz(&w.points, layer as u64);
+            }
+        }
+        walls
+    } else {
+        let mut walls = wall_paths(&outline, layer, wall_count, line_width, settings);
+        if !settings.vase_mode {
+            walls.extend(gap_fill_paths(&outline, wall_count, line_width));
+        }
+        walls
+    };
+    let overlap = settings.infill_overlap / 100.0;
+    let region = infill_region(&outline, wall_count, line_width, overlap);
+    (paths, region)
 }
 
 /// The settings a set of parts prints with: `base`, and between two heights (mm above
@@ -753,27 +809,21 @@ pub fn slice_groups(
 
 /// Size compensation on the layer outlines: every hole grows by `hole_compensation`
 /// all round, and, when the model sits on the plate (no raft), the first layer's
-/// outlines are drawn in by `elephant_foot` (outer loops shrink, holes grow). A loop
-/// that can't be offset (too small) is left as it is.
+/// outlines are drawn in by `elephant_foot` (outer loops shrink, holes grow). A part
+/// too small for that is left as it is.
 fn compensate(outlines: &mut [Vec<Polygon>], settings: &PrintSettings, on_plate: bool) {
-    let shift = |poly: &mut Polygon, d: f32| {
-        if let Some(p) = offset_left(poly, d) {
-            *poly = p;
-        }
-    };
     if settings.hole_compensation > 0.0 {
-        for poly in outlines.iter_mut().flatten() {
-            if area(poly) < 0.0 {
-                // A hole's loop runs the other way round: its left is the material.
-                shift(poly, settings.hole_compensation);
+        for outline in outlines.iter_mut() {
+            if outline.iter().any(|l| area(l) < 0.0) {
+                *outline = Area::of(outline)
+                    .with_larger_holes(settings.hole_compensation)
+                    .loops();
             }
         }
     }
     if on_plate && settings.elephant_foot > 0.0 {
         if let Some(first) = outlines.first_mut() {
-            for poly in first.iter_mut() {
-                shift(poly, settings.elephant_foot);
-            }
+            *first = Area::of(first).drawn_in(settings.elephant_foot).loops();
         }
     }
 }
@@ -800,7 +850,7 @@ fn all_outlines(
 /// Outer walls get fuzzy skin when it is on (never on the first layer, so the print
 /// still sits flat).
 fn wall_paths(
-    outline: &[Polygon],
+    outline: &Area,
     layer: usize,
     wall_count: u32,
     line_width: f32,
@@ -814,13 +864,11 @@ fn wall_paths(
         } else {
             PathKind::InnerWall
         };
-        for poly in outline {
-            if let Some(mut p) = offset_left(poly, d) {
-                if kind == PathKind::OuterWall && settings.fuzzy_skin && layer > 0 {
-                    p = fuzz(&p, layer as u64);
-                }
-                walls.push((kind, p));
+        for mut p in outline.inset(d).loops() {
+            if kind == PathKind::OuterWall && settings.fuzzy_skin && layer > 0 {
+                p = fuzz(&p, layer as u64);
             }
+            walls.push((kind, p));
         }
     }
     walls.reverse();
@@ -835,113 +883,27 @@ fn wall_paths(
         .collect()
 }
 
-/// Gap fill for shapes (outer loops, not holes) too narrow for all their walls and
-/// infill. Inside the innermost wall that fits (or inside the whole shape when not even
-/// the outer wall fits) is a space narrower than one more wall. Its width is found by
-/// searching for the deepest offset of the shape that still exists; that almost
-/// collapsed loop runs along the middle of the space, and one side of it, between its
-/// two farthest-apart points, is the gap's centre line. The line is as wide as the
-/// space, so it lays only the plastic the space holds. Spaces under `MIN_GAP_FILL` of a
-/// line width stay empty.
-///
-/// Limits: a gap is filled with one line, so only strip-like spaces are filled well, and
-/// shapes are offset one loop at a time (a hole's walls are not checked against the
-/// outline's).
-fn gap_fill_paths(
-    outline: &[Polygon],
-    wall_count: u32,
-    line_width: f32,
-    overlap: f32,
-) -> Vec<ToolPath> {
-    let mut paths = Vec::new();
-    for poly in outline.iter().filter(|p| area(p) > 0.0) {
-        let walls = (0..wall_count)
-            .take_while(|k| offset_left(poly, line_width * (0.5 + *k as f32)).is_some())
-            .count();
-        let infill_fits =
-            !infill_region(std::slice::from_ref(poly), wall_count, line_width, overlap).is_empty();
-        if walls == wall_count as usize && infill_fits {
-            continue;
-        }
-        // The inner edge of the innermost wall (the shape's own edge with no wall).
-        let start = line_width * walls as f32;
-        let first = if start > 0.0 {
-            offset_left(poly, start)
-        } else {
-            Some(poly.clone())
-        };
-        let Some(mut core) = first else {
-            continue;
-        };
-        let (mut lo, mut hi) = (start, start + line_width);
-        if offset_left(poly, hi).is_some() {
-            continue;
-        }
-        for _ in 0..12 {
-            let mid = 0.5 * (lo + hi);
-            match offset_left(poly, mid) {
-                Some(c) => {
-                    lo = mid;
-                    core = c;
-                }
-                None => hi = mid,
-            }
-        }
-        // `offset_left` gives up while a thin loop still has some thickness left; that
-        // thickness (area over half the perimeter, for a thin loop) adds to the width.
-        let perimeter: f32 = core.windows(2).map(|w| w[0].distance(w[1])).sum::<f32>()
-            + core[core.len() - 1].distance(core[0]);
-        let left = 2.0 * area(&core).abs() / perimeter.max(1e-6);
-        let width = 2.0 * (lo - start) + left;
-        if width < MIN_GAP_FILL * line_width {
-            continue;
-        }
-        let mut path = open_path(PathKind::GapFill, centre_line(&core));
-        path.width = Some(width.min(line_width * 1.5));
-        paths.push(path);
-    }
-    paths
-}
-
-/// The middle line of a very thin loop: the loop's points from one of its two
-/// farthest-apart points to the other, along the shorter way round.
-fn centre_line(thin: &[Point2]) -> Vec<Point2> {
-    let n = thin.len();
-    let (mut a, mut b, mut far) = (0, 0, -1.0f32);
-    for i in 0..n {
-        for j in i + 1..n {
-            let d = thin[i].distance(thin[j]);
-            if d > far {
-                (a, b, far) = (i, j, d);
-            }
-        }
-    }
-    let forward: Vec<Point2> = (a..=b).map(|i| thin[i]).collect();
-    let backward: Vec<Point2> = (b..=a + n).map(|i| thin[i % n]).collect();
-    let length = |p: &[Point2]| p.windows(2).map(|w| w[0].distance(w[1])).sum::<f32>();
-    if length(&forward) <= length(&backward) {
-        forward
-    } else {
-        backward
-    }
+/// Gap fill: where the space inside the walls laid so far (or the part itself) is too
+/// narrow for one more wall, a line down its middle, as wide as the space, so it lays only
+/// the plastic the space holds. Spaces under half a line width stay empty.
+fn gap_fill_paths(outline: &Area, wall_count: u32, line_width: f32) -> Vec<ToolPath> {
+    (0..wall_count)
+        .flat_map(|k| {
+            let space = outline.inset(line_width * k as f32);
+            space.too_narrow_for(line_width)
+        })
+        .flat_map(|gap| arachne::centre_lines(&gap.loops(), line_width))
+        .map(|line| ToolPath {
+            kind: PathKind::GapFill,
+            ..line
+        })
+        .collect()
 }
 
 /// The area infill covers: inside the innermost wall, overlapping it slightly.
-fn infill_region(
-    outline: &[Polygon],
-    wall_count: u32,
-    line_width: f32,
-    overlap: f32,
-) -> Vec<Polygon> {
+fn infill_region(outline: &Area, wall_count: u32, line_width: f32, overlap: f32) -> Vec<Polygon> {
     let inset = line_width * (wall_count as f32 - overlap).max(0.0);
-    if inset > 0.0 {
-        outline
-            .iter()
-            .filter_map(|p| offset_left(p, inset))
-            .collect()
-    } else {
-        outline.to_vec()
-    }
+    outline.inset(inset).loops()
 }
 
 /// Vase mode's solid bottom: plain solid lines, alternating 45° and 135°.
@@ -1108,12 +1070,9 @@ fn solid_infill_paths(
     out
 }
 
-/// Loops one line width apart working inwards from every loop of `region` (holes'
-/// loops grow outwards into the material), each cut where it comes closer to another
-/// loop of the region than to its own (so loops from two edges never overlap) and
-/// where `keep` is false or it leaves the region. A loop kept whole is a closed path.
-/// Each ring is made from the one before, a line width in; when an outline's rings
-/// end whole, the little left in the middle is filled with straight lines.
+/// Loops one line width apart working inwards from every edge of `region`, each cut where
+/// `keep` is false. Where two edges' loops meet in the middle and leave a space too narrow
+/// for another, a line down the space fills it. A loop kept whole is a closed path.
 fn concentric_paths(
     region: &[Polygon],
     line_width: f32,
@@ -1121,113 +1080,42 @@ fn concentric_paths(
     kind: PathKind,
 ) -> Vec<ToolPath> {
     let mut out: Vec<ToolPath> = Vec::new();
-    // A hole's rings grow outwards; past the outline they must stop, not carry on.
-    let inside = crate::gyroid::AreaTest::new(region);
-    // Each loop's box, to skip loops too far away to matter.
-    let boxes: Vec<(Point2, Point2)> = region
-        .iter()
-        .map(|p| loops_box(std::slice::from_ref(p)).unwrap_or_default())
-        .collect();
-    // Each loop's latest ring, while it still lays something.
-    let mut rings: Vec<Option<Polygon>> = region
-        .iter()
-        .map(|p| offset_left(&merge_short_edges(p, line_width * 0.5), line_width * 0.5))
-        .collect();
+    let area = Area::of(region);
+    let cut = |line: &[Point2]| -> Vec<Vec<Point2>> {
+        crate::gyroid::clip(line, &keep)
+            .into_iter()
+            .filter(|piece| crate::gyroid::length(piece) >= line_width)
+            .collect()
+    };
     for k in 0..10_000 {
-        let d = line_width * (0.5 + k as f32);
-        if rings.iter().all(Option::is_none) {
+        let space = area.inset(line_width * k as f32);
+        if space.is_empty() {
             break;
         }
-        for (j, slot) in rings.iter_mut().enumerate() {
-            let Some(ring) = slot.take() else {
-                continue;
-            };
-            let own = |p: Point2| {
-                keep(p)
-                    && inside.contains(p)
-                    && region.iter().enumerate().all(|(q, other)| {
-                        let need = d - line_width * 0.25;
-                        q == j
-                            || distance_to_box(p, boxes[q]) >= need
-                            || distance_to_loop(p, other) >= need
-                    })
-            };
+        for ring in space.inset(line_width * 0.5).loops() {
             let mut closed = ring.clone();
             closed.push(ring[0]);
-            let whole = closed.iter().all(|p| own(*p));
-            if whole {
+            if closed.iter().all(|p| keep(*p)) {
                 out.push(ToolPath {
                     kind,
-                    points: ring.clone(),
+                    points: ring,
                     closed: true,
                     width: None,
                 });
             } else {
-                let pieces: Vec<ToolPath> = crate::gyroid::clip(&closed, &own)
-                    .into_iter()
-                    .filter(|piece| crate::gyroid::length(piece) >= line_width)
-                    .map(|piece| open_path(kind, piece))
-                    .collect();
-                if pieces.is_empty() {
-                    // Nothing of this loop's rings is left to lay.
-                    continue;
-                }
-                out.extend(pieces);
-            }
-            // Short edges (a chamfered corner) would shrink past nothing and fold the
-            // next ring over: they are merged away first.
-            *slot = offset_left(&merge_short_edges(&ring, line_width), line_width);
-            if slot.is_none() && whole && area(&ring) > 0.0 {
-                out.extend(centre_lines(&ring, line_width, &own, kind));
+                out.extend(cut(&closed).into_iter().map(|piece| open_path(kind, piece)));
             }
         }
-    }
-    out
-}
-
-/// Straight lines filling what is left inside the last whole ring `ring` of a
-/// concentric fill, half a line width clear of it.
-fn centre_lines(
-    ring: &[Point2],
-    line_width: f32,
-    keep: &dyn Fn(Point2) -> bool,
-    kind: PathKind,
-) -> Vec<ToolPath> {
-    let half = line_width * 0.5;
-    scan_fill(&[ring.to_vec()], line_width, std::f32::consts::FRAC_PI_4)
-        .into_iter()
-        .filter_map(|[a, b]| {
-            let len = a.distance(b);
-            if len < line_width * 2.0 {
-                return None;
+        for gap in space.too_narrow_for(line_width) {
+            for line in arachne::centre_lines(&gap.loops(), line_width) {
+                out.extend(cut(&line.points).into_iter().map(|points| ToolPath {
+                    kind,
+                    points,
+                    closed: false,
+                    width: line.width,
+                }));
             }
-            let t = half / len;
-            let lerp = |u: f32| Point2::new(a.x + (b.x - a.x) * u, a.y + (b.y - a.y) * u);
-            let (p, q) = (lerp(t), lerp(1.0 - t));
-            (keep(p) && keep(q)).then(|| open_path(kind, vec![p, q]))
-        })
-        .collect()
-}
-
-/// `poly` with every edge shorter than `min_len` merged into a point at its middle
-/// (while at least three points are left).
-fn merge_short_edges(poly: &[Point2], min_len: f32) -> Polygon {
-    let mut out = poly.to_vec();
-    while out.len() > 3 {
-        let n = out.len();
-        let Some((i, len)) = (0..n)
-            .map(|i| (i, out[i].distance(out[(i + 1) % n])))
-            .min_by(|a, b| a.1.total_cmp(&b.1))
-        else {
-            break;
-        };
-        if len >= min_len {
-            break;
         }
-        let j = (i + 1) % n;
-        let mid = Point2::new((out[i].x + out[j].x) / 2.0, (out[i].y + out[j].y) / 2.0);
-        out[i] = mid;
-        out.remove(j);
     }
     out
 }
@@ -1239,21 +1127,22 @@ fn distance_to_box(p: Point2, (lo, hi): (Point2, Point2)) -> f32 {
     dx.hypot(dy)
 }
 
+/// The point of the line from `a` to `b` that is nearest to `p`.
+fn nearest_on(p: Point2, a: Point2, b: Point2) -> Point2 {
+    let (dx, dy) = (b.x - a.x, b.y - a.y);
+    let long = dx * dx + dy * dy;
+    if long < 1e-12 {
+        return a;
+    }
+    let t = (((p.x - a.x) * dx + (p.y - a.y) * dy) / long).clamp(0.0, 1.0);
+    Point2::new(a.x + dx * t, a.y + dy * t)
+}
+
 /// The distance from `p` to the nearest edge of the loop `poly`.
 fn distance_to_loop(p: Point2, poly: &[Point2]) -> f32 {
     let n = poly.len();
     (0..n)
-        .map(|i| {
-            let (a, b) = (poly[i], poly[(i + 1) % n]);
-            let (dx, dy) = (b.x - a.x, b.y - a.y);
-            let len2 = dx * dx + dy * dy;
-            let t = if len2 > 0.0 {
-                (((p.x - a.x) * dx + (p.y - a.y) * dy) / len2).clamp(0.0, 1.0)
-            } else {
-                0.0
-            };
-            p.distance(Point2::new(a.x + dx * t, a.y + dy * t))
-        })
+        .map(|i| p.distance(nearest_on(p, poly[i], poly[(i + 1) % n])))
         .fold(f32::MAX, f32::min)
 }
 
@@ -1415,7 +1304,6 @@ pub fn order_open_paths(mut paths: Vec<ToolPath>, from: Option<Point2>) -> Vec<T
             buckets.entry(c).or_default().push((i, k == 1));
         }
     }
-    let max_ring = (hi.0 - lo.0).max(hi.1 - lo.1) + 1;
     let mut used = vec![false; paths.len()];
     let mut slots: Vec<Option<ToolPath>> = paths.into_iter().map(Some).collect();
     let mut out = Vec::with_capacity(slots.len());
@@ -1423,7 +1311,10 @@ pub fn order_open_paths(mut paths: Vec<ToolPath>, from: Option<Point2>) -> Vec<T
     for _ in 0..slots.len() {
         let c = cell(at);
         let mut best: Option<(f32, usize, bool)> = None;
-        for r in 0..=max_ring {
+        // The rings that reach the lines: the nozzle can start far away from all of them.
+        let near = (lo.0 - c.0).max(c.0 - hi.0).max(lo.1 - c.1).max(c.1 - hi.1);
+        let far = (hi.0 - c.0).max(c.0 - lo.0).max(hi.1 - c.1).max(c.1 - lo.1);
+        for r in near.max(0)..=far {
             // Everything in ring r is at least (r - 1) cells away.
             if best.is_some_and(|(d, _, _)| d <= (r - 1).max(0) as f32 * ORDER_CELL_MM) {
                 break;
@@ -1802,6 +1693,22 @@ pub fn contains(poly: &[Point2], p: Point2) -> bool {
 }
 
 fn orient_by_nesting(loops: Vec<Polygon>) -> Vec<Polygon> {
+    let far = Point2::new(f32::MAX, f32::MAX);
+    let boxes: Vec<(Point2, Point2)> = loops
+        .iter()
+        .map(|l| {
+            let start = (far, Point2::new(f32::MIN, f32::MIN));
+            l.iter().fold(start, |(low, high), p| {
+                let low = Point2::new(low.x.min(p.x), low.y.min(p.y));
+                (low, Point2::new(high.x.max(p.x), high.y.max(p.y)))
+            })
+        })
+        .collect();
+    // Most loops are nowhere near each other, and going along them all takes long.
+    let in_box = |j: usize, p: Point2| {
+        let (low, high) = boxes[j];
+        p.x >= low.x && p.x <= high.x && p.y >= low.y && p.y <= high.y
+    };
     let depths: Vec<usize> = loops
         .iter()
         .enumerate()
@@ -1809,7 +1716,7 @@ fn orient_by_nesting(loops: Vec<Polygon>) -> Vec<Polygon> {
             loops
                 .iter()
                 .enumerate()
-                .filter(|(j, o)| *j != i && contains(o, l[0]))
+                .filter(|(j, o)| *j != i && in_box(*j, l[0]) && contains(o, l[0]))
                 .count()
         })
         .collect();
@@ -2088,17 +1995,21 @@ fn adhesion_paths(first: &[Polygon], adhesion: Adhesion, lw: f32) -> Vec<ToolPat
             }
         }
         Adhesion::Brim => {
+            let parts = Area::of(first);
             for k in (0..BRIM_LINES).rev() {
-                for poly in first.iter().filter(|p| area(p) > 0.0) {
-                    if let Some(p) = offset_left(poly, -lw * (0.5 + k as f32)) {
-                        out.push(ToolPath {
+                // Round the parts only, not inside their holes.
+                let edges = parts.inset(-lw * (0.5 + k as f32)).loops();
+                out.extend(
+                    edges
+                        .into_iter()
+                        .filter(|l| area(l) > 0.0)
+                        .map(|points| ToolPath {
                             kind: PathKind::Brim,
-                            points: p,
+                            points,
                             closed: true,
                             width: None,
-                        });
-                    }
-                }
+                        }),
+                );
             }
         }
     }
@@ -2568,7 +2479,7 @@ mod tests {
     /// A box `size` with its bottom face centred on `at`.
     fn box_at(size: Vec3, at: Vec3) -> Vec<Triangle> {
         Mesh::cube(size)
-            .triangles
+            .triangles()
             .iter()
             .map(|t| t.map(|v| v + at))
             .collect()
@@ -3030,6 +2941,19 @@ mod tests {
 
     fn of_kind(l: &Layer, kind: PathKind) -> Vec<&ToolPath> {
         l.paths.iter().filter(|p| p.kind == kind).collect()
+    }
+
+    #[test]
+    fn test_no_line_is_lost_when_the_nozzle_is_far_from_all_of_them() {
+        let line = |y: f32| {
+            let ends = vec![Point2::new(0.0, y), Point2::new(5.0, y)];
+            open_path(PathKind::SolidInfill, ends)
+        };
+        for (x, y) in [(-60.0, 40.0), (0.0, 0.0), (300.0, -200.0)] {
+            let lines = (0..10).map(|i| line(i as f32 * 0.4)).collect();
+            let from = Some(Point2::new(x, y));
+            assert_eq!(order_open_paths(lines, from).len(), 10, "from {x}, {y}");
+        }
     }
 
     #[test]
@@ -3631,7 +3555,7 @@ mod tests {
             PlacedObject::new("post", Mesh::cylinder(4.0, 4.0, 5.0, 48)).world_triangles();
         tris.extend(
             Mesh::cylinder(4.0, 9.8, 10.0, 48)
-                .triangles
+                .triangles()
                 .iter()
                 .map(|t| t.map(|v| v + Vec3::new(0.0, 0.0, 5.0))),
         );
@@ -3772,24 +3696,34 @@ mod tests {
     fn test_tree_supports_keep_clear_of_the_model_sides() {
         let tris = bridge_test_model();
         let r = slice(&tris, &tree(), 0.42, &|_| {});
+        let outlines = r.layers.iter();
+        let outlines = outlines.map(|l| layer_outline(&tris, l.z - l.height / 2.0));
+        let outlines: Vec<Vec<Polygon>> = outlines.collect();
+        let inside =
+            |i: usize, p: Point2| outlines[i].iter().filter(|o| contains(o, p)).count() % 2 == 1;
         let mut points = 0;
-        for l in &r.layers {
-            let outline = layer_outline(&tris, l.z - l.height / 2.0);
-            for p in l
-                .paths
-                .iter()
-                .filter(|p| p.kind == PathKind::Support)
-                .flat_map(|p| &p.points)
-            {
-                points += 1;
-                // Outside the model, and the XY gap (1 mm, less a little) clear of it.
-                let inside = outline.iter().filter(|o| contains(o, *p)).count() % 2 == 1;
-                assert!(!inside, "support inside the model at z {}: {p:?}", l.z);
-                let near = outline
-                    .iter()
-                    .map(|o| distance_to_loop(*p, o))
-                    .fold(f32::MAX, f32::min);
-                assert!(near > 0.6, "support {near} mm from the model at z {}", l.z);
+        for (i, l) in r.layers.iter().enumerate() {
+            let supports = l.paths.iter().filter(|p| p.kind == PathKind::Support);
+            for path in supports {
+                let sum = path.points.iter();
+                let sum = sum.fold((0.0, 0.0), |a, q| (a.0 + q.x, a.1 + q.y));
+                let n = path.points.len() as f32;
+                let middle = Point2::new(sum.0 / n, sum.1 / n);
+                // Right under the overhang it holds up, a tip is nearer than the XY gap
+                // (1 mm, less a little); beside the model it never is.
+                let above = (i..(i + 15).min(r.layers.len())).any(|j| {
+                    // Its middle may be just past the edge.
+                    let edge = outlines[j].iter().map(|o| distance_to_loop(middle, o));
+                    inside(j, middle) || edge.fold(f32::MAX, f32::min) < 0.4
+                });
+                let least = if above { 0.05 } else { 0.6 };
+                for p in &path.points {
+                    points += 1;
+                    assert!(!inside(i, *p), "inside the model at z {}: {p:?}", l.z);
+                    let near = outlines[i].iter().map(|o| distance_to_loop(*p, o));
+                    let near = near.fold(f32::MAX, f32::min);
+                    assert!(near > least, "{near} mm from the model at z {}", l.z);
+                }
             }
         }
         assert!(points > 1000, "{points} support points");
@@ -3853,6 +3787,346 @@ mod tests {
         let (high, low) = (branches(top), branches(3));
         assert!(high > 50, "{high} tips");
         assert!(low * 3 < high, "{low} branches low down from {high} tips");
+    }
+
+    /// A ball 40 mm across that touches the plate at one point.
+    fn ball_on_the_plate() -> Vec<Triangle> {
+        let ball = sphere();
+        ball.iter().map(|t| t.map(|p| p * 2.0)).collect()
+    }
+
+    /// A table: a top 50 x 30 x 4 mm, 40 mm up on a leg in its middle.
+    fn table() -> Vec<Triangle> {
+        let mut t = box_at(Vec3::new(10.0, 30.0, 40.0), Vec3::new(0.0, 0.0, 0.0));
+        t.extend(box_at(
+            Vec3::new(50.0, 30.0, 4.0),
+            Vec3::new(0.0, 0.0, 40.0),
+        ));
+        t
+    }
+
+    fn support_circles(layer: &Layer) -> Vec<(Point2, f32)> {
+        let rings = layer.paths.iter();
+        rings
+            .filter(|p| p.kind == PathKind::Support && p.closed)
+            .map(|p| {
+                let n = p.points.len() as f32;
+                let sum = p
+                    .points
+                    .iter()
+                    .fold((0.0, 0.0), |a, q| (a.0 + q.x, a.1 + q.y));
+                let middle = Point2::new(sum.0 / n, sum.1 / n);
+                (middle, middle.distance(p.points[0]) + 0.21)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn test_tree_supports_hold_up_a_sloping_underside() {
+        let tris = ball_on_the_plate();
+        let r = slice(&tris, &tree(), 0.42, &|_| {});
+        // The ball leans out more than the support angle up to about 4 mm.
+        let highest = |s: &PrintSettings| {
+            let r = slice(&tris, s, 0.42, &|_| {});
+            let top = support_layers(&r).last().map(|l| l.0);
+            r.layers[top.expect("supports")].z
+        };
+        let (grid, trees) = (highest(&with_supports(|_| {})), highest(&tree()));
+        assert!(
+            trees >= grid - 0.5,
+            "trees to {trees} mm, grid to {grid} mm"
+        );
+        // All round it, and never in it.
+        for quarter in [(1.0, 1.0), (-1.0, 1.0), (-1.0, -1.0), (1.0, -1.0)] {
+            let here = |c: &(Point2, f32)| c.0.x * quarter.0 > 0.5 && c.0.y * quarter.1 > 0.5;
+            let layers = r
+                .layers
+                .iter()
+                .filter(|l| support_circles(l).iter().any(here));
+            assert!(layers.count() > 8, "{quarter:?}");
+        }
+        for l in &r.layers {
+            let outline = layer_outline(&tris, l.z - l.height / 2.0);
+            for (at, radius) in support_circles(l) {
+                let near = outline.iter().map(|o| distance_to_loop(at, o));
+                let near = near.fold(f32::MAX, f32::min);
+                assert!(!outline.iter().any(|o| contains(o, at)), "in the ball");
+                assert!(near >= radius, "{near} mm at z {} for {radius}", l.z);
+            }
+        }
+    }
+
+    /// Fails when a branch has no other branch, raft or model under it.
+    fn assert_branches_stand(name: &str, tris: &[Triangle], r: &SliceResult) {
+        for i in 1..r.layers.len() {
+            let below = support_circles(&r.layers[i - 1]);
+            let mut raft = r.layers[i - 1].paths.iter();
+            let raft = raft.any(|p| p.kind == PathKind::Raft);
+            // On the model, it stands the bottom gap (one layer) above it.
+            let models = r.layers[i.saturating_sub(2)..i].iter();
+            let models = models.map(|l| layer_outline(tris, l.z - l.height / 2.0));
+            let models: Vec<Vec<Polygon>> = models.collect();
+            for (at, radius) in support_circles(&r.layers[i]) {
+                let inside = |m: &Vec<Polygon>| {
+                    m.iter().filter(|o| contains(o, at)).count() % 2 == 1
+                        || m.iter().any(|o| distance_to_loop(at, o) < radius)
+                };
+                let held = raft
+                    || below.iter().any(|b| b.0.distance(at) < b.1 + radius)
+                    || models.iter().any(inside);
+                assert!(held, "{name}, layer {i}: nothing under {at:?}");
+            }
+        }
+    }
+
+    /// How much of the overhang steeper than `angle` has support within 3 mm of it, 0 to 1.
+    fn held_up(tris: &[Triangle], r: &SliceResult, angle: f32) -> f32 {
+        let grid = Grid::new(&Bounds::of(tris.iter().flatten().copied()));
+        let mut points = grid.overhangs(tris, angle, r.layers[0].z);
+        // Not where one body of the model stands on another.
+        points.retain(|&(cell, h)| {
+            let at = grid.center(cell % grid.w, cell / grid.w);
+            let under = layer_outline(tris, h - 0.05);
+            under.iter().filter(|o| contains(o, at)).count() % 2 == 0
+        });
+        let held = |&&(cell, h): &&(usize, f32)| {
+            let at = grid.center(cell % grid.w, cell / grid.w);
+            let near = r.layers.iter().filter(|l| l.z <= h + 0.01 && l.z > h - 3.0);
+            let mut lines = near.flat_map(|l| &l.paths);
+            lines.any(|p| p.kind == PathKind::Support && distance_to_loop(at, &p.points) < 3.0)
+        };
+        points.iter().filter(held).count() as f32 / points.len().max(1) as f32
+    }
+
+    /// A wedge 30 mm square whose top rises this steeply from its left edge, and a slab
+    /// 30 mm square a little above it.
+    fn slab_over_a_ramp(degrees: f32) -> Vec<Triangle> {
+        let high = 30.0 * degrees.to_radians().tan();
+        let p = |x: f32, y: f32, z: f32| Vec3::new(x, y, z);
+        let (a, b, c, d) = (
+            p(-15.0, -15.0, 0.0),
+            p(15.0, -15.0, 0.0),
+            p(15.0, 15.0, 0.0),
+            p(-15.0, 15.0, 0.0),
+        );
+        let (e, f) = (p(15.0, -15.0, high), p(15.0, 15.0, high));
+        let mut tris = vec![
+            [a, c, b],
+            [a, d, c],
+            [a, e, f],
+            [a, f, d],
+            [b, c, f],
+            [b, f, e],
+            [a, b, e],
+            [d, f, c],
+        ];
+        tris.extend(box_at(p(30.0, 30.0, 3.0), p(0.0, 0.0, high + 6.0)));
+        tris
+    }
+
+    #[test]
+    fn test_no_tree_branch_hangs_in_the_air() {
+        for (name, tris) in [
+            ("ball", ball_on_the_plate()),
+            ("table", table()),
+            ("bridges", bridge_test_model()),
+        ] {
+            let r = slice(&tris, &tree(), 0.42, &|_| {});
+            assert!(held_up(&tris, &r, 50.0) > 0.5, "{name} is not held up");
+            assert_branches_stand(name, &tris, &r);
+        }
+    }
+
+    #[test]
+    fn test_tree_supports_stand_on_a_sloping_model() {
+        for degrees in [2.0, 5.0, 20.0, 45.0, 60.0, 70.0] {
+            let tris = slab_over_a_ramp(degrees);
+            let r = slice(&tris, &tree(), 0.42, &|_| {});
+            let name = format!("{degrees} degrees");
+            let held = held_up(&tris, &r, 50.0);
+            assert!(held > 0.95, "{name}: only {held} held up");
+            assert_branches_stand(&name, &tris, &r);
+            for l in &r.layers {
+                let outline = layer_outline(&tris, l.z - l.height / 2.0);
+                for (at, _) in support_circles(l) {
+                    let around = outline.iter().filter(|o| contains(o, at)).count();
+                    assert!(around % 2 == 0, "{name}: in the model at z {}", l.z);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn test_trees_stand_on_a_gentle_slope_rather_than_slide_down_it() {
+        for degrees in [20.0, 35.0, 45.0] {
+            let tris = slab_over_a_ramp(degrees);
+            let r = slice(&tris, &tree(), 0.42, &|_| {});
+            // The slope's foot, and the slab's edge, are at x = -15.
+            let circles = r.layers.iter().flat_map(support_circles);
+            let past = circles.filter(|(at, _)| at.x < -15.5).count();
+            assert_eq!(past, 0, "{degrees} degrees");
+        }
+    }
+
+    #[test]
+    fn test_overhangs_above_each_other_all_have_trees() {
+        // A slab above a ball, which has an overhang of its own.
+        let mut tris = ball_on_the_plate();
+        tris.extend(box_at(
+            Vec3::new(30.0, 30.0, 3.0),
+            Vec3::new(0.0, 0.0, 45.0),
+        ));
+        for branch in [2.0, 8.0] {
+            for (name, tris) in [("slab", tris.clone()), ("bridges", bridge_test_model())] {
+                let mut s = tree();
+                s.tree_branch_diameter = branch;
+                let r = slice(&tris, &s, 0.42, &|_| {});
+                let held = held_up(&tris, &r, 50.0);
+                assert!(held > 0.9, "{name}, branches of {branch} mm: {held}");
+                assert_branches_stand(name, &tris, &r);
+            }
+        }
+    }
+
+    #[test]
+    fn test_tree_supports_keep_any_top_gap() {
+        for (gap, angle) in [(0.2, 80.0), (1.0, 80.0), (2.0, 50.0), (2.0, 80.0)] {
+            let mut s = tree();
+            (s.support_top_gap, s.support_angle) = (Some(gap), angle);
+            let r = slice(&table(), &s, 0.42, &|_| {});
+            let held = held_up(&table(), &r, angle);
+            assert!(held > 0.95, "gap {gap}, {angle} degrees: {held}");
+        }
+    }
+
+    /// A block 20 mm high that widens from 4 mm up, this many degrees from upright.
+    fn flaring_block(degrees: f32) -> Vec<Triangle> {
+        let wide = 5.0 + 16.0 * degrees.to_radians().tan();
+        let ring = |r: f32, z: f32| {
+            [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)]
+                .map(|(x, y)| Vec3::new(x * r, y * r, z))
+        };
+        let rings = [ring(5.0, 0.0), ring(5.0, 4.0), ring(wide, 20.0)];
+        let mut tris = vec![
+            [rings[0][0], rings[0][2], rings[0][1]],
+            [rings[0][0], rings[0][3], rings[0][2]],
+            [rings[2][0], rings[2][1], rings[2][2]],
+            [rings[2][0], rings[2][2], rings[2][3]],
+        ];
+        for (low, high) in [(rings[0], rings[1]), (rings[1], rings[2])] {
+            for a in 0..4 {
+                let b = (a + 1) % 4;
+                tris.push([low[a], low[b], high[b]]);
+                tris.push([low[a], high[b], high[a]]);
+            }
+        }
+        tris
+    }
+
+    #[test]
+    fn test_enforcers_put_trees_under_steep_faces() {
+        let volumes = SupportVolumes {
+            enforcers: vec![box_at(Vec3::new(60.0, 60.0, 30.0), Vec3::default())],
+            ..Default::default()
+        };
+        let layers = |tris: &[Triangle], volumes: &SupportVolumes| {
+            let mut s = tree();
+            // It would hide the lowest branches.
+            s.support_raft = false;
+            let r = slice_modified(tris, &[], volumes, None, &s, 0.42, &|_| {});
+            (held_up(tris, &r, 10.0), r)
+        };
+        for degrees in [5.0, 12.0, 25.0, 40.0] {
+            let tris = flaring_block(degrees);
+            assert_eq!(layers(&tris, &SupportVolumes::default()).0, 0.0);
+            let (held, r) = layers(&tris, &volumes);
+            assert!(degrees < 25.0 || held > 0.9, "{degrees} degrees: {held}");
+            let name = format!("{degrees} degrees");
+            assert_branches_stand(&name, &tris, &r);
+            // Each reaches the face, and none is in the block.
+            for l in &r.layers {
+                let outline = layer_outline(&tris, l.z - l.height / 2.0);
+                for (at, radius) in support_circles(l) {
+                    let near = outline.iter().map(|o| distance_to_loop(at, o));
+                    let near = near.fold(f32::MAX, f32::min);
+                    assert!(near > radius - 0.01, "{name}: {near} mm at z {}", l.z);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn test_tree_supports_keep_the_bottom_gap() {
+        let mut plate = box_at(Vec3::new(40.0, 40.0, 3.0), Vec3::default());
+        plate.extend(box_at(
+            Vec3::new(30.0, 30.0, 3.0),
+            Vec3::new(0.0, 0.0, 15.0),
+        ));
+        for (name, tris) in [
+            ("a plate", plate),
+            ("5 degrees", slab_over_a_ramp(5.0)),
+            ("30 degrees", slab_over_a_ramp(30.0)),
+            ("60 degrees", slab_over_a_ramp(60.0)),
+            ("80 degrees", slab_over_a_ramp(80.0)),
+        ] {
+            for (gap, branch) in [(0.6, 2.0), (2.0, 2.0), (2.0, 8.0)] {
+                let mut s = tree();
+                s.support_bottom_gap = gap;
+                s.tree_branch_diameter = branch;
+                let r = slice(&tris, &s, 0.42, &|_| {});
+                assert!(held_up(&tris, &r, 50.0) > 0.9, "{name}, gap {gap}");
+                for l in &r.layers {
+                    // The model from the branch's underside down to the gap below it.
+                    let floor = l.z - l.height;
+                    let near = r.layers.iter().map(|m| m.z - m.height / 2.0);
+                    let near = near.filter(|z| *z < floor && *z > floor - gap + l.height);
+                    let near: Vec<Vec<Polygon>> = near.map(|z| layer_outline(&tris, z)).collect();
+                    for (at, radius) in support_circles(l) {
+                        // No part of its underside.
+                        let on = near
+                            .iter()
+                            .flatten()
+                            .any(|o| contains(o, at) || distance_to_loop(at, o) < radius - 0.01);
+                        assert!(!on, "{name}, gap {gap}: too low at z {}", l.z);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn test_trees_stand_on_a_slope_with_a_foot_as_wide_as_a_tip() {
+        for degrees in [20.0, 45.0, 60.0] {
+            let tris = slab_over_a_ramp(degrees);
+            let r = slice(&tris, &tree(), 0.42, &|_| {});
+            let mut feet = 0;
+            for i in 1..r.layers.len() {
+                let below = support_circles(&r.layers[i - 1]);
+                // Only the outermost ring of each branch.
+                let here = support_circles(&r.layers[i]);
+                let outer = |c: &&(Point2, f32)| {
+                    !here.iter().any(|o| o.0.distance(c.0) < 0.01 && o.1 > c.1)
+                };
+                for (at, radius) in here.iter().filter(outer) {
+                    if !below.iter().any(|b| b.0.distance(*at) < b.1 + radius) {
+                        feet += 1;
+                        assert!(*radius >= 0.49, "{degrees} degrees: {radius} mm");
+                    }
+                }
+            }
+            assert!(feet > 0, "{degrees} degrees: nothing stands on the slope");
+        }
+    }
+
+    #[test]
+    fn test_a_tall_table_takes_less_plastic_with_trees() {
+        let tris = table();
+        let length = |s: &PrintSettings| -> f32 {
+            let r = slice(&tris, s, 0.42, &|_| {});
+            support_layers(&r).iter().map(|l| l.1).sum()
+        };
+        let (grid, trees) = (length(&with_supports(|_| {})), length(&tree()));
+        assert!(trees < grid * 0.8, "trees {trees} mm, grid {grid} mm");
     }
 
     #[test]

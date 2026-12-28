@@ -1,6 +1,6 @@
 # GcodeCraft
 
-Current release: `0.0.1-alpha.5`.
+Current release: `0.0.1-alpha.9`.
 
 GcodeCraft is a simpler desktop slicer for FDM 3D printers, written in Rust with
 [egui/eframe](https://github.com/emilk/egui). It turns STL, OBJ and 3MF models into
@@ -12,6 +12,24 @@ documentation only, not from any other slicer's code. It has no affiliation with
 printer or slicer maker.
 
 ## Features
+
+**Designing models**
+- The Design tab builds models from nine basic shapes, moved, sized and turned with
+  on-screen handles or exact numbers. Flat shapes are dragged out with the Draw tool, as
+  solids or as pockets.
+- Group shapes, with holes cut out of solids; intersect, merge and mirror them. Round,
+  bevel and hollow them, split them, or draw sketches and pull them up into solids.
+- Ready-made parts with adjustable sizes: threads, screws, gears, sprockets, timing pulleys,
+  brackets, hinges, boxes with lids, Gridfinity bins, text in any installed font and more.
+- The Image button turns a PNG or JPEG picture into a relief, placed with a click, or puts it
+  under a sketch to trace. Sketches can be filled with hatch lines.
+- Print settings such as walls and infill can be set on a shape while designing it.
+- A print check for thin walls and overhangs, face colours, several plates, and lengths in
+  mm or inches. Ctrl+K finds any command by name.
+- Import STL, OBJ, 3MF and STEP files as shapes and SVG and DXF drawings as sketches, and export the design in the same formats,
+  its outline as SVG or DXF, the view as SVG or PNG, and a 1:1 drawing as PDF or SVG.
+- One click sends the design to Prepare or slices it. The design is saved in the project. A
+  warning shows when the plate is older than the design.
 
 **Preparing models**
 - Import STL (binary and text), OBJ and 3MF. 3MF files from other slicers that keep each
@@ -51,6 +69,7 @@ printer or slicer maker.
   resend. The printer page shows which protocol is in use ("Repetier-Firmware v1" or
   "v2", or "Marlin-style protocol"), and every line sent and received is recorded in
   `usb-serial.log` in the settings folder's `logs` folder, for diagnosing a printer.
+- Filament can be fed in and out from the Device page once the nozzle is hot.
 - MakerBot-protocol printers over USB (Sailfish: FlashForge Creator Pro, early Creator
   Pro 2, Replicator): printing as X3G, with pause, stop, the controls and the SD card's
   files. X3G export saves files for the card (preset "FlashForge Creator Pro
@@ -77,6 +96,9 @@ supported and what is not yet.
 
 This folder holds the Rust project. It builds with the stable Rust toolchain, pinned in
 `rust-toolchain.toml` (rustup installs it on first use); run these from here.
+
+It also needs a C++ compiler. The first build downloads OpenCASCADE (22 MB), the library
+that rounds and hollows shapes; set `OCCT_ROOT` to use a copy you have already.
 
 ```bash
 cargo run --release
@@ -135,16 +157,28 @@ cargo fmt --check
 cargo clippy --all-targets
 ```
 
+```bash
+cargo-machete
+```
+
+```bash
+cargo deny check
+```
+
 GitHub Actions (`.github/workflows/ci.yml` at the repository root) runs formatting,
-clippy with warnings as errors, the tests and a release build on every push to `main`
-and every pull request, with checks and tests running on Linux, Windows and macOS.
+clippy with warnings as errors, `cargo-machete`, the tests and a release build on every
+push to `main` and every pull request, with checks and tests running on Linux, Windows
+and macOS. `.github/workflows/security-audit.yml` runs `cargo audit` and `cargo deny
+check`; the policy for the latter is in `deny.toml`.
 
 Releases are built automatically when a tag matching the Cargo version is pushed, for
-example `git tag v0.0.1-alpha.5 && git push origin v0.0.1-alpha.5`. The release workflow
+example `git tag v0.0.1-alpha.9 && git push origin v0.0.1-alpha.9`. The release workflow
 publishes Linux x86_64 (`.tar.gz`, `.deb`, and `.rpm`), macOS arm64 (`.tar.gz`), and
 Windows x86_64 (`.zip` and `.msi`) assets to GitHub Releases.
 
 Further documentation:
+- [docs/howtos/DESIGN_MANUAL.md](docs/howtos/DESIGN_MANUAL.md): how to design, slice and print parts, with
+  eight worked examples and screenshots. Also as a [PDF](docs/howtos/pdf/DESIGN_MANUAL.pdf).
 - [MECHANICS.md](MECHANICS.md): how slicing
   works and every number it uses.
 - [PRINTER_LINK.md](PRINTER_LINK.md): how
@@ -161,4 +195,4 @@ Further documentation:
 
 ## License
 
-MIT. See [LICENSE](../../LICENSE).
+MIT. See [LICENSE](LICENSE).

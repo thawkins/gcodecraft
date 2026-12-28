@@ -1,7 +1,8 @@
 //! The main window: page tabs on top, the 3D plate with the Printer box and model tools,
 //! Filament / Process settings (or slice results) on the right, and a status bar.
-//! The Prepare screen's parts live in prepare_ui.rs.
+//! The Prepare screen's parts live in prepare_ui.rs, the Design screen's in design_ui.rs.
 
+mod design_ui;
 mod dialogs;
 mod plates_ui;
 mod prepare_ui;
@@ -9,6 +10,12 @@ mod presets_ui;
 mod project_ui;
 mod settings_ui;
 
+use crate::design::clipboard::Clipboard;
+use crate::design::group::GroupOp;
+use crate::design::io::import;
+use crate::design::library::Library;
+use crate::design::settings::DesignSettings;
+use crate::design::units::Units;
 use crate::device_ui::{DevicePage, PrintJob};
 use crate::gcode::GcodeOutput;
 use crate::geometry::Vec3;
@@ -48,6 +55,10 @@ pub struct StartOptions {
     pub connect: Option<String>,
     /// Open on the Device page.
     pub device_page: bool,
+    /// Open on the Design page.
+    pub design_page: bool,
+    /// Fill the design with this demo.
+    pub design_fixture: Option<crate::design::fixture::Build>,
     /// Start with this selection tool ("move", "scale" or "rotate").
     pub tool: Option<String>,
     /// Show the File menu open (for checking pictures).
@@ -56,8 +67,9 @@ pub struct StartOptions {
     pub camera: Option<bool>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Mode {
+    Design,
     Prepare,
     Preview,
     Printer,
@@ -137,6 +149,91 @@ const PRINTER_BOX_RIGHT: f32 = 360.0;
 const TOOLBAR_WIDTH: f32 = 680.0;
 const VIEW_BUTTONS_ROOM: f32 = 90.0;
 
+/// Writes a selection's size above it.
+fn size_label(
+    painter: &egui::Painter,
+    cam: &Camera,
+    rect: egui::Rect,
+    b: &crate::geometry::Bounds,
+    units: Units,
+) {
+    let (size, middle) = (b.size(), b.center());
+    if let Some((top, _)) = cam.project(Vec3::new(middle.x, middle.y, b.max.z), rect) {
+        painter.text(
+            top - egui::vec2(0.0, 28.0),
+            egui::Align2::CENTER_BOTTOM,
+            format!(
+                "{} × {} × {}",
+                units.number(f64::from(size.x), 1),
+                units.number(f64::from(size.y), 1),
+                units.text(size.z, 1)
+            ),
+            egui::FontId::proportional(13.0),
+            theme::TEXT,
+        );
+    }
+}
+
+/// A strip of tool buttons with its top left at `at`; `hint` says what a tool does. Gives
+/// the tool that was clicked.
+fn tool_strip(
+    ui: &mut Ui,
+    at: egui::Pos2,
+    tools: &[gizmo::Tool],
+    columns: usize,
+    current: gizmo::Tool,
+    hint: impl Fn(gizmo::Tool) -> &'static str,
+) -> Option<gizmo::Tool> {
+    const BUTTON: f32 = 44.0;
+    let mut clicked = None;
+    let area = egui::Rect::from_min_size(at, egui::vec2(BUTTON + 12.0, 3.0 * BUTTON + 24.0));
+    ui.scope_builder(egui::UiBuilder::new().max_rect(area), |ui| {
+        egui::Frame::new()
+            .fill(theme::PANEL)
+            .corner_radius(8)
+            .inner_margin(egui::Margin::same(6))
+            .show(ui, |ui| {
+                let mut button = |ui: &mut Ui, t: gizmo::Tool| {
+                    let selected = current == t;
+                    let b =
+                        egui::Button::selectable(selected, "").min_size(egui::vec2(BUTTON, BUTTON));
+                    let response = ui.add(b);
+                    let painter = ui.painter();
+                    let r = response.rect;
+                    let color = if selected || response.hovered() {
+                        Color32::WHITE
+                    } else {
+                        theme::TEXT
+                    };
+                    crate::tool_icons::draw(
+                        painter,
+                        r.shrink(5.0).translate(egui::vec2(-1.0, -1.0)),
+                        t,
+                        color,
+                    );
+                    // The keyboard shortcut, small in the corner.
+                    painter.text(
+                        r.right_bottom() + egui::vec2(-4.0, -2.0),
+                        egui::Align2::RIGHT_BOTTOM,
+                        t.key(),
+                        egui::FontId::proportional(10.0),
+                        theme::TEXT_DIM,
+                    );
+                    let tip = format!("{} ({})\n{}", t.label(), t.key(), hint(t));
+                    if response.on_hover_text(tip).clicked() {
+                        clicked = Some(t);
+                    }
+                };
+                ui.vertical(|ui| {
+                    for row in tools.chunks(columns) {
+                        ui.horizontal(|ui| row.iter().for_each(|t| button(ui, *t)));
+                    }
+                });
+            });
+    });
+    clicked
+}
+
 /// Whether the Prepare view is wide enough for the model toolbar on one row beside the
 /// printer box; otherwise the toolbar spans the top and the tool strip moves right.
 fn wide_prepare_view(rect: egui::Rect) -> bool {
@@ -151,11 +248,15 @@ pub struct GcodeCraftApp {
     /// Two-nozzle choices (used when the printer has two).
     dual: crate::profiles::DualNozzle,
     quality: Option<Quality>,
+    /// The name of the person's own process preset that was picked. It stays while the
+    /// settings are edited.
+    process_preset: Option<String>,
     settings: PrintSettings,
     /// The objects of the plate being worked on.
     objects: Vec<PlacedObject>,
     plate: Vec<Vec<Triangle>>,
     object_draw_cache: view3d::ObjectDrawCache,
+    design: design_ui::DesignTab,
     /// Every plate of the project (`plates_ui`); the one being worked on is
     /// `active_plate`, whose entry here is empty (its objects are in `objects`).
     plates: Vec<plates_ui::StoredPlate>,
@@ -181,6 +282,9 @@ pub struct GcodeCraftApp {
     advanced: bool,
     /// "Send print" was pressed before slicing: send once the slice is ready.
     send_after_slice: bool,
+    /// "Slice plate" was pressed in Design (or asked for at the start) before its shapes were
+    /// finished: send the design to Prepare and slice it once they are.
+    slice_design_when_ready: bool,
     /// The project file this plate was opened from or saved to.
     project_path: Option<PathBuf>,
     /// The plate and settings as last saved or opened (to notice unsaved changes).
@@ -197,11 +301,19 @@ pub struct GcodeCraftApp {
     pending_project: Option<project_ui::ProjectAction>,
     /// The native window close is waiting for the unsaved-changes answer.
     close_requested: bool,
+    /// The question is answered: the window closes without asking again.
+    closing: bool,
     egui_ctx: egui::Context,
     /// The file dialog that is open, if any: its answer arrives here (`dialogs`).
     file_dialog: Option<Receiver<Option<dialogs::Picked>>>,
     /// The person's own filament and process presets (`presets_ui`).
     presets: crate::presets::UserPresets,
+    /// How this person likes the Design page.
+    design_settings: DesignSettings,
+    /// The shapes that were cut or copied on the Design page.
+    design_clipboard: Clipboard,
+    /// Shapes this person saved to use again.
+    own_shapes: Library,
     /// A preset being named before it is saved: which kind, and the name so far.
     naming: Option<(presets_ui::PresetKind, String)>,
     /// The selection tool: move arrows, scale corners or rotate rings.
@@ -241,6 +353,12 @@ impl GcodeCraftApp {
             app.presets =
                 crate::presets::UserPresets::load(crate::presets::UserPresets::default_path());
             app.refresh_filaments();
+            app.design_settings = DesignSettings::load(DesignSettings::default_path());
+            app.own_shapes = Library::open(Library::default_folder());
+        }
+        if start.design_page {
+            // Files named with --design are for the design.
+            app.mode = Mode::Design;
         }
         app.load_paths(&start.models);
         // The models opened at start are where the undo history begins.
@@ -249,12 +367,16 @@ impl GcodeCraftApp {
             app.start_slice();
         }
         if let Some(t) = start.tool.as_deref() {
-            if let Some(found) = gizmo::Tool::ALL
+            if let Some(found) = gizmo::Tool::PREPARE
                 .into_iter()
                 .find(|x| x.label().eq_ignore_ascii_case(t))
             {
                 app.tool = found;
             }
+        }
+        if let Some(build) = start.design_fixture {
+            app.design.open_fixture(build);
+            app.slice_design_when_ready = start.slice_on_start;
         }
         if start.device_page {
             app.mode = Mode::Printer;
@@ -304,12 +426,14 @@ impl GcodeCraftApp {
             dual: Default::default(),
             filaments,
             quality: Some(Quality::Standard),
+            process_preset: None,
             settings: Quality::Standard.settings(),
             objects: Vec::new(),
             plates: vec![Default::default()],
             active_plate: 0,
             plate: Vec::new(),
             object_draw_cache: Default::default(),
+            design: Default::default(),
             selected: None,
             mode: Mode::Prepare,
             drag: Drag::None,
@@ -329,6 +453,7 @@ impl GcodeCraftApp {
             process_tab: ProcessTab::Global,
             advanced: false,
             send_after_slice: false,
+            slice_design_when_ready: false,
             project_path: None,
             saved_fingerprint: String::new(),
             layer_events: Vec::new(),
@@ -337,9 +462,13 @@ impl GcodeCraftApp {
             settled_fp: String::new(),
             pending_project: None,
             close_requested: false,
+            closing: false,
             egui_ctx: ctx.clone(),
             file_dialog: None,
             presets: Default::default(),
+            design_settings: Default::default(),
+            design_clipboard: Default::default(),
+            own_shapes: Default::default(),
             naming: None,
             tool: gizmo::Tool::Move,
             gizmo_hover: None,
@@ -362,9 +491,9 @@ impl GcodeCraftApp {
         self.object_draw_cache.clear();
     }
 
-    /// Object `i`'s box on the plate (from its placed triangles).
+    /// Object `i`'s box on the plate.
     fn object_bounds(&self, i: usize) -> crate::geometry::Bounds {
-        crate::geometry::Bounds::of(self.plate[i].iter().flatten().copied())
+        self.objects[i].world_bounds()
     }
 
     fn refresh_object(&mut self, i: usize) {
@@ -390,6 +519,14 @@ impl GcodeCraftApp {
         // A project file opens as a project (it replaces the plate).
         if let Some(p) = paths.iter().find(|p| crate::project::is_project(p)) {
             self.request(project_ui::ProjectAction::Open(Some(p.clone())));
+        }
+        if self.mode == Mode::Design {
+            let models = paths.iter().filter(|p| !crate::project::is_project(p));
+            let models: Vec<PathBuf> = models.cloned().collect();
+            if !models.is_empty() {
+                self.ask_file(move || Some(dialogs::Picked::DesignModels(import(&models))));
+            }
+            return;
         }
         for path in paths.iter().filter(|p| !crate::project::is_project(p)) {
             match Mesh::load(path) {
@@ -421,18 +558,34 @@ impl GcodeCraftApp {
         }
     }
 
+    /// Asks for models to add: to the design on the Design page, to the plate otherwise.
     fn open_dialog(&mut self) {
         if self.screenshot.is_some() {
             return;
         }
-        self.ask_file(|| {
-            rfd::FileDialog::new()
-                .add_filter(
+        let to_design = self.mode == Mode::Design;
+        self.ask_file(move || {
+            let dialog = rfd::FileDialog::new();
+            let dialog = if to_design {
+                dialog.add_filter(
+                    "3D models and pictures (STL, OBJ, 3MF, STEP, PNG, JPEG)",
+                    &[
+                        "stl", "STL", "obj", "OBJ", "3mf", "3MF", "step", "STEP", "stp", "STP",
+                        "png", "PNG", "jpg", "JPG", "jpeg", "JPEG",
+                    ],
+                )
+            } else {
+                dialog.add_filter(
                     "3D models (STL, OBJ, 3MF)",
                     &["stl", "STL", "obj", "OBJ", "3mf", "3MF"],
                 )
-                .pick_files()
-                .map(dialogs::Picked::Models)
+            };
+            let paths = dialog.pick_files()?;
+            Some(if to_design {
+                dialogs::Picked::DesignModels(import(&paths))
+            } else {
+                dialogs::Picked::Models(paths)
+            })
         });
     }
 
@@ -549,7 +702,7 @@ impl GcodeCraftApp {
             // A drag in progress may point at this object (or one after it).
             self.drag = Drag::None;
             let name = self.objects.remove(i).name;
-            self.plate.remove(i);
+            self.refresh_plate();
             self.status = format!("Removed {name}.");
         }
     }
@@ -558,6 +711,8 @@ impl GcodeCraftApp {
         if let Some(i) = self.selected {
             let mut copy = self.objects[i].clone();
             copy.name = format!("{} copy", copy.name);
+            // Sending the design again leaves copies alone.
+            copy.source = None;
             self.add_object(copy);
         }
     }
@@ -649,6 +804,7 @@ impl GcodeCraftApp {
             objects: self.objects.clone(),
             settings: self.settings.clone(),
             quality: self.quality,
+            process_preset: self.process_preset.clone(),
             printer: Some(self.printer.clone()),
             filament: Some(self.filament.clone()),
             dual: self.dual.clone(),
@@ -663,6 +819,7 @@ impl GcodeCraftApp {
         self.objects = s.objects;
         self.settings = s.settings;
         self.quality = s.quality;
+        self.process_preset = s.process_preset;
         if let Some(p) = s.printer {
             self.printer = p;
         }
@@ -700,16 +857,43 @@ impl GcodeCraftApp {
         self.settled_fp = self.project_fingerprint();
     }
 
+    /// The Design page has its own steps; the other pages share those of the plate and
+    /// settings.
     fn can_undo(&self) -> bool {
+        if self.mode == Mode::Design {
+            return self.design.can_undo();
+        }
         self.history.can_undo() || self.project_fingerprint() != self.settled_fp
     }
 
     fn can_redo(&self) -> bool {
+        if self.mode == Mode::Design {
+            return self.design.can_redo();
+        }
         self.history.can_redo()
+    }
+
+    /// What undo would take back. The plate's steps have no names of their own.
+    fn undo_name(&self) -> String {
+        let step = (self.mode == Mode::Design).then(|| self.design.undo_name());
+        step.flatten()
+            .unwrap_or_else(|| "The last change to the plate or settings".into())
+    }
+
+    /// What redo would do again.
+    fn redo_name(&self) -> String {
+        let step = (self.mode == Mode::Design).then(|| self.design.redo_name());
+        step.flatten()
+            .unwrap_or_else(|| "The last undone change to the plate or settings".into())
     }
 
     /// Goes back one step.
     fn undo(&mut self) {
+        if self.mode == Mode::Design {
+            self.status = format!("Undone: {}.", self.undo_name());
+            self.design.undo();
+            return;
+        }
         // A change not yet recorded (still being typed) becomes its own step first.
         self.note_changes(true);
         if let Some(back) = self.history.undo(self.capture()) {
@@ -722,6 +906,11 @@ impl GcodeCraftApp {
 
     /// Goes forward again one undone step.
     fn redo(&mut self) {
+        if self.mode == Mode::Design {
+            self.status = format!("Redone: {}.", self.redo_name());
+            self.design.redo();
+            return;
+        }
         if let Some(forward) = self.history.redo(self.capture()) {
             self.restore(forward);
             self.settled = self.capture();
@@ -733,8 +922,10 @@ impl GcodeCraftApp {
     /// What a saved project holds: the plate and settings (`fingerprint`) plus the
     /// colour changes and pauses, which change the print file but need no new slice.
     pub(super) fn project_fingerprint(&self) -> String {
+        // Changes nothing in the print, but what happens when the design is sent again.
+        let by_design: Vec<_> = self.objects.iter().map(|o| &o.design_print).collect();
         format!(
-            "{}|{:?}|{}|{:?}",
+            "{}|{by_design:?}|{:?}|{}|{:?}",
             self.fingerprint(),
             self.layer_events,
             self.other_plates_fingerprint(),
@@ -767,14 +958,22 @@ impl GcodeCraftApp {
         }
     }
 
+    /// Whether the slice is of the plate as it is. Not while a newer design waits to take
+    /// the plate's place.
     fn slice_is_current(&self) -> bool {
-        self.sliced
+        let sliced = self
+            .sliced
             .as_ref()
-            .is_some_and(|s| s.fingerprint == self.fingerprint())
+            .filter(|_| !self.slice_design_when_ready);
+        sliced.is_some_and(|s| s.fingerprint == self.fingerprint())
     }
 
     fn start_slice(&mut self) {
         if self.job.is_some() {
+            return;
+        }
+        if self.slice_design_when_ready {
+            self.status = design_ui::WAITING_TO_SLICE.into();
             return;
         }
         if self.objects.is_empty() {
@@ -890,15 +1089,17 @@ impl GcodeCraftApp {
     /// Empties the plate, dropping anything that pointed into it (selection, drag, slice).
     fn clear_plate(&mut self) {
         self.objects.clear();
-        self.plate.clear();
+        self.refresh_plate();
         self.selected = None;
         self.drag = Drag::None;
         self.cancel_slice();
     }
 
     /// Forgets a slice in progress (its plate is gone); the worker's result is dropped.
+    /// Also one that waits for the design.
     fn cancel_slice(&mut self) {
         self.job = None;
+        self.slice_design_when_ready = false;
         self.send_after_slice = false;
     }
 
@@ -955,6 +1156,8 @@ impl GcodeCraftApp {
             picture: sliced.picture.clone(),
             binary: (self.printer.binary_gcode && !self.printer.x3g)
                 .then_some(sliced.gcode.estimate),
+            klipper: self.printer.klipper,
+            outdated: self.design_is_newer(),
         })
     }
 
@@ -1030,7 +1233,10 @@ impl GcodeCraftApp {
             return;
         };
         self.selected_object_card(ui, i);
-        self.object_settings_card(ui, i);
+        // Its buttons may have deleted the object, or selected another.
+        if let Some(i) = self.selected.filter(|&i| i < self.objects.len()) {
+            self.object_settings_card(ui, i);
+        }
     }
 
     /// "Objects on the plate": one selectable row per object, in the warning colour when
@@ -1286,6 +1492,7 @@ impl GcodeCraftApp {
             self.printer.bed_x,
             self.printer.bed_y,
             self.printer.max_z,
+            Some(view3d::PlateGrid::default()),
         );
 
         let preview = self.mode == Mode::Preview && self.sliced.is_some();
@@ -1438,25 +1645,12 @@ impl GcodeCraftApp {
                 &painter,
                 &self.camera,
                 rect,
-                &b,
-                self.tool,
+                &(&b).into(),
+                &gizmo::handles(self.tool),
                 self.gizmo_hover,
                 active,
             );
-            let size = b.size();
-            if let Some((top, _)) = self
-                .camera
-                .project(Vec3::new(b.center().x, b.center().y, b.max.z), rect)
-            {
-                let text = format!("{:.1} × {:.1} × {:.1} mm", size.x, size.y, size.z);
-                painter.text(
-                    top - egui::vec2(0.0, 28.0),
-                    egui::Align2::CENTER_BOTTOM,
-                    text,
-                    egui::FontId::proportional(13.0),
-                    theme::TEXT,
-                );
-            }
+            size_label(&painter, &self.camera, rect, &b, Units::Millimetres);
         }
         self.view_overlays(ui, rect, preview);
         if !preview && self.mode == Mode::Prepare {
@@ -1504,30 +1698,14 @@ impl GcodeCraftApp {
             Handle::RotateX | Handle::RotateY | Handle::RotateZ => {
                 let turn = gizmo::ring_turn(
                     &self.camera,
-                    g.handle,
+                    g.handle.direction(),
                     g.start_angle,
                     gizmo::screen_angle(g.center, at),
                 );
-                let wrap = |a: f32| {
-                    let a = (a + 180.0).rem_euclid(360.0) - 180.0;
-                    (a * 10.0).round() / 10.0
-                };
-                // The rings are drawn about the world axes, so they turn about them.
-                let r = match g.handle {
-                    Handle::RotateX => {
-                        crate::model::rotation_turned_about(g.start_rotation, 0, turn)
-                    }
-                    Handle::RotateY => {
-                        crate::model::rotation_turned_about(g.start_rotation, 1, turn)
-                    }
-                    _ => {
-                        let mut r = g.start_rotation;
-                        r.z += turn;
-                        r
-                    }
-                };
-                o.rotation = Vec3::new(wrap(r.x), wrap(r.y), wrap(r.z));
+                o.rotation = gizmo::turned_by(g.start_rotation, g.handle, turn);
             }
+            // Only the Design view offers these.
+            Handle::MoveZ | Handle::ScaleSide(_) => {}
         }
         self.refresh_object(g.index);
     }
@@ -1535,7 +1713,6 @@ impl GcodeCraftApp {
     /// The Move / Scale / Rotate buttons at the left of the 3D view (on a narrow view,
     /// under the view buttons at the right, clear of the printer box).
     fn tool_bar(&mut self, ui: &mut Ui, rect: egui::Rect) {
-        const BUTTON: f32 = 44.0;
         let at = if wide_prepare_view(rect) {
             egui::pos2(
                 rect.left() + 10.0,
@@ -1544,62 +1721,22 @@ impl GcodeCraftApp {
         } else {
             egui::pos2(rect.right() - 73.0, rect.top() + 140.0)
         };
-        let area = egui::Rect::from_min_size(at, egui::vec2(BUTTON + 12.0, 3.0 * BUTTON + 24.0));
-        ui.scope_builder(egui::UiBuilder::new().max_rect(area), |ui| {
-            egui::Frame::new()
-                .fill(theme::PANEL)
-                .corner_radius(8)
-                .inner_margin(egui::Margin::same(6))
-                .show(ui, |ui| {
-                    ui.vertical(|ui| {
-                        for t in gizmo::Tool::ALL {
-                            let selected = self.tool == t;
-                            let b = egui::Button::selectable(selected, "")
-                                .min_size(egui::vec2(BUTTON, BUTTON));
-                            let hint = match t {
-                                gizmo::Tool::Move => {
-                                    "Drag the red or green arrow to slide the selected model"
-                                }
-                                gizmo::Tool::Scale => {
-                                    "Drag an orange corner to resize the selected model evenly"
-                                }
-                                gizmo::Tool::Rotate => {
-                                    "Drag a red, green or blue ring to turn the selected model"
-                                }
-                                gizmo::Tool::Face => {
-                                    "Click a flat face of a model to lay it on the plate"
-                                }
-                            };
-                            let response = ui.add(b);
-                            let painter = ui.painter();
-                            let r = response.rect;
-                            let color = if selected || response.hovered() {
-                                Color32::WHITE
-                            } else {
-                                theme::TEXT
-                            };
-                            crate::tool_icons::draw(
-                                painter,
-                                r.shrink(5.0).translate(egui::vec2(-1.0, -1.0)),
-                                t,
-                                color,
-                            );
-                            // The keyboard shortcut, small in the corner.
-                            painter.text(
-                                r.right_bottom() + egui::vec2(-4.0, -2.0),
-                                egui::Align2::RIGHT_BOTTOM,
-                                t.key(),
-                                egui::FontId::proportional(10.0),
-                                theme::TEXT_DIM,
-                            );
-                            let tip = format!("{} ({})\n{hint}", t.label(), t.key());
-                            if response.on_hover_text(tip).clicked() {
-                                self.tool = t;
-                            }
-                        }
-                    });
-                });
-        });
+        let hint = |t| match t {
+            gizmo::Tool::Move => "Drag the red or green arrow to slide the selected model",
+            gizmo::Tool::Scale => "Drag an orange corner to resize the selected model evenly",
+            gizmo::Tool::Rotate => "Drag a red, green or blue ring to turn the selected model",
+            gizmo::Tool::Face => "Click a flat face of a model to lay it on the plate",
+            gizmo::Tool::Workplane
+            | gizmo::Tool::Align
+            | gizmo::Tool::Measure
+            | gizmo::Tool::Edges
+            | gizmo::Tool::Sketch
+            | gizmo::Tool::Paint
+            | gizmo::Tool::Draw => "",
+        };
+        if let Some(t) = tool_strip(ui, at, &gizmo::Tool::PREPARE, 1, self.tool, hint) {
+            self.tool = t;
+        }
     }
 
     /// Mouse input on the 3D view: gizmo hover, starting and continuing a drag (gizmo
@@ -1619,9 +1756,13 @@ impl GcodeCraftApp {
             self.selected_bounds()
         };
         self.gizmo_hover = match (&selection, response.hover_pos()) {
-            (Some((_, b)), Some(at)) if matches!(self.drag, Drag::None) => {
-                gizmo::pick(&self.camera, rect, b, self.tool, at)
-            }
+            (Some((_, b)), Some(at)) if matches!(self.drag, Drag::None) => gizmo::pick(
+                &self.camera,
+                rect,
+                &b.into(),
+                &gizmo::handles(self.tool),
+                at,
+            ),
             _ => None,
         };
         if self.gizmo_hover.is_some() || matches!(self.drag, Drag::Gizmo(_)) {
@@ -1736,7 +1877,8 @@ impl GcodeCraftApp {
         index: usize,
         b: &crate::geometry::Bounds,
     ) -> Option<GizmoDrag> {
-        gizmo::pick(&self.camera, rect, b, self.tool, at).map(|handle| {
+        let handles = gizmo::handles(self.tool);
+        gizmo::pick(&self.camera, rect, &b.into(), &handles, at).map(|handle| {
             let o = &self.objects[index];
             let center = self
                 .camera
@@ -1767,7 +1909,7 @@ impl GcodeCraftApp {
         pointer: Option<egui::Pos2>,
     ) {
         match self.drag {
-            Drag::Orbit => self.camera.orbit(delta),
+            Drag::Orbit => self.camera.orbit(delta, 5.0),
             Drag::Pan => self.camera.pan(delta, rect),
             Drag::Move { index, grab } => {
                 let at = pointer.and_then(|at| self.camera.plate_point(at, rect));
@@ -1809,6 +1951,17 @@ impl GcodeCraftApp {
             egui::pos2(rect.right() - 240.0 - slider_room, rect.bottom() - 96.0),
             egui::vec2(222.0, 90.0),
         );
+        if self.design_is_newer() {
+            let above = egui::Rect::from_min_max(
+                egui::pos2(buttons.left(), buttons.top() - 80.0),
+                egui::pos2(buttons.right(), buttons.top() - 8.0),
+            );
+            let layout = egui::Layout::bottom_up(egui::Align::Min);
+            ui.scope_builder(
+                egui::UiBuilder::new().max_rect(above).layout(layout),
+                |ui| ui.label(RichText::new(crate::device_ui::OUTDATED).color(theme::WARNING)),
+            );
+        }
         ui.scope_builder(egui::UiBuilder::new().max_rect(buttons), |ui| {
             self.slice_buttons(ui)
         });
@@ -1818,7 +1971,7 @@ impl GcodeCraftApp {
         }
 
         if !preview {
-            prepare_view_hint(ui, rect, buttons.left() - 16.0);
+            view_hint(ui, rect, buttons.left() - 16.0, PREPARE_HINT);
             return;
         }
         self.layer_slider_overlay(ui, rect);
@@ -2050,6 +2203,11 @@ impl GcodeCraftApp {
     // ----- input and the screenshot option ---------------------------------------------------
 
     fn handle_keys_and_drops(&mut self, ctx: &egui::Context) {
+        // They would change what "Save changes?" asks about, behind it, or the design behind
+        // the window about a picture.
+        if self.is_asking_to_save() || self.is_asking_about_picture() {
+            return;
+        }
         let dropped: Vec<PathBuf> = ctx.input(|i| {
             i.raw
                 .dropped_files
@@ -2061,7 +2219,7 @@ impl GcodeCraftApp {
             self.load_paths(&dropped);
         }
         let typing = ctx.memory(|m| m.focused().is_some());
-        if typing {
+        if typing || self.design.is_searching() {
             return;
         }
         let (del, open, up, down) = ctx.input(|i| {
@@ -2083,14 +2241,28 @@ impl GcodeCraftApp {
             let y = i.modifiers.command && i.key_pressed(egui::Key::Y);
             (z && !i.modifiers.shift, y || (z && i.modifiers.shift))
         });
-        if undo {
+        if undo && self.can_undo() {
             self.undo();
         }
-        if redo {
+        if redo && self.can_redo() {
             self.redo();
         }
-        if del && self.mode == Mode::Prepare {
-            self.delete_selected();
+        match self.mode {
+            Mode::Prepare if del => self.delete_selected(),
+            Mode::Design => {
+                if self.take_placing_keys(ctx) {
+                    return;
+                }
+                let events = ctx.input(|i| i.events.clone());
+                if let Some(why) = self.design.type_in_sketch(&events) {
+                    self.status = why;
+                }
+                self.run_design_keys(ctx);
+                if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    self.leave_design_screen();
+                }
+            }
+            Mode::Prepare | Mode::Preview | Mode::Printer => {}
         }
         // M / S / R pick the selection tool, as in other slicers (not with Ctrl, so Ctrl+S saves).
         let tool_key = ctx.input(|i| {
@@ -2135,6 +2307,10 @@ impl GcodeCraftApp {
             return;
         };
         ctx.request_repaint();
+        // The picture should show finished shapes.
+        if self.design.is_working() {
+            return;
+        }
         task.frames += 1;
         if task.frames >= SCREENSHOT_FRAMES && !task.requested {
             task.requested = true;
@@ -2161,25 +2337,35 @@ impl GcodeCraftApp {
     }
 
     fn handle_close_request(&mut self, ctx: &egui::Context) {
-        if self.screenshot.is_some()
+        if self.closing
+            || self.screenshot.is_some()
             || !ctx.input(|i| i.viewport().close_requested())
-            || !self.has_unsaved_changes()
-            || !self.any_plate_has_objects()
+            || !self.has_work_to_lose()
         {
             return;
         }
         self.close_requested = true;
         ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        // The question is of no use in a window that is minimised or covered.
+        ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
     }
 
     fn finish_close(&mut self) {
         self.close_requested = false;
+        self.closing = true;
         self.egui_ctx
             .send_viewport_cmd(egui::ViewportCommand::Close);
     }
 }
 
 impl eframe::App for GcodeCraftApp {
+    /// Runs before each frame, and also while the window is minimised or covered, when
+    /// nothing is drawn: closing it must not lose unsaved work then either.
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.handle_close_request(ctx);
+    }
+
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.poll_slice(&ctx);
@@ -2188,23 +2374,45 @@ impl eframe::App for GcodeCraftApp {
         // button held and no field being typed in.
         let idle = !ctx.input(|i| i.pointer.any_down()) && ctx.memory(|m| m.focused().is_none());
         self.note_changes(idle);
+        if idle {
+            self.design.settle();
+        }
+        if let Some(said) = self.design.finish_waiting() {
+            self.status = said;
+        }
+        if idle {
+            self.slice_waiting_design();
+        }
+        if self.design.is_drawing_waiting() {
+            ctx.request_repaint();
+        }
         self.handle_keys_and_drops(&ctx);
         // Printer dialogs ("Print again?", confirmations) show on every page.
         self.device.overlay(&ctx);
-        self.handle_close_request(&ctx);
         self.discard_dialog(&ctx);
 
         let bar_frame = egui::Frame::new()
             .fill(theme::BG)
             .inner_margin(egui::Margin::symmetric(12, 6));
-        egui::Panel::top("toolbar")
-            .frame(bar_frame)
-            .exact_size(46.0)
-            .show(ui, |ui| self.top_bar(ui));
-        egui::Panel::bottom("status")
-            .frame(bar_frame)
-            .exact_size(30.0)
-            .show(ui, |ui| self.status_bar(ui));
+        use design_ui::Screen;
+        // In the Design view a typed number is taken in as soon as the mouse goes down
+        // elsewhere, before what is dragged there is selected instead.
+        let leave_on = match self.mode {
+            Mode::Design => egui::SurrenderFocusOn::Presses,
+            Mode::Prepare | Mode::Preview | Mode::Printer => egui::SurrenderFocusOn::Clicks,
+        };
+        ctx.options_mut(|o| o.input_options.surrender_focus_on = leave_on);
+        let screen = self.design_screen();
+        if screen != Screen::Presentation {
+            egui::Panel::top("toolbar")
+                .frame(bar_frame)
+                .exact_size(46.0)
+                .show(ui, |ui| self.top_bar(ui));
+            egui::Panel::bottom("status")
+                .frame(bar_frame)
+                .exact_size(30.0)
+                .show(ui, |ui| self.status_bar(ui));
+        }
         let side = egui::Frame::new()
             .fill(theme::PANEL)
             .inner_margin(egui::Margin::same(10));
@@ -2219,19 +2427,30 @@ impl eframe::App for GcodeCraftApp {
             self.run_screenshot(&ctx);
             return;
         }
-        egui::Panel::right("process")
-            .frame(side)
-            .resizable(true)
-            .default_size(430.0)
-            .size_range(340.0..=640.0)
-            .show(ui, |ui| {
-                if self.mode == Mode::Prepare {
-                    self.right_panel(ui);
-                } else {
-                    egui::ScrollArea::vertical().show(ui, |ui| self.results_panel(ui));
-                }
-            });
-        egui::CentralPanel::no_frame().show(ui, |ui| self.viewport(ui));
+        if self.mode == Mode::Design {
+            self.follow_design_settings();
+        }
+        if screen == Screen::All {
+            egui::Panel::right("process")
+                .frame(side)
+                .resizable(true)
+                .default_size(430.0)
+                .size_range(340.0..=640.0)
+                .show(ui, |ui| match self.mode {
+                    Mode::Design => self.design_panel(ui),
+                    Mode::Prepare => self.right_panel(ui),
+                    Mode::Preview | Mode::Printer => {
+                        egui::ScrollArea::vertical().show(ui, |ui| self.results_panel(ui));
+                    }
+                });
+        }
+        egui::CentralPanel::no_frame().show(ui, |ui| {
+            if self.mode == Mode::Design {
+                self.design_viewport(ui);
+            } else {
+                self.viewport(ui);
+            }
+        });
 
         self.run_screenshot(&ctx);
     }
@@ -2274,10 +2493,12 @@ fn empty_plate_hint(ui: &Ui, rect: egui::Rect) {
     );
 }
 
-/// The mouse hint along the bottom left of the Prepare view, wrapped to end before
-/// `right` (the Slice plate / Send print buttons).
-fn prepare_view_hint(ui: &Ui, rect: egui::Rect, right: f32) {
-    let hint = "Click a model to select it · drag its handles to move (M), scale (S) or rotate (R) · drag empty space to turn the view · right-drag to pan · scroll to zoom";
+/// How to use the mouse on the Prepare view.
+const PREPARE_HINT: &str = "Click a model to select it · drag its handles to move (M), scale (S) or rotate (R) · drag empty space to turn the view · right-drag to pan · scroll to zoom";
+
+/// A mouse hint along the bottom left of a 3D view, wrapped to end before `right` (such
+/// as the Slice plate / Send print buttons). Gives its upper edge.
+fn view_hint(ui: &Ui, rect: egui::Rect, right: f32, hint: &str) -> f32 {
     let width = (right - rect.left() - 12.0).max(120.0);
     let galley = ui.painter().layout(
         hint.to_string(),
@@ -2287,6 +2508,7 @@ fn prepare_view_hint(ui: &Ui, rect: egui::Rect, right: f32) {
     );
     let at = rect.left_bottom() + egui::vec2(12.0, -12.0 - galley.size().y);
     ui.painter().galley(at, galley, theme::TEXT_DIM);
+    at.y
 }
 
 /// Position (shown from the plate's corner; `ox`/`oy` is the plate's centre), rotation
@@ -2621,17 +2843,18 @@ const UNDO_STEPS: usize = 100;
 /// unsaved changes).
 fn object_fingerprint(o: &PlacedObject) -> String {
     format!(
-        "|{}:{}:{}:{:?}:{:?}:{}:{}:{:?}:{:?}:{:?}",
+        "|{}:{}:{}:{:?}:{:?}:{}:{}:{:?}:{:?}:{:?}:{:?}",
         o.name,
         o.x,
         o.y,
         o.rotation,
         o.scale,
-        o.mesh.triangles.len(),
+        o.mesh.triangles().len(),
         o.extruder,
         o.overrides,
         o.ranges,
-        o.modifiers
+        o.modifiers,
+        o.source
     )
 }
 
@@ -2642,6 +2865,7 @@ struct PlateState {
     objects: Vec<PlacedObject>,
     settings: PrintSettings,
     quality: Option<Quality>,
+    process_preset: Option<String>,
     printer: Option<Printer>,
     filament: Option<Filament>,
     dual: crate::profiles::DualNozzle,
@@ -2969,14 +3193,14 @@ mod tests {
     #[test]
     fn test_split_selected_object_into_its_pieces() {
         let mut app = GcodeCraftApp::for_tests();
-        let mut tris = Mesh::cube(Vec3::new(10.0, 10.0, 10.0)).triangles;
+        let mut tris = Mesh::cube(Vec3::new(10.0, 10.0, 10.0)).into_triangles();
         tris.extend(
             Mesh::cube(Vec3::new(4.0, 4.0, 4.0))
-                .triangles
+                .triangles()
                 .iter()
                 .map(|t| t.map(|v| v + Vec3::new(20.0, 0.0, 0.0))),
         );
-        app.add_object(PlacedObject::new("pair", Mesh { triangles: tris }));
+        app.add_object(PlacedObject::new("pair", Mesh::new(tris)));
         app.note_changes(true);
         app.apply_to_selected(ObjectAction::Split);
         assert_eq!(app.status, "Split pair into 2 objects.");
@@ -3040,11 +3264,12 @@ mod tests {
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/temp/repair-import");
         std::fs::create_dir_all(&dir).unwrap();
         // A cube with one side missing and another side turned inside out.
-        let mut broken = Mesh::cube(Vec3::new(20.0, 20.0, 20.0));
-        broken.triangles.drain(6..8);
-        for t in &mut broken.triangles[4..6] {
+        let mut broken = Mesh::cube(Vec3::new(20.0, 20.0, 20.0)).into_triangles();
+        broken.drain(6..8);
+        for t in &mut broken[4..6] {
             t.swap(1, 2);
         }
+        let broken = Mesh::new(broken);
         let path = dir.join("broken.stl");
         std::fs::write(&path, broken.to_binary_stl()).unwrap();
         let clean = dir.join("clean.stl");
@@ -3060,7 +3285,7 @@ mod tests {
             app.status,
             "Added 1 model. Repaired broken: flipped 2 faces, closed 1 hole."
         );
-        assert_eq!(app.objects[0].mesh.triangles.len(), 12);
+        assert_eq!(app.objects[0].mesh.triangles().len(), 12);
         // A clean model says nothing about repairs.
         app.load_paths(&[clean]);
         assert_eq!(app.status, "Added 1 model.");
@@ -3124,6 +3349,99 @@ mod tests {
             assert_eq!(&app.project_fingerprint(), want);
         }
         assert!(!app.can_redo());
+    }
+
+    #[test]
+    fn test_design_tab_comes_first_and_the_app_still_starts_on_prepare() {
+        let labels = prepare_ui::TABS.map(|(_, label)| label);
+        assert_eq!(labels, ["Design", "Prepare", "Preview", "Device"]);
+        assert_eq!(prepare_ui::TABS[0].0, Mode::Design);
+        assert_eq!(GcodeCraftApp::for_tests().mode, Mode::Prepare);
+    }
+
+    #[test]
+    fn test_undo_on_the_design_page_leaves_the_plate_alone() {
+        let mut app = GcodeCraftApp::for_tests();
+        app.add_object(cube("a"));
+        app.note_changes(true);
+        assert!(app.can_undo());
+        app.mode = Mode::Design;
+        assert!(!app.can_undo() && !app.can_redo());
+        app.add_shape(crate::design::primitive::Primitive::DEFAULTS[0]);
+        app.undo();
+        assert_eq!(app.objects.len(), 1);
+        assert!(!app.can_undo() && app.can_redo());
+        app.mode = Mode::Prepare;
+        assert!(app.can_undo() && !app.can_redo());
+    }
+
+    /// Draws `show` for one frame, given `events`.
+    fn draw_frame(
+        app: &mut GcodeCraftApp,
+        events: Vec<egui::Event>,
+        show: fn(&mut GcodeCraftApp, &mut Ui),
+    ) -> egui::FullOutput {
+        let ctx = app.egui_ctx.clone();
+        let input = egui::RawInput {
+            events,
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| show(app, ui));
+        out.textures_delta.clear();
+        out
+    }
+
+    #[test]
+    fn test_the_view_draws_after_a_part_is_deleted() {
+        let mut app = GcodeCraftApp::for_tests();
+        app.add_object(cube("a"));
+        app.add_object(cube("b"));
+        draw_frame(&mut app, vec![], GcodeCraftApp::viewport);
+        app.apply_to_selected(ObjectAction::Delete);
+        draw_frame(&mut app, vec![], GcodeCraftApp::viewport);
+        app.selected = Some(0);
+        app.apply_to_selected(ObjectAction::Delete);
+        assert!(app.objects.is_empty());
+        draw_frame(&mut app, vec![], GcodeCraftApp::viewport);
+    }
+
+    #[test]
+    fn test_the_view_draws_after_the_plate_is_cleared() {
+        let mut app = GcodeCraftApp::for_tests();
+        app.add_object(cube("a"));
+        draw_frame(&mut app, vec![], GcodeCraftApp::viewport);
+        app.clear_plate();
+        draw_frame(&mut app, vec![], GcodeCraftApp::viewport);
+    }
+
+    #[test]
+    fn test_the_objects_panel_delete_button_removes_the_last_part() {
+        let mut app = GcodeCraftApp::for_tests();
+        app.add_object(cube("a"));
+        let panel = GcodeCraftApp::objects_panel;
+        draw_frame(&mut app, vec![], panel);
+        let shown = draw_frame(&mut app, vec![], panel);
+        let at = shown
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == "Delete" => {
+                    Some(t.pos + t.galley.size() / 2.0)
+                }
+                _ => None,
+            })
+            .expect("the button");
+        let press = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        draw_frame(&mut app, vec![egui::Event::PointerMoved(at)], panel);
+        draw_frame(&mut app, vec![press(true)], panel);
+        draw_frame(&mut app, vec![press(false)], panel);
+        assert!(app.objects.is_empty());
+        assert_eq!(app.status, "Removed a.");
     }
 
     #[test]

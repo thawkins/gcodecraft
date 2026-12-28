@@ -1069,10 +1069,10 @@ mod tests {
         use crate::model::{Mesh, PlacedObject};
         use crate::modifier::{Modifier, ModifierShape};
         // A slab 10 mm up on a corner post, supports on, and a blocker over its left half.
-        let mut tris = Mesh::cube(Vec3::new(30.0, 30.0, 3.0)).triangles;
+        let mut tris = Mesh::cube(Vec3::new(30.0, 30.0, 3.0)).into_triangles();
         tris.iter_mut().flatten().for_each(|v| v.z += 10.0);
-        tris.extend(Mesh::cube(Vec3::new(4.0, 4.0, 10.0)).triangles);
-        let mut o = PlacedObject::new("slab", Mesh { triangles: tris });
+        tris.extend(Mesh::cube(Vec3::new(4.0, 4.0, 10.0)).triangles());
+        let mut o = PlacedObject::new("slab", Mesh::new(tris));
         let mut blocker = Modifier::around_middle(
             ModifierKind::SupportBlocker,
             ModifierShape::Box,

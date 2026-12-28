@@ -387,6 +387,15 @@ pub fn session<P: Read + Write>(
     }
 }
 
+/// The fan speed shown for a printer whose fan is only on or off.
+fn fan_shown(on: bool) -> f32 {
+    if on {
+        100.0
+    } else {
+        0.0
+    }
+}
+
 /// A print being streamed: the commands, and how far it has got.
 struct Stream {
     name: String,
@@ -525,7 +534,7 @@ impl PrinterSide {
                         on: pct > 0.0,
                     },
                 )?;
-                w.update(|s| s.status.fan_percent = Some(if pct > 0.0 { 100.0 } else { 0.0 }));
+                w.update(|s| s.status.fan_percent = Some(fan_shown(pct > 0.0)));
                 Ok(())
             }
             Command::SetSpeed(_) => {
@@ -545,6 +554,17 @@ impl PrinterSide {
                     super::JOG_FEED_XY
                 } as f64;
                 if let Some(a) = translate::jog(&self.machine, axis, mm as f64, feed) {
+                    self.queue(w, conn, a)?;
+                }
+                Ok(())
+            }
+            Command::Extrude { mm } => {
+                if self.building {
+                    w.update(|s| s.note("Feeding filament is off while a print runs."));
+                    return Ok(());
+                }
+                let feed = super::EXTRUDE_FEED as f64;
+                if let Some(a) = translate::jog(&self.machine, 'E', mm as f64, feed) {
                     self.queue(w, conn, a)?;
                 }
                 Ok(())
@@ -766,7 +786,12 @@ impl PrinterSide {
                 break;
             };
             match conn.send_action(a) {
-                Ok(()) => st.next += 1,
+                Ok(()) => {
+                    st.next += 1;
+                    if let Action::Fan { on, .. } = a {
+                        w.update(|s| s.status.fan_percent = Some(fan_shown(*on)));
+                    }
+                }
                 // The printer is busy; carry on after commands and polling.
                 Err(AskError::Refused(Reply::BufferFull)) => {
                     std::thread::sleep(Duration::from_millis(10));
@@ -1425,11 +1450,12 @@ mod tests {
     fn streams_a_print_over_usb_when_the_card_cannot_record() {
         // Stock Sailfish: no recording onto the SD card; and a busy printer that says
         // "buffer full" to every fifth command.
+        let gcode = format!("{}\nM106 S255\n", job());
         let (tx, stop, shared, heard, t) = start(|f| f.full_every = 5);
         wait_for(&shared, |s| s.status.state == JobState::Idle);
         tx.send(Command::UploadAndPrint {
             name: "cube".into(),
-            gcode: Arc::new(job().into()),
+            gcode: Arc::new(gcode.clone()),
         })
         .unwrap();
         let s = wait_for(&shared, |s| s.status.state == JobState::Finished);
@@ -1438,12 +1464,13 @@ mod tests {
             "Printing cube over USB (this firmware can't receive files over USB)"
         ));
         assert_eq!(s.status.progress, Some(100.0));
+        assert_eq!(s.status.fan_percent, Some(100.0), "as the print set it");
         stop.store(true, Ordering::Relaxed);
         t.join().unwrap();
         // Every command of the translated job arrived once, in order, despite the full
         // buffer answers (which are sent again).
-        let o = translate::Options::from_gcode(job(), "cube").unwrap();
-        let expected: Vec<Vec<u8>> = translate::translate(job(), &Machine::creator_pro(), &o)
+        let o = translate::Options::from_gcode(&gcode, "cube").unwrap();
+        let expected: Vec<Vec<u8>> = translate::translate(&gcode, &Machine::creator_pro(), &o)
             .unwrap()
             .actions
             .iter()
@@ -1592,7 +1619,11 @@ mod tests {
         })
         .unwrap();
         tx.send(Command::Home).unwrap();
+        tx.send(Command::Extrude { mm: 10.0 }).unwrap();
         wait_for(&shared, |s| logged(s, "Homing is off while a print runs."));
+        wait_for(&shared, |s| {
+            logged(s, "Feeding filament is off while a print runs.")
+        });
         stop.store(true, Ordering::Relaxed);
         t.join().unwrap();
         assert!(actions_heard(&heard).is_empty(), "nothing moved");

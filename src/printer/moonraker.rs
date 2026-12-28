@@ -3,8 +3,8 @@
 
 use super::link::{ContactLog, Worker};
 use super::{
-    bed_gcode, fan_gcode, jog_gcode, json_number, multipart, nozzle_gcode, url_encode, Command,
-    FoundPrinter, HistoryEntry, JobState, PrinterStatus, RemoteFile,
+    bed_gcode, extrude_gcode, fan_gcode, jog_gcode, json_number, multipart, nozzle_gcode,
+    url_encode, Command, FoundPrinter, HistoryEntry, JobState, PrinterStatus, RemoteFile,
 };
 use serde_json::Value;
 use std::time::Duration;
@@ -233,6 +233,7 @@ pub fn run(w: &Worker) {
                 Command::SetFan(p) => gcode(&w.host, &fan_gcode(p)),
                 Command::SetSpeed(p) => gcode(&w.host, &format!("M220 S{p}")),
                 Command::Jog { axis, mm } => gcode(&w.host, &jog_gcode(axis, mm).join("\n")),
+                Command::Extrude { mm } => gcode(&w.host, &extrude_gcode(mm).join("\n")),
                 Command::Home => gcode(&w.host, "G28"),
                 Command::CancelObject(name) => {
                     gcode(&w.host, &format!("EXCLUDE_OBJECT NAME={name}"))

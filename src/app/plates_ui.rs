@@ -109,7 +109,11 @@ impl GcodeCraftApp {
             .enumerate()
             .filter(|(i, _)| *i != self.active_plate)
             .map(|(i, p)| {
-                let objects: String = p.objects.iter().map(object_fingerprint).collect();
+                let objects: String = p
+                    .objects
+                    .iter()
+                    .map(|o| format!("{}:{:?}", object_fingerprint(o), o.design_print))
+                    .collect();
                 format!("#{i}{objects}")
             })
             .collect()

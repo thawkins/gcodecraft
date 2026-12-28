@@ -1,5 +1,6 @@
 //! Colours and the overall look of the app (a calm dark theme with a teal accent).
 
+use crate::design::units::MOST_DECIMALS;
 use crate::slicer::PathKind;
 use eframe::egui::{self, Color32, CornerRadius, Stroke};
 
@@ -20,6 +21,29 @@ pub const TEXT_DIM: Color32 = Color32::from_rgb(150, 156, 166);
 pub const OBJECT: Color32 = Color32::from_rgb(200, 206, 214);
 pub const OBJECT_SELECTED: Color32 = Color32::from_rgb(90, 220, 186);
 pub const OBJECT_OUTSIDE: Color32 = Color32::from_rgb(232, 120, 80);
+/// A hole in the Design view: see-through grey, with a dashed edge.
+pub const DESIGN_HOLE: Color32 = Color32::from_rgba_premultiplied(95, 98, 104, 120);
+pub const DESIGN_HOLE_EDGE: Color32 = Color32::from_rgb(190, 196, 206);
+/// The Design view's workplane, and the face it would be put on.
+pub const DESIGN_WORKPLANE: Color32 = Color32::from_rgb(240, 170, 70);
+/// The Design view's lines through what a dragged shape snapped to.
+pub const DESIGN_GUIDE: Color32 = Color32::from_rgb(255, 120, 210);
+/// Notes in the Design view, and their letters.
+pub const DESIGN_NOTE: Color32 = Color32::from_rgb(0xff, 0xe0, 0x8a);
+pub const DESIGN_NOTE_TEXT: Color32 = Color32::from_rgb(0x2b, 0x24, 0x10);
+/// Places in the Design view that will not print well.
+pub const DESIGN_PROBLEM: Color32 = Color32::from_rgb(255, 64, 64);
+/// The colours offered for a design's bodies.
+pub const DESIGN_SWATCHES: [[u8; 3]; 8] = [
+    [0x4a, 0x90, 0xe2],
+    [0xe0, 0x5a, 0x4e],
+    [0xf0, 0x9a, 0x3c],
+    [0xf2, 0xd0, 0x4a],
+    [0x5c, 0xb8, 0x5c],
+    [0x9b, 0x6d, 0xd6],
+    [0xd8, 0xdc, 0xe2],
+    [0x55, 0x5b, 0x66],
+];
 pub const WARNING: Color32 = Color32::from_rgb(240, 170, 70);
 /// Modifier volumes: a see-through blue drawn over the parts (premultiplied: about
 /// (90, 160, 255) at a third opacity).
@@ -112,5 +136,35 @@ pub fn apply(ctx: &egui::Context) {
         s.spacing.item_spacing = egui::vec2(8.0, 6.0);
         s.spacing.button_padding = egui::vec2(10.0, 5.0);
         s.spacing.slider_width = 104.0;
+        s.number_formatter = egui::style::NumberFormatter::new(|value, decimals| {
+            let most = |d: &usize| (*d).min(MOST_DECIMALS);
+            let decimals = most(decimals.start())..=most(decimals.end());
+            egui::emath::format_with_decimals_in_range(value, decimals)
+        });
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_number_fields_show_no_more_than_three_decimals() {
+        let ctx = egui::Context::default();
+        apply(&ctx);
+        let (mut plain, mut fixed, mut slid) = (1.234_567_89_f64, 2.345_678_9_f64, 3.456_789);
+        let mut drawn = ctx.run_ui(egui::RawInput::default(), |ui| {
+            ui.add(egui::DragValue::new(&mut plain).speed(1e-5));
+            ui.add(egui::DragValue::new(&mut fixed).fixed_decimals(5));
+            ui.add(egui::Slider::new(&mut slid, 0.0..=5.0).fixed_decimals(5));
+        });
+        drawn.textures_delta.clear();
+        let texts = drawn.shapes.iter().filter_map(|s| match &s.shape {
+            egui::Shape::Text(text) => Some(text.galley.text().to_owned()),
+            _ => None,
+        });
+        let texts = texts.filter(|t| !t.is_empty());
+        assert_eq!(texts.collect::<Vec<_>>(), ["1.235", "2.346", "3.457"]);
+        assert_eq!(plain, 1.234_567_89, "only what is shown");
+    }
 }

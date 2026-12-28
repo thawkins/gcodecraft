@@ -52,12 +52,42 @@ impl<T> History<T> {
         Some(forward)
     }
 
+    /// The state `undo` would go back to.
+    pub fn undo_state(&self) -> Option<&T> {
+        self.undo.back()
+    }
+
+    /// The state `redo` would go forward to.
+    pub fn redo_state(&self) -> Option<&T> {
+        self.redo.last()
+    }
+
     pub fn can_undo(&self) -> bool {
         !self.undo.is_empty()
     }
 
     pub fn can_redo(&self) -> bool {
         !self.redo.is_empty()
+    }
+
+    /// How many states there are, with the current one.
+    pub fn len(&self) -> usize {
+        self.undo.len() + 1 + self.redo.len()
+    }
+
+    /// Where the current state is among them, counted from the oldest.
+    pub fn position(&self) -> usize {
+        self.undo.len()
+    }
+
+    /// The state at this place, counted from the oldest, given the `current` one.
+    pub fn state<'a>(&'a self, at: usize, current: &'a T) -> Option<&'a T> {
+        match at.checked_sub(self.undo.len()) {
+            None => self.undo.get(at),
+            Some(0) => Some(current),
+            // The one undone last comes first.
+            Some(after) => self.redo.get(self.redo.len().checked_sub(after)?),
+        }
     }
 
     /// Forgets every step (a new or opened project starts a new history).

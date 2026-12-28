@@ -9,8 +9,217 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A design changed after it was sliced, such as an inverted relief, is no longer printed as it
+  was before without a word. "Slice plate" on the Design page now waits for shapes that are
+  still being worked out, and the older slice can't be printed meanwhile. Prepare, Preview and
+  the Device page warn when the design has changed since it was sent.
+
+## [0.0.1-alpha.9] - 2026-12-27
+
+### Added
+
+- Extrude and Retract buttons on the Printer page, with 10, 25 and 50 mm lengths, to purge or
+  change filament. They work once the nozzle is at 180 °C and nothing is printing, and say
+  why when they don't.
+- A warning before printing over USB when the plate was sliced for a Klipper printer and the
+  connected one doesn't run Klipper.
+- Save changes and Undo changes buttons for a process preset of your own that was edited.
+
+### Changed
+
+- A process preset stays selected while its settings are edited, shown as "(edited)".
+  "Custom" now only means that no preset is in use. Projects remember the preset's name.
+- Z+ and Z- are in one column on the Printer page, and the Activity text is larger.
+- Gap fill follows the middle of the whole space, with its width changing along the way.
+  Before, one line of one width went across it.
+
+### Fixed
+
+- Walls, brims, concentric infill and the infill's edge no longer cross themselves or each
+  other, or stick out of the part, on reliefs, close letters and other fine shapes.
+- Nozzle and plate temperatures update while printing over USB on firmware that has no
+  automatic temperature reports.
+- The model fan's speed follows the print over USB, on MakerBot-protocol printers too, and
+  says "not reported" where the printer doesn't tell.
+
+### Security
+
+- The file dialogs no longer use the `zbus` crate, which has a known flaw (RUSTSEC-2026-0724).
+  On Linux they now need the `libdbus` system library, which the .deb and .rpm packages ask for.
+
+## [0.0.1-alpha.8] - 2026-12-27
+
+### Added
+
+- An Image button on the Shapes card of the Design tab, in place of "Relief from a picture".
+  It shows the picture in a window that asks for its width and heights, or puts it under a
+  sketch to trace. A relief then follows the mouse until the plate or the workplane is
+  clicked; Enter puts it in the middle and Esc leaves it out.
+
+### Changed
+
+- Open model in the Design tab also takes PNG and JPEG pictures. A picture that is opened or
+  dropped there is asked about in the same window; only while the Sketch tool is in use does
+  it go straight under the sketch.
+- The design manual's PDF is rebuilt with the picture placement steps, and four older
+  screenshots now show the Image button. Pictures in the PDF stay in their own section.
+
+### Fixed
+
+- Deleting a model on the Prepare tab, or clearing the plate, no longer crashes the program.
+
+## [0.0.1-alpha.7] - 2026-12-26
+
+### Added
+
+- Flat shapes on the Parts card of the Design tab: rectangle or slot, circle, ellipse,
+  line, triangle and polygon, each with a height, an offset and Keep original to leave
+  only a wall; rectangles, triangles and polygons can have round or chamfered corners.
+  Sizing one in the view changes its own numbers.
+- A Draw tool (D) in the Design tab that drags those flat shapes out on the plate or the
+  workplane, as a solid or as a pocket cut out of the solid under it.
+- Sprockets for the usual roller chains, timing pulleys with simple teeth, L- and
+  U-brackets, and a list of standard modules for gears in the Design tab.
+- Cut, copy and paste in the Design tab (Ctrl+X, C, V), also between plates and projects.
+  The right-click menu has them too, and pastes where it was opened; it now selects the
+  shape it opens on.
+- Outline to sketch in the Design tab, which makes a sketch of what the selected shapes cover
+  seen from above, with round parts as circles and arcs, and To rectangle, which puts one
+  flat rectangle in their place. Both are in the right-click menu and the command search.
+- Hatch in the Design tab, beside Extrude: fills the closed outlines of a sketch with
+  parallel raised lines, or grooves when it is a hole. Height, line width, lines per inch
+  and direction can be changed afterwards, and it follows its sketch.
+- Reliefs in the Design tab: "Relief from a picture" on the Shapes card makes a height map
+  of a PNG or JPEG file, thick where it is dark, with a lowest and highest place, a
+  resolution, and four ways to dither it into two heights. Intersect clips one to a shape.
+- Numbers in the window have at most three decimals. Files keep their full precision.
+- The Design view zooms with + and -, "Fit to shapes" in the command search (Ctrl+K) shows
+  all of the selection or of all shapes, and the pointer's place is written at the lower left.
+- Quick turns by 45, 90 and 180 degrees in the right-click menu, keys to align shapes
+  (Alt+L, R, T, O, C, V) and Ctrl+G to bundle them.
+- A shape in the Design tab can have print settings of its own, such as its walls and
+  infill, on the Properties card. They go with it to Prepare and win over a value set there
+  for the same setting; other settings made in Prepare stay when the design is sent again.
+- With several shapes selected in the Design tab, the Properties card moves, turns and
+  colours all of them, makes them holes, and changes the measurements they have in common;
+  `---` stands for a value that differs. "Lock X to Y" keeps a shape's proportions while a
+  size is typed.
+- Text and name tags in the Design tab can use any installed font, bold and italic, and
+  have several lines (Shift+Enter). A font that is missing on another computer is named
+  in a warning, and the text is shown in a built-in font.
+- Added the MIT `LICENSE` file to the project root.
+- Chose the geometry kernel for the planned Design tab (`manifold-rust`) and added its
+  test suite. Release downloads now carry its licence in a `licenses` folder.
+- Added OpenCASCADE, the geometry library for rounding, bevelling and hollowing shapes in
+  the Design tab, after comparing three. It is under the LGPL-2.1, whose text and a notice
+  come with the downloads.
+- A Design tab before Prepare, for building models from basic shapes:
+  nine shapes can be added with one click, and moved, sized, turned and copied with the
+  mouse or by typing exact numbers in the Properties card, which also has the name,
+  colour, hole, hide and lock settings. Dragged shapes and sides snap to the grid and to
+  other shapes, with a guide line; Alt leaves that out. A workplane can be put on the
+  face of a shape, for adding and moving shapes there, and shapes can be set down on
+  each other's faces, brought in line, or put face to face. Reference points and guide
+  lines can be added to line shapes up with, and distances and angles measured. Several
+  shapes can be moved, turned and sized together, a shape can be repeated in a line,
+  grid or circle that stays adjustable, and the point a shape turns about can be set.
+  With the Edges tool, edges can be rounded or bevelled and shapes hollowed, open at the
+  faces picked; the sizes stay adjustable. A shape can be split at a plane, stretched,
+  and grown or shrunk, and its triangles reduced. Holes, pockets and bosses can be
+  deleted by their faces. One shape can be punched through another, and an adapter can
+  join two. Sketches can be drawn on the plate or the workplane with lines, arcs, circles,
+  rectangles, polygons and smooth curves, with typed sizes, and trimmed; lengths,
+  angles and radii can be fixed, and lines or circles kept equal. A
+  photo can be put under a sketch to draw over, or its dark parts traced into lines. SVG and
+  DXF drawings open as sketches, with DXF ellipses, splines and blocks and SVG `use`. Files named after `--design` open in the design. A sketch
+  can be pulled up into a solid, turned about a line, led along a path or stretched on
+  through other sketches, and the solid follows later changes to it. The Parts card
+  adds threads, screws and nuts, holes for inserts and magnets, a box with a lid that
+  snaps, latches or takes a gasket, a hinge, a cable chain, gears, worms and pulleys, all
+  with adjustable measurements. It also has Gridfinity bins and baseplates, rows and rings
+  of holes, pattern plates, fan grilles and ducts, text in a line or around a circle, name
+  tags, springs, vases and cookie cutters. A mold in two halves can be made around a
+  shape. A design can have several plates, shown one at a time by the tabs above the view;
+  shapes can be moved between them and arranged, on more plates when one is full, and all
+  plates sent to Prepare together. With the Paint tool faces and whole shapes are given
+  colours, which 3MF files carry with filament numbers for multi-colour printing, and OBJ
+  files too; when joining shapes for export, different colours stay apart. A print check goes through the design layer by layer for
+  thin walls, overhangs and parts that start in the air, and shows each place; gaps between
+  shapes can be measured, a rib put under a face that hangs over, and volume, mass and
+  filament length read off. The view can be turned to look from below. Shapes can be wrapped in a hull, grouped, with holes cut out, intersected,
+  merged and mirrored, or kept together as a bundle without being joined. The Objects
+  card shows them as a tree, with buttons to hide and lock, and its rows can be dragged.
+  Every step can be undone, and the Edit menu says what it was. The design is saved in
+  the project, and New, Open and closing ask about unsaved changes to it. A project with
+  a design has format version 3; other projects are written as before. "Send to Prepare"
+  puts the solids on the plate, and sending again replaces them but keeps their print
+  settings; "Slice plate" also slices. STL, OBJ, 3MF and STEP files opened or dropped on
+  the Design page become shapes, and the design can be exported in the same formats. Its
+  outline from above can be saved as SVG or DXF with true arcs and circles, and the view as
+  an SVG line drawing or a PNG picture. A drawing at true size, with
+  three views, hidden edges, sizes and a hole table, can be saved as PDF or SVG. A mesh with
+  few faces can be made exact, so that it can be rounded and hollowed. Notes can be pinned
+  to shapes and places. Lengths can be shown and typed in inches, with decimals or
+  fractions, and a turned shape can be moved and turned along its own axes.
+  Ctrl+K finds any command by name; there its keys can be changed, and a star puts it
+  beside the menus. Shapes can be saved under My shapes and added to any design. Earlier
+  states can be looked at, exported and gone on from. Aids in the view can be hidden step
+  by step, and the panels too, for more room (F11) or to show the design (F5).
+  `--design` opens the program on it, and `--design-fixture box` or `bracket` with a
+  demo in it, also for `--screenshot`; adding `--preview` slices the demo. The program still starts on Prepare.
+- A manual for designing, slicing and printing parts, `docs/howtos/DESIGN_MANUAL.md`, with eight
+  worked examples and screenshots, also as a PDF, `docs/howtos/pdf/DESIGN_MANUAL.pdf`.
+- Dependency policy checks in CI: `deny.toml` and a `cargo deny check` job covering
+  advisories, licences, bans and sources, and a `cargo-machete` step that fails on an
+  unused dependency.
+
+### Changed
+
+- The design manual and its screenshots now live under `docs/howtos/`, its PDF in
+  `docs/howtos/pdf/`, and the PDF is rebuilt from the manual with pandoc.
+- The Design tab's Properties card is about a third shorter: X, Y and Z of the position,
+  the size, the rotation, the pivot and an array's steps share a row, each with its letter
+  in the colour of its axis. In a narrow panel they go on below each other.
+- Large models answer how big they are and where they stand at once: every mesh keeps the
+  box around it instead of going through all its triangles again.
+
+### Fixed
+
+- Grouping, ungrouping and merging shapes in the Design tab keep what Prepare had set on
+  them: settings, nozzle, height ranges and modifiers. An ungrouped shape takes over what
+  was set on its group, without the ranges and modifiers that don't touch it. Where two shapes differ, the first one's are used and the
+  status bar says so.
+- DXF outlines that were smoothed in the drawing program are read without the frame of
+  points they were made from, and shapes in SVG files can be sized in percent. Drawings
+  whose blocks or `use` copies would take minutes to go through are refused with a reason.
+- Nothing can be added beside a design that could not be read until a new one is started;
+  it was left out of the saved project.
+- Keys no longer change the project behind the "Save changes?" question.
+- Small solid areas are printed wherever they are on a layer, such as the floor of a pocket
+  in the middle of a plate. When the nozzle was farther from such an area than the area is
+  wide, its lines were left out, and the pocket had no floor.
+- Closing the window with unsaved changes can be done without saving. The button for it
+  closed nothing and the question came back; it now reads "Quit without saving".
+- Closing a minimised or covered window asks about unsaved changes instead of losing them.
+- Separate parts on a plate are finished one by one on each layer. The nozzle went round
+  all of them once for each kind of line, and each crossing could leave a string.
+- Tree supports hold up sloping undersides, such as the bottom of a ball, where there were
+  none, also steep ones inside a support enforcer, and every overhang where several are
+  above each other. Branches stand on slopes of the model instead of ending in the air, and
+  joined branches stay slim, so they take less plastic. Large flat overhangs slice much
+  faster with them.
+- Picking a tool on the Design tab no longer counts as an unsaved change.
+- The Edges tool now picks visible edges anywhere in the view, not only near its middle.
+- The README licence link now opens the project's `LICENSE` file.
+
+## [0.0.1-alpha.6] - 2026-12-24
+
+### Fixed
+
 - The Close and Maximise/Restore buttons on the enlarged camera window now respond to
   clicks; the title bar's own double-click area no longer sits over them.
+- Release builds can produce the Windows MSI package: the repository now has the WiX
+  installer source that packaging needs. Installing a newer alpha replaces the older one.
 
 ## [0.0.1-alpha.5] - 2026-12-18
 

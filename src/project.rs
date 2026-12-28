@@ -10,6 +10,7 @@
 //! window can warn that it may use features this version doesn't support.
 
 use crate::codec::base64_decode;
+use crate::design::handoff::Source;
 use crate::geometry::Vec3;
 use crate::layer_events::{LayerEvent, LayerEventKind};
 use crate::model::{Mesh, PlacedObject, Triangle};
@@ -22,7 +23,9 @@ use std::path::{Path, PathBuf};
 
 pub const EXTENSION: &str = "gcodecraft";
 const FORMAT: &str = "gcodecraft-project";
-pub const VERSION: u64 = 2;
+pub const VERSION: u64 = 3;
+/// The version written for a project with several plates but no design.
+const PLATES_VERSION: u64 = 2;
 /// The version written for a project with one plate: such a file is the same as before
 /// plates, so older versions open it without a warning.
 const ONE_PLATE_VERSION: u64 = 1;
@@ -33,6 +36,9 @@ pub struct Project {
     pub filament: Filament,
     pub settings: PrintSettings,
     pub quality: Option<Quality>,
+    /// The name of the person's own process preset that the settings started from. The
+    /// preset itself stays on the computer it was made on.
+    pub process_preset: Option<String>,
     /// The first plate's objects.
     pub objects: Vec<PlacedObject>,
     /// The objects of the other plates (plate 2 onwards), each sliced and printed on its
@@ -44,6 +50,8 @@ pub struct Project {
     pub dual: DualNozzle,
     /// Colour changes and pauses, by height, set in the preview.
     pub layer_events: Vec<LayerEvent>,
+    /// The Design tab's design, as `design::file` writes it; `None` when there is none.
+    pub design: Option<Value>,
 }
 
 /// A project read from a file, with the format version it was written in.
@@ -83,8 +91,8 @@ fn objects_json(objects: &[PlacedObject]) -> Vec<Value> {
                 // For versions before per-axis scale, which read one figure.
                 "scale_percent": o.scale.x,
                 "extruder": o.extruder,
-                "triangles": o.mesh.triangles.len(),
-                "mesh": crate::codec::base64(&mesh_bytes(&o.mesh.triangles)),
+                "triangles": o.mesh.triangles().len(),
+                "mesh": crate::codec::base64(&mesh_bytes(o.mesh.triangles())),
             });
             // Only parts with overrides say so, so other files stay as they were.
             if !o.overrides.is_empty() {
@@ -96,6 +104,13 @@ fn objects_json(objects: &[PlacedObject]) -> Vec<Value> {
             if !o.modifiers.is_empty() {
                 v["modifiers"] = o.modifiers.iter().map(|m| m.to_json()).collect();
             }
+            if let Some(s) = o.source {
+                v["source_design"] =
+                    json!({ "plate": s.plate.to_string(), "body": s.body.to_string() });
+                if !o.design_print.is_empty() {
+                    v["source_design"]["print"] = o.design_print.to_json();
+                }
+            }
             v
         })
         .collect()
@@ -103,10 +118,12 @@ fn objects_json(objects: &[PlacedObject]) -> Vec<Value> {
 
 pub fn to_json(p: &Project) -> String {
     let objects = objects_json(&p.objects);
-    let version = if p.more_plates.is_empty() {
+    let version = if p.design.is_some() {
+        VERSION
+    } else if p.more_plates.is_empty() {
         ONE_PLATE_VERSION
     } else {
-        VERSION
+        PLATES_VERSION
     };
     let mut v = json!({
         "format": FORMAT,
@@ -150,6 +167,7 @@ pub fn to_json(p: &Project) -> String {
             "shield_distance": p.dual.shield_distance,
         },
         "quality": p.quality.map(quality_name),
+        "process_preset": p.process_preset,
         "settings": settings_json(&p.settings),
         "objects": objects,
         "layer_events": p
@@ -166,6 +184,9 @@ pub fn to_json(p: &Project) -> String {
             .iter()
             .map(|plate| json!({ "objects": objects_json(plate) }))
             .collect();
+    }
+    if let Some(design) = &p.design {
+        v["design"] = design.clone();
     }
     serde_json::to_string_pretty(&v).unwrap_or_default()
 }
@@ -313,6 +334,10 @@ fn project_from(v: &Value) -> Result<Project, String> {
         .get("quality")
         .and_then(|q| q.as_str())
         .and_then(Quality::parse);
+    let process_preset = v
+        .get("process_preset")
+        .and_then(|n| n.as_str())
+        .map(String::from);
 
     // The objects of one plate (`plate` counts from 1, for messages).
     let read_objects = |list: Option<&Value>, plate: usize| -> Result<Vec<PlacedObject>, String> {
@@ -326,7 +351,7 @@ fn project_from(v: &Value) -> Result<Project, String> {
             let data = o.get("mesh").and_then(|m| m.as_str()).unwrap_or("");
             let mesh = base64_decode(data)
                 .and_then(|b| mesh_from_bytes(&b))
-                .map(|triangles| Mesh { triangles })
+                .map(Mesh::new)
                 .filter(Mesh::is_finite)
                 .ok_or_else(|| match plate {
                     1 => format!("Object {} in the project is damaged.", i + 1),
@@ -335,7 +360,7 @@ fn project_from(v: &Value) -> Result<Project, String> {
                         i + 1
                     ),
                 })?;
-            if mesh.triangles.is_empty() {
+            if mesh.triangles().is_empty() {
                 continue;
             }
             let mut obj = PlacedObject::new(
@@ -378,6 +403,18 @@ fn project_from(v: &Value) -> Result<Project, String> {
                 .flatten()
                 .filter_map(crate::modifier::Modifier::from_json)
                 .collect();
+            obj.source = o.get("source_design").and_then(|s| {
+                Some(Source {
+                    plate: text_of(s, "plate")?.parse().ok()?,
+                    body: text_of(s, "body")?.parse().ok()?,
+                    shape: 0,
+                })
+            });
+            obj.design_print = o
+                .get("source_design")
+                .and_then(|s| s.get("print"))
+                .map(crate::overrides::Overrides::from_json)
+                .unwrap_or_default();
             objects.push(obj);
         }
         Ok(objects)
@@ -418,11 +455,13 @@ fn project_from(v: &Value) -> Result<Project, String> {
         filament,
         settings,
         quality,
+        process_preset,
         objects,
         more_plates,
         device,
         dual,
         layer_events,
+        design: v.get("design").filter(|d| !d.is_null()).cloned(),
     })
 }
 
@@ -549,7 +588,7 @@ pub fn with_project_extension(path: PathBuf) -> PathBuf {
     PathBuf::from(name)
 }
 
-fn mesh_bytes(tris: &[Triangle]) -> Vec<u8> {
+pub(crate) fn mesh_bytes(tris: &[Triangle]) -> Vec<u8> {
     let mut out = Vec::with_capacity(tris.len() * 36);
     for t in tris {
         for v in t {
@@ -561,7 +600,7 @@ fn mesh_bytes(tris: &[Triangle]) -> Vec<u8> {
     out
 }
 
-fn mesh_from_bytes(b: &[u8]) -> Option<Vec<Triangle>> {
+pub(crate) fn mesh_from_bytes(b: &[u8]) -> Option<Vec<Triangle>> {
     if !b.len().is_multiple_of(36) {
         return None;
     }
@@ -626,6 +665,7 @@ mod tests {
             filament,
             settings,
             quality: None,
+            process_preset: Some("Strong".into()),
             objects: vec![cube, tube],
             more_plates: Vec::new(),
             device: Some(FoundPrinter {
@@ -655,6 +695,7 @@ mod tests {
                     kind: LayerEventKind::Pause,
                 },
             ],
+            design: None,
         }
     }
 
@@ -684,6 +725,7 @@ mod tests {
         let older = v.to_string();
         assert_eq!(from_json(&older).unwrap().objects[0].extruder, 1);
         assert_eq!(back.quality, None);
+        assert_eq!(back.process_preset.as_deref(), Some("Strong"));
         assert_eq!(back.objects.len(), 2);
         let (a, b) = (&back.objects[0], &p.objects[0]);
         assert_eq!(
@@ -691,12 +733,13 @@ mod tests {
             (b.name.as_str(), b.x, b.y, b.rotation, b.scale)
         );
         assert_eq!(
-            a.mesh.triangles, b.mesh.triangles,
+            a.mesh.triangles(),
+            b.mesh.triangles(),
             "shapes are stored exactly"
         );
         assert_eq!(
-            back.objects[1].mesh.triangles.len(),
-            p.objects[1].mesh.triangles.len()
+            back.objects[1].mesh.triangles().len(),
+            p.objects[1].mesh.triangles().len()
         );
         let d = back.device.unwrap();
         assert_eq!(
@@ -975,6 +1018,26 @@ mod tests {
     }
 
     #[test]
+    fn test_older_projects_have_no_design_settings() {
+        let mut p = sample();
+        p.objects[0].source = Some(Source {
+            plate: "p1".parse().unwrap(),
+            body: "b2".parse().unwrap(),
+            shape: 0,
+        });
+        let older = to_json(&p);
+        assert!(!older.contains("\"print\""));
+        let back = from_json(&older).unwrap();
+        assert!(back.objects[0].design_print.is_empty());
+        assert_eq!(to_json(&back), older);
+        let walls = crate::settings_registry::Value::Count(5);
+        p.objects[0].design_print.set("walls", walls);
+        let back = from_json(&to_json(&p)).unwrap();
+        assert_eq!(back.objects[0].design_print, p.objects[0].design_print);
+        assert_eq!(back.objects[0].source, p.objects[0].source);
+    }
+
+    #[test]
     fn test_project_object_overrides_round_trip() {
         use crate::settings_registry::Value as SettingValue;
         let mut p = sample();
@@ -1128,6 +1191,20 @@ mod tests {
     }
 
     #[test]
+    fn test_only_a_project_with_a_design_is_written_as_version_3() {
+        let mut p = sample();
+        let v: Value = serde_json::from_str(&to_json(&p)).unwrap();
+        assert!(v.get("design").is_none());
+        p.design = Some(json!({"version": 1, "anything": [1, 2]}));
+        let text = to_json(&p);
+        let v: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(v["version"], json!(3));
+        let back = opened_from_json(&text).unwrap();
+        assert!(!back.is_from_newer_version());
+        assert_eq!(back.project.design, p.design);
+    }
+
+    #[test]
     fn test_project_three_plates_round_trip() {
         use crate::model::Mesh;
         let mut p = sample();
@@ -1158,7 +1235,7 @@ mod tests {
             assert_eq!(names(got), names(want));
             for (a, b) in got.iter().zip(want) {
                 assert_eq!((a.x, a.y, a.scale), (b.x, b.y, b.scale));
-                assert_eq!(a.mesh.triangles.len(), b.mesh.triangles.len());
+                assert_eq!(a.mesh.triangles().len(), b.mesh.triangles().len());
             }
         }
         // One plate: the file is as before (no plates list, version 1), and an old file

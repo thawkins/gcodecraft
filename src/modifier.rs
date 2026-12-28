@@ -110,22 +110,12 @@ impl Modifier {
     pub fn triangles(&self, x: f32, y: f32) -> Vec<Triangle> {
         let mesh = match self.shape {
             ModifierShape::Box => Mesh::cube(self.size),
-            ModifierShape::Cylinder => {
-                let mut m = Mesh::cylinder(0.5, 0.5, 1.0, 48);
-                stretch(&mut m, self.size);
-                m
-            }
-            ModifierShape::Sphere => {
-                let mut m = unit_sphere(24, 16);
-                stretch(&mut m, self.size);
-                m
-            }
+            // These are one unit across and one tall.
+            ModifierShape::Cylinder => Mesh::cylinder(0.5, 0.5, 1.0, 48).stretched(self.size),
+            ModifierShape::Sphere => unit_sphere(24, 16).stretched(self.size),
         };
         let shift = Vec3::new(x + self.at.x, y + self.at.y, self.at.z);
-        mesh.triangles
-            .iter()
-            .map(|t| t.map(|v| v + shift))
-            .collect()
+        mesh.moved(shift).into_triangles()
     }
 
     /// The modifier as the slicer takes it, for a part centred on (x, y).
@@ -197,15 +187,6 @@ impl Modifier {
     }
 }
 
-/// Scales a mesh one unit across (and one tall, from z = 0) to `size`.
-fn stretch(m: &mut Mesh, size: Vec3) {
-    for t in &mut m.triangles {
-        for v in t.iter_mut() {
-            *v = Vec3::new(v.x * size.x, v.y * size.y, v.z * size.z);
-        }
-    }
-}
-
 /// A sphere one unit across, resting on z = 0: `around` segments round, `up` bands
 /// from the bottom pole to the top one, faces pointing out.
 fn unit_sphere(around: usize, up: usize) -> Mesh {
@@ -233,7 +214,7 @@ fn unit_sphere(around: usize, up: usize) -> Mesh {
             }
         }
     }
-    Mesh { triangles }
+    Mesh::new(triangles)
 }
 
 #[cfg(test)]

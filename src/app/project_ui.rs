@@ -1,6 +1,7 @@
 //! Projects in the window: the File menu (New, Open, Save, Save As), the question about
 //! unsaved changes, and the window title showing the project's name.
 
+use super::design_ui::DesignTab;
 use super::*;
 use crate::project::{self, Project};
 
@@ -70,6 +71,7 @@ impl GcodeCraftApp {
                     self.can_undo(),
                     egui::Button::new("Undo              Ctrl+Z"),
                 )
+                .on_hover_text(self.undo_name())
                 .clicked()
             {
                 self.undo();
@@ -80,10 +82,14 @@ impl GcodeCraftApp {
                     self.can_redo(),
                     egui::Button::new("Redo              Ctrl+Y"),
                 )
+                .on_hover_text(self.redo_name())
                 .clicked()
             {
                 self.redo();
                 ui.close();
+            }
+            if self.mode == Mode::Design {
+                self.design_edit_entries(ui);
             }
         });
     }
@@ -133,14 +139,27 @@ impl GcodeCraftApp {
         }
     }
 
-    /// True when the plate or settings changed since the project was last saved or opened.
+    /// True when the plate, settings or design changed since the project was last saved or
+    /// opened.
     pub(super) fn has_unsaved_changes(&self) -> bool {
-        self.project_fingerprint() != self.saved_fingerprint
+        self.design.is_changed() || self.project_fingerprint() != self.saved_fingerprint
+    }
+
+    /// Whether to ask before the project is replaced or the window closes. Settings alone
+    /// are not worth asking about.
+    pub(super) fn has_work_to_lose(&self) -> bool {
+        self.has_unsaved_changes() && (self.design.is_changed() || self.any_plate_has_objects())
+    }
+
+    /// Notes that the project file holds everything as it is now.
+    fn mark_saved(&mut self) {
+        self.saved_fingerprint = self.project_fingerprint();
+        self.design.mark_saved();
     }
 
     /// Runs `action`, first asking about unsaved changes if there are any.
     pub(super) fn request(&mut self, action: ProjectAction) {
-        if self.has_unsaved_changes() && self.any_plate_has_objects() {
+        if self.has_work_to_lose() {
             self.pending_project = Some(action);
         } else {
             self.run(action);
@@ -173,7 +192,8 @@ impl GcodeCraftApp {
         self.reset_history();
         self.project_path = None;
         self.mode = Mode::Prepare;
-        self.saved_fingerprint = self.project_fingerprint();
+        self.design = DesignTab::default();
+        self.mark_saved();
         self.status = "New project.".into();
         self.update_title();
     }
@@ -186,11 +206,13 @@ impl GcodeCraftApp {
             filament: self.filament.clone(),
             settings: self.settings.clone(),
             quality: self.quality,
+            process_preset: self.process_preset.clone(),
             objects: plates.next().unwrap_or_default(),
             more_plates: plates.collect(),
             device: self.device.current_device(),
             dual: self.dual.clone(),
             layer_events: self.layer_events.clone(),
+            design: self.design.to_save(),
         }
     }
 
@@ -216,7 +238,7 @@ impl GcodeCraftApp {
         self.apply_project(opened.project);
         self.reset_history();
         self.project_path = Some(path.to_path_buf());
-        self.saved_fingerprint = self.project_fingerprint();
+        self.mark_saved();
         self.status = format!("Opened {}.", display_name(path));
         if let Some(version) = newer {
             self.status = format!(
@@ -234,6 +256,14 @@ impl GcodeCraftApp {
                     project::VERSION
                 ),
             );
+        } else if let Some(why) = self.design.unread() {
+            let text = format!(
+                "The design in {} could not be read. {why}\n\nEverything else was opened. \
+                 The design stays in the project, also when you save it, until you start a \
+                 new one on the Design tab.",
+                display_name(path)
+            );
+            self.device.show_alert("Could not read the design", text);
         }
         self.update_title();
     }
@@ -250,9 +280,11 @@ impl GcodeCraftApp {
         self.quality = p
             .quality
             .or_else(|| Quality::ALL.into_iter().find(|q| q.matches(&self.settings)));
+        self.process_preset = p.process_preset;
         self.cancel_slice();
         self.objects = p.objects;
         self.set_more_plates(p.more_plates);
+        self.design = DesignTab::open(p.design);
         self.refresh_plate();
         self.selected = None;
         self.drag = Drag::None;
@@ -303,8 +335,11 @@ impl GcodeCraftApp {
             Ok(()) => {
                 self.recent.add(path);
                 self.project_path = Some(path.to_path_buf());
-                self.saved_fingerprint = self.project_fingerprint();
+                self.mark_saved();
                 self.status = format!("Saved {}.", display_name(path));
+                if self.design.is_drawing_waiting() {
+                    self.status += " A pocket is still being cut: save again when it is done.";
+                }
                 self.update_title();
             }
             Err(e) => self.device.show_alert("Could not save the project", e),
@@ -321,12 +356,25 @@ impl GcodeCraftApp {
             .send_viewport_cmd(egui::ViewportCommand::Title(title));
     }
 
+    /// Whether "Save changes?" is open.
+    pub(super) fn is_asking_to_save(&self) -> bool {
+        self.pending_project.is_some() || self.close_requested
+    }
+
     /// "Save changes?" before New or Open replaces a plate that hasn't been saved.
     pub(super) fn discard_dialog(&mut self, ctx: &egui::Context) {
-        if self.pending_project.is_none() && !self.close_requested {
+        if !self.is_asking_to_save() {
             return;
         }
-        let action = self.pending_project.clone();
+        // Closing the window goes before a New or Open that was still waiting.
+        let action = match self.close_requested {
+            true => None,
+            false => self.pending_project.clone(),
+        };
+        let discard = match action {
+            Some(_) => "Don't save",
+            None => "Quit without saving",
+        };
         let mut answer: Option<u8> = None;
         egui::Modal::new(egui::Id::new("unsaved_changes"))
             .frame(crate::widgets::dialog_frame(ctx))
@@ -334,19 +382,21 @@ impl GcodeCraftApp {
                 ui.set_width(380.0);
                 ui.heading("Save changes?");
                 ui.add_space(6.0);
-                ui.label("The plate or settings have changed since the project was last saved.");
+                ui.label("The project has changed since it was last saved.");
                 ui.add_space(10.0);
                 ui.horizontal(|ui| {
+                    // A pocket that is still being cut would be left out of the file.
+                    let ready = !self.design.is_drawing_waiting();
+                    let save = egui::Button::new(RichText::new("Save").color(Color32::WHITE))
+                        .fill(theme::ACCENT_DARK);
                     if ui
-                        .add(
-                            egui::Button::new(RichText::new("Save").color(Color32::WHITE))
-                                .fill(theme::ACCENT_DARK),
-                        )
+                        .add_enabled(ready, save)
+                        .on_disabled_hover_text("A pocket is still being cut. Wait a moment.")
                         .clicked()
                     {
                         answer = Some(0);
                     }
-                    if ui.button("Don't save").clicked() {
+                    if ui.button(discard).clicked() {
                         answer = Some(1);
                     }
                     if ui.button("Cancel").clicked() {

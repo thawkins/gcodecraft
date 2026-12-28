@@ -84,7 +84,7 @@ pub fn cut(triangles: &[Triangle], z: f32) -> (Mesh, Mesh) {
         lid.iter()
             .map(|t| [t[0], t[2], t[1]].map(|p| Vec3::new(p.x, p.y, z))),
     );
-    (Mesh { triangles: lower }, Mesh { triangles: upper })
+    (Mesh::new(lower), Mesh::new(upper))
 }
 
 /// `z`, moved up a little while any corner lies (almost) on it.
@@ -312,7 +312,7 @@ mod tests {
 
     /// Signed volume; positive when the faces point outwards.
     fn volume(m: &Mesh) -> f32 {
-        m.triangles
+        m.triangles()
             .iter()
             .map(|t| t[0].dot(t[1].cross(t[2])) / 6.0)
             .sum()
@@ -322,7 +322,7 @@ mod tests {
     fn closed(m: &Mesh) -> bool {
         let k = |v: Vec3| (v.x.to_bits(), v.y.to_bits(), v.z.to_bits());
         let mut count: HashMap<_, i32> = HashMap::new();
-        for t in &m.triangles {
+        for t in m.triangles() {
             for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
                 *count.entry((k(a), k(b))).or_default() += 1;
             }
@@ -338,25 +338,25 @@ mod tests {
 
     #[test]
     fn test_cut_cube_at_half_height_gives_two_closed_halves() {
-        let (lower, upper) = cut(&cube().triangles, 10.0);
+        let (lower, upper) = cut(cube().triangles(), 10.0);
         assert!(closed(&lower) && closed(&upper));
         assert!((volume(&lower) - 4000.0).abs() < 0.5, "{}", volume(&lower));
         assert!((volume(&upper) - 4000.0).abs() < 0.5, "{}", volume(&upper));
-        assert!(lower.triangles.iter().flatten().all(|v| v.z <= 10.0));
-        assert!(upper.triangles.iter().flatten().all(|v| v.z >= 10.0));
+        assert!(lower.triangles().iter().flatten().all(|v| v.z <= 10.0));
+        assert!(upper.triangles().iter().flatten().all(|v| v.z >= 10.0));
     }
 
     #[test]
     fn test_cut_tube_caps_are_rings() {
         let tube = SampleShape::Tube.mesh();
         let whole = volume(&tube);
-        let (lower, upper) = cut(&tube.triangles, 10.0);
+        let (lower, upper) = cut(tube.triangles(), 10.0);
         assert!(closed(&lower) && closed(&upper));
         let sum = volume(&lower) + volume(&upper);
         assert!((sum - whole).abs() < 0.01 * whole, "{sum} vs {whole}");
         // The cap is a ring: its area is the outer disc less the inner one.
         let cap_area: f32 = lower
-            .triangles
+            .triangles()
             .iter()
             .filter(|t| t.iter().all(|v| (v.z - 10.0).abs() < 1e-4))
             .map(|t| (t[1] - t[0]).cross(t[2] - t[0]).z / 2.0)
@@ -370,16 +370,10 @@ mod tests {
 
     #[test]
     fn test_cut_two_parts_and_a_plane_through_corners() {
-        let mut two = cube();
-        let other: Vec<Triangle> = cube()
-            .triangles
-            .iter()
-            .map(|t| t.map(|v| v + Vec3::new(40.0, 0.0, 0.0)))
-            .collect();
-        two.triangles.extend(other);
+        let two = Mesh::joined([cube(), cube().moved(Vec3::new(40.0, 0.0, 0.0))]);
         // At z = 20 the plane passes the cubes' top corners.
         for z in [5.0, 20.0, 0.0] {
-            let (lower, upper) = cut(&two.triangles, z);
+            let (lower, upper) = cut(two.triangles(), z);
             assert!(closed(&lower), "z {z}");
             assert!(closed(&upper), "z {z}");
             let sum = volume(&lower) + volume(&upper);
@@ -389,9 +383,9 @@ mod tests {
 
     #[test]
     fn test_cut_above_the_part_keeps_it_whole() {
-        let (lower, upper) = cut(&cube().triangles, 30.0);
-        assert!(upper.triangles.is_empty());
-        assert_eq!(lower.triangles, cube().triangles);
+        let (lower, upper) = cut(cube().triangles(), 30.0);
+        assert!(upper.triangles().is_empty());
+        assert_eq!(lower.triangles(), cube().triangles());
     }
 
     #[test]
@@ -427,7 +421,7 @@ mod tests {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/models/XYZ.stl");
         let m = Mesh::load(&path).unwrap().recentred();
         assert!(closed(&m));
-        let (lower, upper) = cut(&m.triangles, 12.5);
+        let (lower, upper) = cut(m.triangles(), 12.5);
         assert!(closed(&lower) && closed(&upper));
         let sum = volume(&lower) + volume(&upper);
         assert!((sum - volume(&m)).abs() < 1.0, "{sum}");

@@ -30,6 +30,21 @@ impl Vec3 {
         self.dot(self).sqrt()
     }
 
+    /// Turned about the origin by these degrees about X, then Y, then Z.
+    pub fn turned(self, degrees: Self) -> Self {
+        let (sx, cx) = degrees.x.to_radians().sin_cos();
+        let (sy, cy) = degrees.y.to_radians().sin_cos();
+        let (sz, cz) = degrees.z.to_radians().sin_cos();
+        let v = Self::new(self.x, self.y * cx - self.z * sx, self.y * sx + self.z * cx);
+        let v = Self::new(v.x * cy + v.z * sy, v.y, -v.x * sy + v.z * cy);
+        Self::new(v.x * cz - v.y * sz, v.x * sz + v.y * cz, v.z)
+    }
+
+    /// Each of X, Y and Z multiplied by its own factor.
+    pub fn stretched(self, by: Self) -> Self {
+        Self::new(self.x * by.x, self.y * by.y, self.z * by.z)
+    }
+
     pub fn normalized(self) -> Self {
         let len = self.length();
         if len > 1e-12 {
@@ -115,6 +130,26 @@ impl Bounds {
 
     pub fn is_valid(&self) -> bool {
         self.min.x <= self.max.x
+    }
+
+    /// The box moved by this much. An invalid one stays as it is.
+    pub fn moved(&self, by: Vec3) -> Self {
+        if !self.is_valid() {
+            return *self;
+        }
+        Self {
+            min: self.min + by,
+            max: self.max + by,
+        }
+    }
+
+    /// The box stretched by these factors, which mirror it when they are negative. An
+    /// invalid one stays as it is.
+    pub fn stretched(&self, by: Vec3) -> Self {
+        if !self.is_valid() {
+            return *self;
+        }
+        Self::of([self.min.stretched(by), self.max.stretched(by)])
     }
 
     pub fn size(&self) -> Vec3 {

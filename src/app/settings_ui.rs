@@ -269,7 +269,7 @@ pub(super) fn apply_override_edit(
 /// The rows of `overrides`, by section, each with a button back to the value in
 /// `under`, then a list to add another of the `allowed` settings. `id` keeps two
 /// editors' widgets apart.
-fn overrides_editor(
+pub(super) fn overrides_editor(
     ui: &mut Ui,
     id: &str,
     overrides: &overrides::Overrides,

@@ -40,6 +40,12 @@ pub(super) fn variable_walls(outline: &[Polygon], walls: u32, lw: f32) -> Vec<To
     out
 }
 
+/// The lines down the middle of `outline`, an area narrower than two walls, each as wide
+/// as the area is there.
+pub(super) fn centre_lines(outline: &[Polygon], lw: f32) -> Vec<ToolPath> {
+    Field::new(outline, 1, lw).centre_lines(1, lw)
+}
+
 /// Where a wall stops because the part gets too thin and a centre line takes over, the
 /// wall's end is carried on to the centre line's nearest end (within 1.5 line widths),
 /// so no notch is left between them.
@@ -769,8 +775,9 @@ mod tests {
     /// Coverage of normal walls with gap fill on the same shape, to compare with.
     fn normal_coverage(shape: &[Point2], lw: f32) -> f32 {
         let s = crate::profiles::PrintSettings::default();
-        let mut plain = super::super::wall_paths(&[shape.to_vec()], 5, 2, lw, &s);
-        plain.extend(super::super::gap_fill_paths(&[shape.to_vec()], 2, lw, 0.15));
+        let area = super::super::Area::of(&[shape.to_vec()]);
+        let mut plain = super::super::wall_paths(&area, 5, 2, lw, &s);
+        plain.extend(super::super::gap_fill_paths(&area, 2, lw));
         coverage(shape, &plain, 2, lw, lw * 0.25)
     }
 
@@ -807,7 +814,8 @@ mod tests {
         // round the small inner wall, which normal walls leave too (they cover 82 %).
         let covered = coverage(&tooth, &paths, 2, lw, lw * 0.25);
         assert!(covered > 0.94, "covered {covered}");
-        assert!(covered > normal_coverage(&tooth, lw) + 0.1);
+        // Normal walls with gap fill keep up.
+        assert!(normal_coverage(&tooth, lw) > 0.95);
     }
 
     #[test]
@@ -817,7 +825,8 @@ mod tests {
         assert!(!paths.is_empty());
         let covered = coverage(&wedge(), &paths, 2, lw, lw * 0.25);
         assert!(covered > 0.98, "covered {covered}");
-        assert!(covered > normal_coverage(&wedge(), lw) + 0.1);
+        // Normal walls with gap fill keep up.
+        assert!(normal_coverage(&wedge(), lw) > 0.98);
         // Every line is inside the wedge and within the allowed widths.
         for p in &paths {
             let wd = p.width.unwrap_or(lw);

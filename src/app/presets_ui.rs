@@ -24,12 +24,53 @@ impl GcodeCraftApp {
         self.filaments = list;
     }
 
-    /// The person's own process preset whose settings are the current ones, if any.
+    /// The person's own process preset in use: the one that was picked, also once its
+    /// settings have been edited, or else one whose settings are the current ones.
     pub(super) fn current_process_preset(&self) -> Option<&ProcessPreset> {
-        self.presets
-            .processes
-            .iter()
-            .find(|p| p.settings == self.settings)
+        let own = &self.presets.processes;
+        let picked = self.process_preset.as_ref();
+        picked
+            .and_then(|name| own.iter().find(|p| p.name == *name))
+            .or_else(|| {
+                let same = own.iter().find(|p| p.settings == self.settings);
+                same.filter(|_| self.quality.is_none())
+            })
+    }
+
+    /// Whether the settings differ from the person's own preset they started from.
+    pub(super) fn process_preset_is_edited(&self) -> bool {
+        self.current_process_preset()
+            .is_some_and(|p| p.settings != self.settings)
+    }
+
+    /// The name shown for the process settings: a preset, marked when it was edited, a
+    /// quality, or "Custom".
+    pub(super) fn process_shown(&self) -> String {
+        match (self.current_process_preset(), self.quality) {
+            (Some(p), _) if p.settings != self.settings => format!("{} (edited)", p.name),
+            (Some(p), _) => p.name.clone(),
+            (None, Some(q)) => q.label().to_string(),
+            (None, None) => "Custom".to_string(),
+        }
+    }
+
+    /// Changes the print settings. A preset of the person's own stays selected; a quality
+    /// stays only while the settings are still its own.
+    pub(super) fn edit_settings(&mut self, change: impl FnOnce(&mut PrintSettings)) {
+        let own = self.current_process_preset().map(|p| p.name.clone());
+        let before = self.settings.clone();
+        change(&mut self.settings);
+        if self.settings != before {
+            self.process_preset = own;
+            self.quality = Quality::ALL.into_iter().find(|q| q.matches(&self.settings));
+        }
+    }
+
+    /// Puts a built-in quality in place.
+    pub(super) fn pick_quality(&mut self, quality: Quality) {
+        quality.apply(&mut self.settings);
+        self.quality = Some(quality);
+        self.process_preset = None;
     }
 
     /// Puts the process preset `name`'s settings in place.
@@ -37,7 +78,38 @@ impl GcodeCraftApp {
         if let Some(p) = self.presets.processes.iter().find(|p| p.name == name) {
             self.settings = p.settings.clone();
             self.quality = Quality::ALL.into_iter().find(|q| q.matches(&self.settings));
+            self.process_preset = Some(name.to_string());
         }
+    }
+
+    /// Keeps the edits in the preset they were made to.
+    fn save_preset_changes(&mut self) {
+        if let Some(name) = self.current_process_preset().map(|p| p.name.clone()) {
+            self.save_preset(PresetKind::Process, &name);
+        }
+    }
+
+    /// Goes back to the preset as it was saved.
+    fn undo_preset_changes(&mut self) {
+        if let Some(name) = self.current_process_preset().map(|p| p.name.clone()) {
+            self.apply_process_preset(&name);
+        }
+    }
+
+    /// Deletes the named preset; the settings in use stay as they are.
+    fn delete_preset(&mut self, kind: PresetKind, name: &str) {
+        let result = match kind {
+            PresetKind::Filament => self.presets.delete_filament(name),
+            PresetKind::Process => {
+                self.process_preset = None;
+                self.presets.delete_process(name)
+            }
+        };
+        self.status = match result {
+            Ok(()) => format!("Deleted the preset \"{name}\"."),
+            Err(e) => e,
+        };
+        self.refresh_filaments();
     }
 
     /// Whether the selected filament is one of the person's own.
@@ -60,7 +132,9 @@ impl GcodeCraftApp {
                     self.filament.name = name.trim().to_string();
                 })
             }
-            PresetKind::Process => self.presets.save_process(name, &self.settings),
+            PresetKind::Process => self.presets.save_process(name, &self.settings).map(|()| {
+                self.process_preset = Some(name.trim().to_string());
+            }),
         };
         self.status = match result {
             Ok(()) => format!("Saved the preset \"{}\".", name.trim()),
@@ -99,6 +173,24 @@ impl GcodeCraftApp {
                 return;
             }
         }
+        if kind == PresetKind::Process && self.process_preset_is_edited() {
+            ui.horizontal_wrapped(|ui| {
+                if ui
+                    .small_button("Save changes")
+                    .on_hover_text("Keep the changed settings in this preset")
+                    .clicked()
+                {
+                    self.save_preset_changes();
+                }
+                if ui
+                    .small_button("Undo changes")
+                    .on_hover_text("Go back to this preset as it was saved")
+                    .clicked()
+                {
+                    self.undo_preset_changes();
+                }
+            });
+        }
         ui.horizontal_wrapped(|ui| {
             if ui
                 .small_button("Save as preset…")
@@ -117,15 +209,7 @@ impl GcodeCraftApp {
                     .on_hover_text(format!("Remove your preset \"{name}\""))
                     .clicked()
                 {
-                    let result = match kind {
-                        PresetKind::Filament => self.presets.delete_filament(&name),
-                        PresetKind::Process => self.presets.delete_process(&name),
-                    };
-                    self.status = match result {
-                        Ok(()) => format!("Deleted the preset \"{name}\"."),
-                        Err(e) => e,
-                    };
-                    self.refresh_filaments();
+                    self.delete_preset(kind, &name);
                 }
             }
             if kind == PresetKind::Process {
@@ -209,7 +293,7 @@ mod tests {
             app.current_process_preset().map(|p| p.name.as_str()),
             Some("Strong")
         );
-        app.settings = PrintSettings::default();
+        app.pick_quality(Quality::Standard);
         assert!(app.current_process_preset().is_none());
         app.apply_process_preset("Strong");
         assert_eq!(app.settings.walls, 5);
@@ -219,5 +303,90 @@ mod tests {
         app.save_preset(PresetKind::Filament, "PETG");
         assert!(app.status.contains("built-in"), "{}", app.status);
         assert_eq!(app.filaments.len(), built_in + 1);
+    }
+
+    /// The text drawn by one frame of the process part of the Prepare panel.
+    fn process_panel_texts(app: &mut GcodeCraftApp) -> Vec<String> {
+        let ctx = egui::Context::default();
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            app.process_profile_picker(ui);
+        });
+        out.textures_delta.clear();
+        let texts = out.shapes.iter().filter_map(|s| match &s.shape {
+            egui::Shape::Text(t) => Some(t.galley.text().to_owned()),
+            _ => None,
+        });
+        texts.collect()
+    }
+
+    #[test]
+    fn test_editing_a_saved_process_preset_keeps_it_selected() {
+        let mut app = GcodeCraftApp::for_tests();
+        app.settings.walls = 5;
+        app.save_preset(PresetKind::Process, "PLA_Wood");
+        app.edit_settings(|s| s.walls = 7);
+        let shown = process_panel_texts(&mut app);
+        assert!(
+            shown.contains(&"PLA_Wood (edited)".to_string()),
+            "{shown:?}"
+        );
+        assert!(shown.contains(&"Save changes".to_string()), "{shown:?}");
+        // The saved preset itself changes only when asked to.
+        assert_eq!(app.presets.processes[0].settings.walls, 5);
+
+        app.undo_preset_changes();
+        assert_eq!(app.settings.walls, 5);
+        let shown = process_panel_texts(&mut app);
+        assert!(shown.contains(&"PLA_Wood".to_string()), "{shown:?}");
+        assert!(!shown.contains(&"Save changes".to_string()), "{shown:?}");
+
+        app.edit_settings(|s| s.walls = 7);
+        app.save_preset_changes();
+        assert_eq!(app.presets.processes[0].settings.walls, 7);
+        assert_eq!(app.presets.processes.len(), 1);
+        let shown = process_panel_texts(&mut app);
+        assert!(shown.contains(&"PLA_Wood".to_string()), "{shown:?}");
+    }
+
+    #[test]
+    fn test_an_edited_preset_stays_when_it_happens_to_match_a_quality() {
+        let mut app = GcodeCraftApp::for_tests();
+        app.settings.walls = 5;
+        app.save_preset(PresetKind::Process, "Strong");
+        app.edit_settings(|s| *s = Quality::Draft.settings());
+        assert_eq!(app.process_shown(), "Strong (edited)");
+    }
+
+    #[test]
+    fn test_custom_is_shown_only_without_a_saved_preset() {
+        let mut app = GcodeCraftApp::for_tests();
+        assert_eq!(app.process_shown(), Quality::Standard.label());
+        app.edit_settings(|s| s.walls = 7);
+        assert_eq!(app.process_shown(), "Custom");
+        app.save_preset(PresetKind::Process, "Strong");
+        assert_eq!(app.process_shown(), "Strong");
+        app.edit_settings(|s| s.walls = 8);
+        app.delete_preset(PresetKind::Process, "Strong");
+        assert_eq!(app.process_shown(), "Custom");
+    }
+
+    #[test]
+    fn test_undo_and_projects_remember_the_edited_preset() {
+        let mut app = GcodeCraftApp::for_tests();
+        app.settings.walls = 5;
+        app.save_preset(PresetKind::Process, "Strong");
+        app.edit_settings(|s| s.walls = 7);
+        let (state, project) = (app.capture(), app.current_project());
+        app.pick_quality(Quality::Fine);
+        assert_eq!(app.process_shown(), Quality::Fine.label());
+        app.restore(state);
+        assert_eq!(app.process_shown(), "Strong (edited)");
+        app.pick_quality(Quality::Fine);
+        app.apply_project(project.clone());
+        assert_eq!(app.process_shown(), "Strong (edited)");
+        // On a computer without that preset there is no name to show.
+        app.presets.processes.clear();
+        app.apply_project(project);
+        assert_eq!(app.process_shown(), "Custom");
     }
 }

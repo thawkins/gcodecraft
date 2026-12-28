@@ -8,6 +8,11 @@ slow-timeout = { period = "15s", terminate-after = 4 }
 # Show every failure, not only the first.
 fail-fast = false
 
+# It measures how long the work takes, so nothing else may run beside it.
+[[profile.default.overrides]]
+filter = 'test(large_operands)'
+threads-required = "num-test-threads"
+
 [profile.ci]
 # For automated runs: retry once to tell a flaky network test from a real failure,
 # and write a JUnit report to target/nextest/ci/junit.xml.

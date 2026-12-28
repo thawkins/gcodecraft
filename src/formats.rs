@@ -1,9 +1,10 @@
-//! Reading OBJ and 3MF model files (STL lives in model.rs).
+//! Reading OBJ and 3MF model files (reading STL lives in model.rs), and writing all three.
 
+use crate::design::kernel::indexed;
 use crate::geometry::Vec3;
 use crate::model::{Mesh, Triangle};
 use std::collections::HashMap;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::Path;
 
 /// Wavefront OBJ: `v x y z` vertices and `f a b c ...` faces (indices may be `a/b/c`
@@ -43,10 +44,21 @@ pub fn parse_obj(text: &str) -> Result<Mesh, String> {
     if triangles.is_empty() {
         return Err("The OBJ file has no faces in it.".into());
     }
-    Ok(Mesh { triangles })
+    Ok(Mesh::new(triangles))
 }
 
+/// Everything in a 3MF file as one mesh.
 pub fn load_3mf(path: &Path) -> Result<Mesh, String> {
+    load_3mf_objects(path).map(as_one)
+}
+
+fn as_one(objects: Vec<(String, Mesh)>) -> Mesh {
+    Mesh::joined(objects.into_iter().map(|(_, m)| m))
+}
+
+/// The objects a 3MF file places on the plate, each with its name (empty when it has none)
+/// and its mesh in place.
+pub fn load_3mf_objects(path: &Path) -> Result<Vec<(String, Mesh)>, String> {
     let file = std::fs::File::open(path).map_err(|e| format!("Could not read the file: {e}"))?;
     let mut zip = zip::ZipArchive::new(file)
         .map_err(|_| "This 3MF file isn't a valid package.".to_string())?;
@@ -75,7 +87,11 @@ pub fn load_3mf(path: &Path) -> Result<Mesh, String> {
         .or_else(|| parts.keys().min())
         .cloned()
         .ok_or("The 3MF file has no model inside.")?;
-    parse_3mf_package(&root, &parts)
+    let objects = parse_3mf_objects(&root, &parts)?;
+    if objects.iter().any(|(_, mesh)| !mesh.is_finite()) {
+        return Err("The model has corrupt coordinates (not a number or infinite).".into());
+    }
+    Ok(objects)
 }
 
 /// Package part names compared without a leading "/" and without case.
@@ -164,6 +180,8 @@ struct ModelPart {
     /// Millimetres per model unit, from `<model unit="…">` (None when not given: mm).
     mm_per_unit: Option<f32>,
     meshes: HashMap<String, Vec<Triangle>>,
+    /// Object id → its name, for objects that have one.
+    names: HashMap<String, String>,
     /// Object id → its components: (part the child lives in, child object id, transform).
     components: HashMap<String, Vec<(Option<String>, String, Transform)>>,
     /// Build items: (object id, transform).
@@ -200,6 +218,9 @@ fn parse_part(xml: &str) -> ModelPart {
             "model" => part.mm_per_unit = attr(&t, "unit").and_then(mm_per_unit),
             "object" => {
                 current = attr(&t, "id").map(str::to_string);
+                if let (Some(id), Some(name)) = (&current, attr(&t, "name")) {
+                    part.names.insert(id.clone(), unescape(name));
+                }
                 verts.clear();
             }
             "vertex" => {
@@ -247,9 +268,18 @@ fn parse_part(xml: &str) -> ModelPart {
     part
 }
 
+/// Reads a whole 3MF package as one mesh.
+#[cfg(test)]
+pub fn parse_3mf_package(root: &str, parts: &HashMap<String, String>) -> Result<Mesh, String> {
+    parse_3mf_objects(root, parts).map(as_one)
+}
+
 /// Reads a whole 3MF package: the build items of the `root` part, following components
 /// into other parts. `parts` maps part names (see `part_key`) to their XML.
-pub fn parse_3mf_package(root: &str, parts: &HashMap<String, String>) -> Result<Mesh, String> {
+fn parse_3mf_objects(
+    root: &str,
+    parts: &HashMap<String, String>,
+) -> Result<Vec<(String, Mesh)>, String> {
     let parsed: HashMap<String, ModelPart> = parts
         .iter()
         .map(|(k, xml)| (k.clone(), parse_part(xml)))
@@ -276,29 +306,234 @@ pub fn parse_3mf_package(root: &str, parts: &HashMap<String, String>) -> Result<
     }
     let root = part_key(root);
     let main = parsed.get(&root).ok_or("The 3MF file has no main model.")?;
-    let mut triangles = Vec::new();
-    if main.items.is_empty() {
+    let mut items = main.items.clone();
+    if items.is_empty() {
         let mut ids: Vec<&String> = main.meshes.keys().chain(main.components.keys()).collect();
         ids.sort();
         ids.dedup();
-        for id in ids {
-            collect(&root, id, &IDENTITY, &parsed, 0, &mut triangles);
-        }
-    } else {
-        for (id, m) in &main.items {
-            collect(&root, id, m, &parsed, 0, &mut triangles);
-        }
-    }
-    if triangles.is_empty() {
-        return Err("The 3MF file has no triangles in it.".into());
+        items.extend(ids.into_iter().map(|id| (id.clone(), IDENTITY)));
     }
     // The main model's unit covers the whole package; slicing works in millimetres.
-    if let Some(scale) = main.mm_per_unit.filter(|s| *s != 1.0) {
-        for v in triangles.iter_mut().flatten() {
-            *v = Vec3::new(v.x * scale, v.y * scale, v.z * scale);
+    let scale = main.mm_per_unit.filter(|s| *s != 1.0);
+    let mut objects = Vec::new();
+    for (id, m) in &items {
+        let mut triangles = Vec::new();
+        collect(&root, id, m, &parsed, 0, &mut triangles);
+        if triangles.is_empty() {
+            continue;
+        }
+        if let Some(scale) = scale {
+            for v in triangles.iter_mut().flatten() {
+                *v = *v * scale;
+            }
+        }
+        let name = main.names.get(id).cloned().unwrap_or_default();
+        objects.push((name, Mesh::new(triangles)));
+    }
+    if objects.is_empty() {
+        return Err("The 3MF file has no triangles in it.".into());
+    }
+    Ok(objects)
+}
+
+/// The characters XML gives a special meaning, and how they are written.
+const ESCAPES: [(&str, &str); 4] = [
+    ("&", "&amp;"),
+    ("<", "&lt;"),
+    (">", "&gt;"),
+    ("\"", "&quot;"),
+];
+
+fn escape(text: &str) -> String {
+    ESCAPES
+        .iter()
+        .fold(text.to_string(), |t, (plain, xml)| t.replace(plain, xml))
+}
+
+fn unescape(text: &str) -> String {
+    // "&amp;" last, so that "&amp;lt;" becomes "&lt;" and no more.
+    ESCAPES
+        .iter()
+        .rev()
+        .fold(text.to_string(), |t, (plain, xml)| t.replace(xml, plain))
+}
+
+/// One object to write to a file.
+#[derive(Clone, Debug)]
+pub struct Part {
+    pub name: String,
+    /// Red, green and blue.
+    pub colour: [u8; 3],
+    /// The colour of each triangle, or empty when they all have the part's.
+    pub faces: Vec<[u8; 3]>,
+    pub mesh: Mesh,
+}
+
+/// A binary STL file. The format has no names, colours or separate objects.
+pub fn write_stl(parts: &[Part]) -> Vec<u8> {
+    let meshes: Vec<&Mesh> = parts.iter().map(|p| &p.mesh).collect();
+    Mesh::joined_as_stl(&meshes)
+}
+
+/// An OBJ file with an object for each part. Every point carries its colour, which most
+/// programs read, so no second file is needed. Where two colours meet, the points are there
+/// twice.
+pub fn write_obj(parts: &[Part]) -> Vec<u8> {
+    let mut out = String::from("# GcodeCraft design, in millimetres\n");
+    let mut before = 0;
+    for part in parts {
+        let name: String = part
+            .name
+            .chars()
+            .map(|c| if c.is_whitespace() { '_' } else { c })
+            .collect();
+        out += &format!("o {name}\n");
+        let mut pieces: Vec<([u8; 3], Vec<Triangle>)> = Vec::new();
+        for (i, triangle) in part.mesh.triangles().iter().enumerate() {
+            let colour = part.faces.get(i).copied().unwrap_or(part.colour);
+            match pieces.iter_mut().find(|(c, _)| *c == colour) {
+                Some((_, piece)) => piece.push(*triangle),
+                None => pieces.push((colour, vec![*triangle])),
+            }
+        }
+        for (colour, piece) in pieces {
+            let [r, g, b] = colour.map(|c| f32::from(c) / 255.0);
+            let (points, corners) = indexed(&piece);
+            for p in points.as_chunks::<3>().0 {
+                let [x, y, z] = p.map(|c| c as f32);
+                out += &format!("v {x} {y} {z} {r:.3} {g:.3} {b:.3}\n");
+            }
+            for t in corners.as_chunks::<3>().0 {
+                let [a, b, c] = t.map(|i| before + i as usize + 1);
+                out += &format!("f {a} {b} {c}\n");
+            }
+            before += points.len() / 3;
         }
     }
-    Ok(Mesh { triangles })
+    out.into_bytes()
+}
+
+/// How slicers write that a whole triangle is painted with this filament (from 1 to 16):
+/// "4", "8", "0C", "1C" and so on.
+fn painted_with(filament: u8) -> String {
+    match filament {
+        0..=2 => format!("{}", 4 * filament),
+        n => format!("{:X}C", n - 3),
+    }
+}
+
+/// A 3MF file with an object for each part, with its name and colour. Each colour is one
+/// material, in the order of `filaments`, which has the number of each colour's filament.
+/// Orca Slicer, Bambu Studio and PrusaSlicer read those numbers from files of their own
+/// inside it, and painted triangles from marks on them.
+pub fn write_3mf(parts: &[Part], filaments: &[([u8; 3], u8)]) -> Result<Vec<u8>, String> {
+    let mut colours = filaments.to_vec();
+    for colour in parts.iter().flat_map(|p| p.faces.iter().chain([&p.colour])) {
+        if colours.iter().all(|(c, _)| c != colour) {
+            let next = u8::try_from(colours.len() + 1).unwrap_or(16).min(16);
+            colours.push((*colour, next));
+        }
+    }
+    let material = |colour: &[u8; 3]| colours.iter().position(|(c, _)| c == colour).unwrap_or(0);
+    let mut xml = String::from(concat!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n",
+        "<model unit=\"millimeter\" xml:lang=\"en-US\" ",
+        "xmlns=\"http://schemas.microsoft.com/3dmanufacturing/core/2015/02\" ",
+        "xmlns:slic3rpe=\"http://schemas.slic3r.org/3mf/2017/06\">\n",
+        "<metadata name=\"Application\">GcodeCraft</metadata>\n",
+        "<resources>\n<basematerials id=\"1\">\n",
+    ));
+    for ([r, g, b], _) in &colours {
+        let hex = format!("#{r:02X}{g:02X}{b:02X}");
+        xml += &format!("<base name=\"{hex}\" displaycolor=\"{hex}\"/>\n");
+    }
+    xml += "</basematerials>\n";
+    let mut items = String::new();
+    let mut orca = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<config>\n");
+    let mut prusa = orca.clone();
+    for (i, part) in parts.iter().enumerate() {
+        let id = i + 2;
+        let own = material(&part.colour);
+        let name = escape(&part.name);
+        xml += &format!(
+            "<object id=\"{id}\" type=\"model\" name=\"{name}\" pid=\"1\" pindex=\"{own}\">\n\
+             <mesh>\n<vertices>\n",
+        );
+        let (points, corners) = indexed(part.mesh.triangles());
+        for p in points.as_chunks::<3>().0 {
+            let [x, y, z] = p.map(|c| c as f32);
+            xml += &format!("<vertex x=\"{x}\" y=\"{y}\" z=\"{z}\"/>\n");
+        }
+        xml += "</vertices>\n<triangles>\n";
+        for (i, [a, b, c]) in corners.as_chunks::<3>().0.iter().enumerate() {
+            xml += &format!("<triangle v1=\"{a}\" v2=\"{b}\" v3=\"{c}\"");
+            let painted = part.faces.get(i).filter(|c| **c != part.colour);
+            if let Some(colour) = painted {
+                let at = material(colour);
+                let mark = painted_with(colours[at].1);
+                xml += &format!(
+                    " pid=\"1\" p1=\"{at}\" paint_color=\"{mark}\" \
+                     slic3rpe:mmu_segmentation=\"{mark}\""
+                );
+            }
+            xml += "/>\n";
+        }
+        xml += "</triangles>\n</mesh>\n</object>\n";
+        items += &format!("<item objectid=\"{id}\"/>\n");
+        let filament = colours[own].1;
+        orca += &format!(
+            "<object id=\"{id}\">\n\
+             <metadata key=\"name\" value=\"{name}\"/>\n\
+             <metadata key=\"extruder\" value=\"{filament}\"/>\n\
+             <part id=\"{id}\" subtype=\"normal_part\">\n\
+             <metadata key=\"name\" value=\"{name}\"/>\n\
+             </part>\n</object>\n"
+        );
+        // Without its volume PrusaSlicer finds the object empty.
+        let last = part.mesh.triangles().len().saturating_sub(1);
+        prusa += &format!(
+            "<object id=\"{id}\">\n\
+             <metadata type=\"object\" key=\"name\" value=\"{name}\"/>\n\
+             <metadata type=\"object\" key=\"extruder\" value=\"{filament}\"/>\n\
+             <volume firstid=\"0\" lastid=\"{last}\">\n\
+             <metadata type=\"volume\" key=\"name\" value=\"{name}\"/>\n\
+             </volume>\n</object>\n"
+        );
+    }
+    orca += "</config>\n";
+    prusa += "</config>\n";
+    xml += &format!("</resources>\n<build>\n{items}</build>\n</model>\n");
+    let types = concat!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n",
+        "<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">",
+        "<Default Extension=\"rels\" ",
+        "ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>",
+        "<Default Extension=\"model\" ",
+        "ContentType=\"application/vnd.ms-package.3dmanufacturing-3dmodel+xml\"/>",
+        "<Default Extension=\"config\" ContentType=\"text/xml\"/>",
+        "</Types>\n",
+    );
+    let links = concat!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n",
+        "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">",
+        "<Relationship Target=\"/3D/3dmodel.model\" Id=\"rel0\" ",
+        "Type=\"http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel\"/>",
+        "</Relationships>\n",
+    );
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let options = zip::write::SimpleFileOptions::default();
+    for (name, text) in [
+        ("[Content_Types].xml", types),
+        ("_rels/.rels", links),
+        ("3D/3dmodel.model", xml.as_str()),
+        ("Metadata/model_settings.config", orca.as_str()),
+        ("Metadata/Slic3r_PE_model.config", prusa.as_str()),
+    ] {
+        zip.start_file(name, options).map_err(|e| e.to_string())?;
+        zip.write_all(text.as_bytes()).map_err(|e| e.to_string())?;
+    }
+    let file = zip.finish().map_err(|e| e.to_string())?;
+    Ok(file.into_inner())
 }
 
 /// Reads a single 3MF model part on its own (no links to other parts).
@@ -333,8 +568,8 @@ mod tests {
     fn obj_face_with_a_bad_corner_is_skipped_not_refanned() {
         let obj = "v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nf 1 2 999 3\nf 1 2 4\n";
         let m = parse_obj(obj).unwrap();
-        assert_eq!(m.triangles.len(), 1, "only the valid face survives");
-        assert_eq!(m.triangles[0][2], Vec3::new(0.0, 1.0, 0.0));
+        assert_eq!(m.triangles().len(), 1, "only the valid face survives");
+        assert_eq!(m.triangles()[0][2], Vec3::new(0.0, 1.0, 0.0));
     }
 
     #[test]
@@ -349,7 +584,7 @@ mod tests {
     fn reads_obj_with_quads_and_slashes() {
         let obj = "v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nf 1/1/1 2/2/2 3/3/3 4/4/4\nf -4 -3 -2\n";
         let m = parse_obj(obj).unwrap();
-        assert_eq!(m.triangles.len(), 3);
+        assert_eq!(m.triangles().len(), 3);
     }
 
     #[test]
@@ -366,8 +601,8 @@ mod tests {
  <build><item objectid="2" transform="1 0 0 0 1 0 0 0 1 100 0 0"/></build>
 </model>"#;
         let m = parse_3mf_model(xml).unwrap();
-        assert_eq!(m.triangles.len(), 1);
-        let v = m.triangles[0][1];
+        assert_eq!(m.triangles().len(), 1);
+        let v = m.triangles()[0][1];
         assert_eq!((v.x, v.y, v.z), (110.0, 0.0, 5.0));
     }
 
@@ -397,8 +632,8 @@ mod tests {
         parts.insert(part_key("3D/3dmodel.model"), main.to_string());
         parts.insert(part_key("3D/Objects/object_1.model"), object.to_string());
         let m = parse_3mf_package("3D/3dmodel.model", &parts).unwrap();
-        assert_eq!(m.triangles.len(), 1, "only the printable item");
-        let v = m.triangles[0][1];
+        assert_eq!(m.triangles().len(), 1, "only the printable item");
+        let v = m.triangles()[0][1];
         assert_eq!((v.x, v.y, v.z), (129.0, 128.0, 11.5));
         // Without the linked part there is nothing to load, and the message says so.
         parts.remove(&part_key("3D/Objects/object_1.model"));
@@ -413,7 +648,11 @@ mod tests {
             return;
         }
         let m = load_3mf(&path).unwrap();
-        assert!(m.triangles.len() > 1000, "{} triangles", m.triangles.len());
+        assert!(
+            m.triangles().len() > 1000,
+            "{} triangles",
+            m.triangles().len()
+        );
         // The same cube as the person's XYZ.stl beside it: the same size.
         let size = m.bounds().size();
         let stl = path.with_file_name("XYZ.stl");
@@ -438,7 +677,7 @@ mod tests {
         w.write_all(br#"<model><resources><object id="1"><mesh><vertices><vertex x="0" y="0" z="0"/><vertex x="1" y="0" z="0"/><vertex x="0" y="1" z="1"/></vertices><triangles><triangle v1="0" v2="1" v3="2"/></triangles></mesh></object></resources><build><item objectid="1"/></build></model>"#).unwrap();
         w.finish().unwrap();
         let m = load_3mf(&path).unwrap();
-        assert_eq!(m.triangles.len(), 1);
+        assert_eq!(m.triangles().len(), 1);
         let _ = std::fs::remove_file(&path);
         let _ = std::fs::remove_dir(&dir);
     }
